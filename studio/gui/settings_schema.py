@@ -44,8 +44,9 @@ SECTIONS: tuple[Section, ...] = (
                  "cached: reuse file digests while size, times, inode and a content sample "
                  "match; always: rehash every file once per run."),
             Item("grouping", "Camera grouping",
-                 "Not used yet: files in a subfolder form one camera, loose files are "
-                 "grouped by device."),
+                 "auto: one camera per device body (QuickTime make/model, Sony XML "
+                 "sidecar), wherever its cards were copied; folders: one camera per "
+                 "subfolder."),
             Item("probe_timeout_s", "Media probe timeout, s", "Not used yet."),
             Item("extra_extensions", "More media suffixes", "[.mts, .mxf]"),
         )),

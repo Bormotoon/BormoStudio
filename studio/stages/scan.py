@@ -57,13 +57,15 @@ class ScanStage:
             for asset in project.assets
             if asset.manual.get("overrides")
         }
-        return stable_fingerprint("scan-v7", identities, overrides,
+        return stable_fingerprint("scan-v8", identities, overrides,
                                   select_settings(settings, self.settings_keys))
 
     def run(self, context: StageContext) -> StageOutput:
         assets, warnings = scan(context.project.source_dir, _extensions(context.settings))
         conf = context.settings.get("scan", {})
         conf = conf if isinstance(conf, dict) else {}
+        if conf.get("grouping", "auto") == "auto":
+            group_by_camera(assets)
         warnings += ignore_short(assets, float(conf.get("min_duration_s", 3.0)))
         assets = apply_manual_overrides(context.project.assets, assets)
         if conf.get("channel_analysis", "auto") != "off":
@@ -121,7 +123,7 @@ def scan(
             relative,
             kind,
             role,
-            _device_name(info),
+            _device_name(info) or _sidecar_device(path),
             group,
             chapter_of,
             {"media_info": {
@@ -250,6 +252,82 @@ def _device_name(info: MediaInfo) -> str | None:
     make = info.tags.get("com.apple.quicktime.make") or info.tags.get("make")
     model = info.tags.get("com.apple.quicktime.model") or info.tags.get("model")
     return " ".join(part for part in (make, model) if part) or None
+
+
+# Sony writes this when the body does not know its serial number.
+_NO_SERIAL = {"", "0", "4294967295"}
+
+
+def _sidecar_device(path: Path) -> str | None:
+    """The camera named in a Sony XAVC sidecar (``C0001M01.XML`` beside ``C0001.MP4``).
+
+    Sony keeps the model out of the MP4 tags; the sidecar has it, and the
+    serial number when the body reports one.
+    """
+    for suffix in (".XML", ".xml"):
+        sidecar = path.with_name(f"{path.stem}M01{suffix}")
+        if sidecar.is_file():
+            break
+    else:
+        return None
+    try:
+        text = sidecar.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    match = re.search(r"<Device\b([^>]*)>", text)
+    if match is None:
+        return None
+    fields = dict(re.findall(r'(\w+)="([^"]*)"', match.group(1)))
+    name = " ".join(part for part in (fields.get("manufacturer"), fields.get("modelName"))
+                    if part)
+    serial = fields.get("serialNo", "")
+    if name and serial not in _NO_SERIAL:
+        name += f" #{serial}"
+    return name or None
+
+
+# Two clips of one body never overlap in its own clock; this much is clock slack.
+_BODY_OVERLAP_S = 2.0
+
+
+def group_by_camera(assets: list[Asset]) -> None:
+    """One group per camera body, wherever its files were copied.
+
+    Folders follow cards, not cameras: furry had one ZV-E10 in «гость» and in
+    «Canon EOS/Card CLIP», one ILCE-6300 in «ведущий», «ведущий 2» and «NSFW»
+    (counter reset to C0001 with each card), and each folder became an angle.
+    Clips of a known device are one body unless they overlap in its own clock
+    (two bodies of one model); the group keeps the folder name of the body's
+    first clip. Files of an unknown device keep their folder.
+    """
+    from studio.core.recorded_at import epoch
+
+    by_device: dict[str, list[tuple[float, float, Asset]]] = {}
+    for asset in assets:
+        info = asset.manual.get("media_info", {})
+        start = epoch(info)
+        if asset.role is not AssetRole.CAMERA or not asset.device or start is None:
+            continue
+        by_device.setdefault(asset.device, []).append(
+            (start, start + float(info.get("duration_s") or 0.0), asset))
+    used: set[str] = set()
+    for clips in by_device.values():
+        bodies: list[list[tuple[float, float, Asset]]] = []
+        for clip in sorted(clips, key=lambda item: item[0]):
+            body = next((body for body in bodies if body[-1][1] <= clip[0] + _BODY_OVERLAP_S),
+                        None)
+            if body is None:
+                bodies.append([clip])
+            else:
+                body.append(clip)
+        for body in bodies:
+            name = base = body[0][2].group_id or body[0][2].device or body[0][2].id
+            number = 2
+            while name in used:
+                name, number = f"{base} ({number})", number + 1
+            used.add(name)
+            for _, _, asset in body:
+                asset.group_id = name
 
 
 def _gopro_key(path: Path) -> str | None:

@@ -74,3 +74,53 @@ def test_a_manual_role_brings_a_short_clip_back() -> None:
     scanned = [_clip("mvi-0851", 1.08)]
     ignore_short(scanned, 3.0)
     assert apply_manual_overrides(previous, scanned)[0].role is AssetRole.CAMERA
+
+
+def _shot(name: str, folder: str, device: str | None, start: float, length: float) -> Asset:
+    return Asset(name, Path(folder) / f"{name}.MP4", AssetKind.VIDEO, AssetRole.CAMERA,
+                 device=device, group_id=folder, manual={"media_info": {
+                     "duration_s": length, "recorded_at": {"epoch": start, "source": "x"}}})
+
+
+def test_one_camera_body_is_one_group_whatever_folders_its_cards_went_to() -> None:
+    from studio.stages.scan import group_by_camera
+
+    # furry: the ZV-E10 in «гость» and «Canon EOS/Card CLIP», the ILCE-6300
+    # in «ведущий», «ведущий 2» and «NSFW»; DJI files name no device.
+    assets = [
+        _shot("c0029", "гость", "Sony ZV-E10", 1000.0, 570.0),
+        _shot("c0030", "Card CLIP", "Sony ZV-E10", 1596.0, 890.0),
+        _shot("c0003", "ведущий", "Sony ILCE-6300", 900.0, 1790.0),
+        _shot("v2-c0001", "ведущий 2", "Sony ILCE-6300", 3000.0, 1790.0),
+        _shot("nsfw-c0001", "NSFW", "Sony ILCE-6300", 5000.0, 700.0),
+        _shot("dji-0659", "DCIM", None, 800.0, 550.0),
+    ]
+    group_by_camera(assets)
+    assert {asset.id: asset.group_id for asset in assets} == {
+        "c0029": "гость", "c0030": "гость", "c0003": "ведущий", "v2-c0001": "ведущий",
+        "nsfw-c0001": "ведущий", "dji-0659": "DCIM"}
+
+
+def test_two_bodies_of_one_model_overlap_in_time_and_stay_apart() -> None:
+    from studio.stages.scan import group_by_camera
+
+    assets = [_shot("a1", "left", "Sony ZV-E10", 0.0, 600.0),
+              _shot("b1", "right", "Sony ZV-E10", 10.0, 600.0),
+              _shot("a2", "left", "Sony ZV-E10", 700.0, 600.0)]
+    group_by_camera(assets)
+    assert [asset.group_id for asset in assets] == ["left", "right", "left"]
+
+
+def test_a_sony_sidecar_names_the_camera(tmp_path: Path) -> None:
+    from studio.stages.scan import _sidecar_device
+
+    (tmp_path / "C0001.MP4").write_bytes(b"")
+    (tmp_path / "C0001M01.XML").write_text(
+        '<NonRealTimeMeta><Device manufacturer="Sony" modelName="ILCE-6300" '
+        'serialNo="4294967295"/></NonRealTimeMeta>', encoding="utf-8")
+    (tmp_path / "C0002.MP4").write_bytes(b"")
+    (tmp_path / "C0002M01.XML").write_text(
+        '<Device manufacturer="Sony" modelName="ZV-E10" serialNo="5012345"/>', encoding="utf-8")
+    assert _sidecar_device(tmp_path / "C0001.MP4") == "Sony ILCE-6300"
+    assert _sidecar_device(tmp_path / "C0002.MP4") == "Sony ZV-E10 #5012345"
+    assert _sidecar_device(tmp_path / "C0003.MP4") is None
