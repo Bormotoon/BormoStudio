@@ -101,3 +101,31 @@ def _bwf(tags: dict[str, str], sample_rate: int | None) -> datetime | None:
         return None
     return day + timedelta(hours=int(time_match[1]), minutes=int(time_match[2]),
                            seconds=int(time_match[3]))
+
+
+# A file continues another when it starts this close to where the other ends.
+CONTINUES_S = 0.05
+
+
+def continuations(assets: list[Any]) -> list[tuple[str, str]]:
+    """Pairs ``(first, next)`` of one recording split into files by the device.
+
+    A recorder splits a long take at its file size limit (furry: Zoom
+    H2essential, 2 GB = 5591 s of 32-bit stereo) and stamps every part with the
+    sample count since midnight: the next part starts exactly where the
+    previous one ends, to the sample. Only Broadcast WAV stamps are used, of
+    one device; a camera's clock (one second) is too coarse for this.
+    """
+    parts = []
+    for asset in assets:
+        info = asset.manual.get("media_info", {})
+        stamp = info.get("recorded_at") or {}
+        if stamp.get("source") != "bwf" or not info.get("duration_s"):
+            continue
+        device = asset.device or (info.get("tags") or {}).get("encoded_by")
+        parts.append((device, float(stamp["epoch"]), float(info["duration_s"]), asset.id))
+    # Tracks recorded together (front, rear, mix) all continue each other.
+    return [(first, other) for device, start, length, first in parts
+            for other_device, other_start, _, other in parts
+            if other_device == device and other != first
+            and abs(other_start - start - length) <= CONTINUES_S]

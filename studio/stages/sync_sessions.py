@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from studio.core.project import Asset, Project
+from studio.core.recorded_at import continuations
 from studio.core.timeline import SourcePlacement
 from studio.core.transcript import Transcript
 from studio.stages.sync_alignment import align_sources
@@ -38,6 +39,12 @@ def plan_sessions(
     """
     fits: dict[tuple[str, str], AlignmentMap] = {}
     rejected: dict[str, str] = {}
+    # Parts of one take, from the recorder's own stamps, read before a repair
+    # changes their lengths. furry: no camera covered the joins of
+    # 153740_000/_001 and _002/_003, and the islands were joined by text
+    # matches between recordings that never overlapped (hours apart).
+    links = continuations(recorders)
+    spans = _bwf_spans(recorders)
 
     def fit(target: Asset, source: Asset, source_range: tuple[float, float] | None = None,
             acoustic_search: bool | None = None) -> AlignmentMap | None:
@@ -107,6 +114,23 @@ def plan_sessions(
         changed = True
         while changed:
             changed = False
+            for first, following in links:
+                # The next part starts where the previous one ends, in the
+                # previous part's (repaired) time.
+                if first in placed and following not in placed:
+                    base = placed[first]
+                    placed[following] = SourcePlacement(
+                        following, base.offset_s + base.k * transcripts[first].duration, 0,
+                        transcripts[following].duration, base.k, "continuation",
+                    )
+                    changed = True
+                elif following in placed and first not in placed:
+                    base = placed[following]
+                    placed[first] = SourcePlacement(
+                        first, base.offset_s - base.k * transcripts[first].duration, 0,
+                        transcripts[first].duration, base.k, "continuation",
+                    )
+                    changed = True
             for (target, source), mapping in fits.items():
                 if target in placed and source not in placed:
                     base = placed[target]
@@ -133,6 +157,8 @@ def plan_sessions(
             for source in group[index + 1:]:
                 if (target.id in placed) == (source.id in placed):
                     continue
+                if _apart(spans.get(target.id), spans.get(source.id)):
+                    continue  # the device's clock says they share no sound
                 result = fit(target, source)
                 if result is not None:
                     fits[target.id, source.id] = result
@@ -147,3 +173,21 @@ def plan_sessions(
     origin = min(0.0, *(item.offset_s for item in placed.values()))
     return ([replace(placed[asset.id], offset_s=placed[asset.id].offset_s - origin)
              for asset in [*recorders, *cameras]], fits, rejected)
+
+
+def _bwf_spans(assets: list[Asset]) -> dict[str, tuple[str, float, float]]:
+    """Device, start and end of every file the device stamped (Broadcast WAV)."""
+    spans = {}
+    for asset in assets:
+        info = asset.manual.get("media_info", {})
+        stamp = info.get("recorded_at") or {}
+        device = asset.device or (info.get("tags") or {}).get("encoded_by")
+        if stamp.get("source") == "bwf" and device and info.get("duration_s"):
+            start = float(stamp["epoch"])
+            spans[asset.id] = (device, start, start + float(info["duration_s"]))
+    return spans
+
+
+def _apart(a: tuple[str, float, float] | None, b: tuple[str, float, float] | None) -> bool:
+    return (a is not None and b is not None and a[0] == b[0]
+            and (a[2] <= b[1] or b[2] <= a[1]))

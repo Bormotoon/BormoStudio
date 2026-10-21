@@ -67,6 +67,9 @@ FINE_SLACK_S = 0.01
 FINE_MATCH = 0.3
 # Two files of one camera are continuous (chapters) within this.
 CONTINUOUS_S = 2.0
+# Tracks of one take start together and last as long, within these.
+TAKE_START_S = 0.25
+TAKE_LENGTH_S = 2.0
 FADE_S = 0.005
 CHUNK = 1 << 16
 
@@ -97,16 +100,22 @@ class Loss:
     fill: tuple[str, float] | None = None
     # Recorder times between which a loss not located finely happened.
     span: tuple[float, float] | None = None
+    # Tracks of the same take that did not see it (``agree_on_take``).
+    overruled_by: list[str] = field(default_factory=list)
 
     @property
     def applied(self) -> bool:
-        return self.lost_ms > 0 and len(self.seen_by) > len(self.contradicted_by)
+        return (self.lost_ms > 0 and len(self.seen_by) > len(self.contradicted_by)
+                and not self.overruled_by)
 
     def to_dict(self) -> dict[str, Any]:
-        return {"recorder_s": round(self.rec_s, 3), "lost_ms": round(self.lost_ms, 1),
-                "located_by": self.located_by, "seen_by": self.seen_by,
-                "contradicted_by": self.contradicted_by, "applied": self.applied,
-                "fill": list(self.fill) if self.fill else None}
+        result = {"recorder_s": round(self.rec_s, 3), "lost_ms": round(self.lost_ms, 1),
+                  "located_by": self.located_by, "seen_by": self.seen_by,
+                  "contradicted_by": self.contradicted_by, "applied": self.applied,
+                  "fill": list(self.fill) if self.fill else None}
+        if self.overruled_by:
+            result["overruled_by"] = self.overruled_by
+        return result
 
 
 @dataclass(slots=True)
@@ -340,9 +349,7 @@ def build_clock(
     losses: list[Loss] = []
     for loss in sorted((item for track in tracks for item in track.losses),
                        key=lambda item: item.rec_s):
-        same = next((item for item in losses if _near(item, loss)
-                     and abs(item.lost_ms - loss.lost_ms) <= max(20.0, 0.25 * abs(item.lost_ms))),
-                    None)
+        same = next((item for item in losses if _same_loss(item, loss)), None)
         if same is None:
             losses.append(loss)
             continue
@@ -367,6 +374,11 @@ def build_clock(
             continue
         last_t, last_r, _ = first.points[-1]
         end = last_r + (first.duration_s - last_t)  # where the first file ends
+        # A recorder never gains samples: a negative jump is the tracker
+        # following a false peak, and every later window reads that much late
+        # (furry dji-0667: jumps of -2341 and -2854 ms near its end made a
+        # 5165 ms loss before dji-0668 that the recorder never had).
+        end += sum(loss.lost_ms for loss in first.losses if loss.lost_ms < 0) / 1000.0
         start_t, start_r, _ = second.points[0]
         begin = start_r - start_t  # where the second file starts
         lost_ms = (end - begin) * 1000.0
@@ -388,6 +400,82 @@ def build_clock(
             if before >= 2 and after >= 2 and not any(_near(own, loss) for own in track.losses):
                 loss.contradicted_by.append(track.camera_id)
     return RecorderClock(recorder_id, sorted(losses, key=lambda item: item.rec_s))
+
+
+def _same_loss(a: Loss, b: Loss) -> bool:
+    return _near(a, b) and abs(a.lost_ms - b.lost_ms) <= max(20.0, 0.25 * abs(a.lost_ms))
+
+
+def agree_on_take(clocks: Sequence[RecorderClock]) -> None:
+    """Tracks recorded together (front, rear, mix, a processed copy) share a clock.
+
+    A recorder that drops samples drops them from every track at once, so a
+    loss most tracks of the take saw is applied to all of them, at one place
+    and size; one the others did not see is the tracking of that file, not the
+    recorder. furry (Zoom H2essential, no loss in 6.5 h against the DJI): each
+    track was repaired on its own and they disagreed (front 5208 ms in three
+    places, mix 5157 ms in one, the processed front 34 ms elsewhere), which
+    would have put the tracks of one stereo pair tens of milliseconds apart.
+    """
+    if len(clocks) < 2:
+        return
+    clusters: list[list[tuple[str, Loss]]] = []
+    for recorder_id, loss in sorted(((clock.recorder_id, loss) for clock in clocks
+                                     for loss in clock.applied), key=lambda item: item[1].rec_s):
+        cluster = next((cluster for cluster in clusters
+                        if any(_same_loss(other, loss) for _, other in cluster)), None)
+        if cluster is None:
+            clusters.append([(recorder_id, loss)])
+        else:
+            cluster.append((recorder_id, loss))
+    ids = [clock.recorder_id for clock in clocks]
+    for cluster in clusters:
+        saw = {recorder_id for recorder_id, _ in cluster}
+        if 2 * len(saw) <= len(ids):
+            for _, loss in cluster:
+                loss.overruled_by = sorted(set(ids) - saw)
+            continue
+        model = next((loss for _, loss in cluster if loss.located_by == "fine"), cluster[0][1])
+        lost_ms = float(np.median([loss.lost_ms for _, loss in cluster]))
+        seen_by = sorted({camera for _, loss in cluster for camera in loss.seen_by})
+        for clock in clocks:
+            own = next((loss for recorder_id, loss in cluster
+                        if recorder_id == clock.recorder_id), None)
+            if own is None:
+                clock.losses.append(Loss(model.rec_s, lost_ms, model.located_by, seen_by,
+                                         fill=model.fill, span=model.span))
+                continue
+            own.rec_s, own.lost_ms, own.seen_by = model.rec_s, lost_ms, seen_by
+            own.fill = own.fill if model.fill is None else model.fill
+    for clock in clocks:
+        clock.losses.sort(key=lambda item: item.rec_s)
+
+
+def takes(recorders: Sequence[Any], lines: dict[tuple[str, str], Line],
+          durations: dict[str, float]) -> list[list[str]]:
+    """Recorders that are tracks of one take: a clip finds them at the same file
+    time, and they last as long (a processed copy may be a second longer)."""
+    parent = {recorder.id: recorder.id for recorder in recorders}
+
+    def root(item: str) -> str:
+        while parent[item] != item:
+            item = parent[item]
+        return item
+
+    by_camera: dict[str, list[tuple[str, float]]] = {}
+    for (camera_id, recorder_id), line in lines.items():
+        if recorder_id in parent:
+            by_camera.setdefault(camera_id, []).append((recorder_id, line(0.0)))
+    for placed in by_camera.values():
+        for index, (a, start_a) in enumerate(placed):
+            for b, start_b in placed[index + 1:]:
+                if (abs(start_a - start_b) <= TAKE_START_S
+                        and abs(durations[a] - durations[b]) <= TAKE_LENGTH_S):
+                    parent[root(a)] = root(b)
+    groups: dict[str, list[str]] = {}
+    for recorder in recorders:
+        groups.setdefault(root(recorder.id), []).append(recorder.id)
+    return list(groups.values())
 
 
 def _near(a: Loss, b: Loss) -> bool:
@@ -631,7 +719,8 @@ def repair_recorders(
     from studio.stages.sync_camera_clock import camera_clocks
 
     repairs: dict[str, Repair] = {}
-    for index, recorder in enumerate(list(recorders)):
+    measured: dict[str, tuple[list[Any], list[ClipTrack], RecorderClock]] = {}
+    for recorder in recorders:
         placed = [camera for camera in cameras if (camera.id, recorder.id) in fits]
         if not placed:
             continue
@@ -654,8 +743,19 @@ def repair_recorders(
                   for group, clock in camera_clocks(placed, starts).items()}
         continuity = _continuity(placed, originals, _natural, stamps)
         words = (matching.get(recorder.id) or transcripts[recorder.id]).words
-        clock = build_clock(recorder.id, tracks, continuity,
-                            [(word.start, word.end) for word in words])
+        measured[recorder.id] = (placed, tracks, build_clock(
+            recorder.id, tracks, continuity, [(word.start, word.end) for word in words]))
+    lines = {(camera.id, recorder_id): Line(fits[camera.id, recorder_id].offset,
+                                            fits[camera.id, recorder_id].k)
+             for recorder_id, (placed, _, _) in measured.items() for camera in placed}
+    for take in takes([recorder for recorder in recorders if recorder.id in measured], lines,
+                      {recorder_id: float(transcripts[recorder_id].duration)
+                       for recorder_id in measured}):
+        agree_on_take([measured[recorder_id][2] for recorder_id in take])
+    for index, recorder in enumerate(list(recorders)):
+        if recorder.id not in measured:
+            continue
+        placed, tracks, clock = measured[recorder.id]
         if not clock.applied:
             continue
         original = originals[recorder.id]

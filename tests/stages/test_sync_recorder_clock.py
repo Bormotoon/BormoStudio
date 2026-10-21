@@ -14,10 +14,12 @@ from studio.stages.sync_recorder_clock import (
     Loss,
     RecorderClock,
     _locate,
+    agree_on_take,
     build_clock,
     clip_losses,
     refit,
     repair_transcript,
+    takes,
     track_clip,
     write_repaired,
 )
@@ -175,3 +177,59 @@ def test_silence_written_by_the_recorder_is_not_measured(session) -> None:  # ty
     track = _track(camera, recorder)
     assert track.losses == []
     assert all(abs(point[1] - (point[0] + 50.0)) < 0.002 for point in track.points)
+
+
+def test_a_tracker_off_after_impossible_jumps_finds_no_loss_between_files() -> None:
+    # furry dji-0667: the tracker followed false peaks back by 2341 and 2854 ms
+    # near the end of the file; the "end" it read put 5165 ms between it and
+    # dji-0668, which was continuous with it, and the repair inserted 5 s.
+    points = [(t, t + 100.0 + (2.341 if t > 440 else 0.0) + (2.854 if t > 460 else 0.0), 100.0)
+              for t in np.arange(0.0, 471.0, 1.0)]
+    first = ClipTrack("dji-0667", points, Line(-100.0), 500.0,
+                      [Loss(541.0, -2341.0, "between windows", ["dji-0667"]),
+                       Loss(563.3, -2854.0, "between windows", ["dji-0667"])])
+    second = ClipTrack("dji-0668", [(t, t + 600.0, 100.0) for t in np.arange(0.0, 30.0, 1.0)],
+                       Line(-600.0), 400.0, [])
+    clock = build_clock("rec", [first, second], [("dji-0667", "dji-0668")])
+    assert clock.applied == []
+
+
+def test_a_loss_one_track_of_a_take_saw_is_not_the_recorders() -> None:
+    # furry: front, mix and rear of one Zoom take, repaired one by one, found
+    # losses in different places; the recorder had lost nothing.
+    front = RecorderClock("front", [Loss(3340.2, 5164.6, "between files", ["dji-0667"]),
+                                    Loss(1189.1, 17.8, "between windows", ["dji-0663"])])
+    mix = RecorderClock("mix", [Loss(3343.6, 5156.7, "between files", ["dji-0667"])])
+    rear = RecorderClock("rear", [])
+    ready = RecorderClock("front-ready", [Loss(3364.9, 33.8, "fine", ["dji-0668"])])
+    agree_on_take([front, mix, rear, ready])
+    assert [clock.applied for clock in (front, mix, rear, ready)] == [[], [], [], []]
+    assert front.losses[1].overruled_by == ["front-ready", "mix", "rear"]
+
+
+def test_a_loss_most_tracks_saw_is_put_into_every_track_alike() -> None:
+    front = RecorderClock("front", [Loss(384.3, 26.4, "between windows", ["dji-0703"],
+                                         span=(383.0, 386.0))])
+    mix = RecorderClock("mix", [Loss(384.5, 16.8, "fine", ["dji-0703"], fill=("dji-0703", 349.4))])
+    rear = RecorderClock("rear", [Loss(384.3, 16.8, "between windows", ["c0033"])])
+    ready = RecorderClock("rear-ready", [])
+    agree_on_take([front, mix, rear, ready])
+    for clock in (front, mix, rear, ready):
+        assert [(loss.rec_s, loss.lost_ms) for loss in clock.applied] == [(384.5, 16.8)]
+    assert ready.applied[0].fill == ("dji-0703", 349.4)
+    assert ready.applied[0].seen_by == ["c0033", "dji-0703"]
+
+
+def test_tracks_of_a_take_are_found_where_a_clip_meets_them() -> None:
+    class Recorder:
+        def __init__(self, recorder_id: str) -> None:
+            self.id = recorder_id
+
+    recorders = [Recorder(name) for name in ("front", "rear", "ready", "tail", "next")]
+    lines = {("dji", "front"): Line(-100.0), ("dji", "rear"): Line(-100.1),
+             ("dji", "ready"): Line(-100.0), ("dji", "tail"): Line(1588.0),
+             ("cam", "next"): Line(-5.0)}
+    durations = {"front": 5591.0, "rear": 5591.0, "ready": 5592.0, "tail": 644.5,
+                 "next": 5591.0}
+    assert sorted(map(sorted, takes(recorders, lines, durations))) == [
+        ["front", "ready", "rear"], ["next"], ["tail"]]

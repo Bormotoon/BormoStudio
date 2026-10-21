@@ -102,3 +102,61 @@ def test_fitting_reports_progress_per_pair(tmp_path: Path) -> None:
         plan_sessions(project, cameras, [recorder], transcripts, {}, acoustic_first=True,
                       progress=lambda done, total, name: calls.append((done, total, name)))
     assert calls == [(0, 3, "DJI_090.mov"), (1, 3, "DJI_091.mov"), (2, 3, "DJI_092.mov")]
+
+
+def _part(name: str, start: float, length: float) -> Asset:
+    return Asset(name, Path(f"{name}.wav"), AssetKind.AUDIO, AssetRole.RECORDER, manual={
+        "media_info": {"duration_s": length, "tags": {"encoded_by": "ZOOM H2essential"},
+                       "recorded_at": {"epoch": start, "source": "bwf", "precision": 0.001}}})
+
+
+def test_parts_of_one_take_follow_each_other_without_a_camera_across_the_join(
+        tmp_path: Path) -> None:
+    # furry: no camera covered the joins of 153740_000/_001; the parts were
+    # joined by a false recorder-to-recorder text match instead.
+    cameras = [Asset(f"cam{i}", Path(f"cam{i}.mov"), AssetKind.VIDEO, AssetRole.CAMERA)
+               for i in range(2)]
+    recorders = [_part("rec0", 1000.0, 50.0), _part("rec1", 1050.0, 40.0)]
+    project = Project(tmp_path, tmp_path / "work", assets=[*cameras, *recorders])
+    transcripts = {a.id: Transcript(tmp_path / a.path, "en", 10, []) for a in cameras}
+    transcripts |= {"rec0": Transcript(tmp_path / "rec0.wav", "en", 50, []),
+                    "rec1": Transcript(tmp_path / "rec1.wav", "en", 40, [])}
+
+    def align(target, source, *_args, **_kwargs):
+        pair = (target.source_audio.stem, source.source_audio.stem)
+        if pair == ("cam0", "rec0"):
+            return AlignmentMap([], -20, 1, 0, "acoustic", 5, 8)  # cam0 at rec0 20 s
+        if pair == ("cam1", "rec1"):
+            return AlignmentMap([], -5, 1, 0, "acoustic", 5, 8)  # cam1 at rec1 5 s
+        if pair[0].startswith("rec"):
+            return AlignmentMap([], 777, 1, 0, "text", 9, 20)  # a false match
+        raise ValueError("no shared sound")
+
+    with patch("studio.stages.sync_sessions.align_sources", side_effect=align):
+        placements, fits, _ = plan_sessions(
+            project, cameras, recorders, transcripts, {}, acoustic_first=True)
+    positions = {p.asset_id: p.offset_s for p in placements}
+    assert positions["rec1"] - positions["rec0"] == pytest.approx(50)
+    assert positions["cam1"] - positions["cam0"] == pytest.approx(50 + 5 - 20)
+    assert not any(target.startswith("rec") for target, _ in fits)
+
+
+def test_recordings_apart_on_the_device_clock_are_never_matched_to_each_other(
+        tmp_path: Path) -> None:
+    cameras = [Asset(f"cam{i}", Path(f"cam{i}.mov"), AssetKind.VIDEO, AssetRole.CAMERA)
+               for i in range(2)]
+    recorders = [_part("rec0", 1000.0, 50.0), _part("rec1", 2000.0, 40.0)]
+    project = Project(tmp_path, tmp_path / "work", assets=[*cameras, *recorders])
+    transcripts = {a.id: Transcript(tmp_path / a.path, "en", 10, []) for a in project.assets}
+
+    def align(target, source, *_args, **_kwargs):
+        pair = (target.source_audio.stem, source.source_audio.stem)
+        if pair in {("cam0", "rec0"), ("cam1", "rec1")}:
+            return AlignmentMap([], -2, 1, 0, "acoustic", 5, 8)
+        if pair[0].startswith("rec"):
+            return AlignmentMap([], 777, 1, 0, "text", 9, 20)
+        raise ValueError("no shared sound")
+
+    with patch("studio.stages.sync_sessions.align_sources", side_effect=align):
+        with pytest.raises(ValueError, match="disconnected recording sessions"):
+            plan_sessions(project, cameras, recorders, transcripts, {}, acoustic_first=True)

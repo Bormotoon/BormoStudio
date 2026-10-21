@@ -63,7 +63,7 @@ class SyncStage:
         from studio.stages.transcribe import _sha256
 
         return stable_fingerprint(
-            "sync-v6", transcripts, project.assets,
+            "sync-v7", transcripts, project.assets,
             {asset.id: _sha256(project.source_dir / asset.path, project.work_dir)
              for asset in project.assets if asset.role in {AssetRole.CAMERA, AssetRole.RECORDER}},
             fingerprint_view("sync", settings.get("sync", {})),
