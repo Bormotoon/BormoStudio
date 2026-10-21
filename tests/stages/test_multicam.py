@@ -47,7 +47,7 @@ def test_angles_follow_cameras_and_the_recorder_is_heard(tmp_path: Path) -> None
         SequenceClip("b", tmp_path / "b.mov", 0, 2, 1, 1, True, angle="B"),
         SequenceClip("a2", tmp_path / "a2.mov", 0, 1, 4, 2, True, angle="A"),
         SequenceClip("rec", tmp_path / "rec.wav", 0, 6, 0, -3000, True, has_video=False,
-                     angle="Recorder"),
+                     angle="Recorder", recorder=True),
     ))
     root = ET.parse(write_multicam(sequence, tmp_path / "out.fcpxml",
                                    media_base=tmp_path)).getroot()
@@ -101,7 +101,7 @@ def test_the_edit_lives_in_the_project_over_whole_angles(tmp_path: Path) -> None
         SequenceClip("a", tmp_path / "a.mov", 0, 10, 0, 0, True, angle="A"),
         SequenceClip("b", tmp_path / "b.mov", 0, 10, 0, 1, True, angle="B"),
         SequenceClip("rec", tmp_path / "rec.wav", 0, 10, 0, -3000, True, has_video=False,
-                     angle="Recorder"),
+                     angle="Recorder", recorder=True),
     ))
     edit = EditMap("cut", (KeepRange(1, 3), KeepRange(6, 8)))
     root = ET.parse(write_multicam(
@@ -174,7 +174,7 @@ def test_one_camera_and_a_recorder_make_a_synchronized_clip(tmp_path: Path) -> N
         SequenceClip("c2", tmp_path / "c2.mov", 0, 3, 4, 1, True, audio_enabled=False,
                      angle="CAM"),
         SequenceClip("rec", tmp_path / "rec.wav", 0, 8, 0, -3000, True, has_video=False,
-                     angle="Recorder", label="Recorder (repaired)"),
+                     angle="Recorder", label="Recorder (repaired)", recorder=True),
     ))
     edit = EditMap("cut", (KeepRange(0, 3), KeepRange(5, 8)))
     root = ET.parse(write_multicam(

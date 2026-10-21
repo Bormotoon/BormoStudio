@@ -543,10 +543,31 @@ it (`export.targets` defaults to `[multicam, xmeml]`). With a single camera
 camera files form its storyline, the recorder is connected below, and the
 camera's own sound is switched off in the clip (re-enable it in the audio
 inspector). The multicam clip has one
-angle per camera (a camera group such as all `DJI_*` or all `MVI_*` files, each
-in its place on the synchronized clock, holes as gaps) and one **Recorder**
-angle: the whole recorder, repaired where it lost samples, on the same clock.
-Each angle keeps its own sound. The project takes picture from a camera angle
+angle per camera body, each file in its place on the synchronized clock, holes
+as gaps. A body is recognised by its device (QuickTime make and model, or the
+Sony `C0001M01.XML` sidecar), whatever folders its cards were copied to; files
+of an unknown device (DJI) form one camera per folder. `scan.grouping:
+folders` makes every subfolder a camera instead. The recorder angles hold the
+whole recorder on the same clock, repaired where it lost samples, every part
+of a split take one after the other. By default each kind of track is one
+angle (`Recorder FRONT`, `Recorder REAR`, `Recorder MIX`; just `Recorder` when
+there is one kind). `export.recorder_angles` chooses them:
+
+```yaml
+export:
+  recorder_angles:
+    - name: Recorder          # one stereo angle: front left, rear right
+      left: "Zoom H2essential/Processed voice_front/*"
+      right: "Zoom H2essential/Processed voice_rear/*"
+    - name: Mix               # files as they are
+      files: "Zoom H2essential/*/*_MIX.WAV"
+```
+
+Patterns match paths inside the material folder; `left` and `right` must be
+tracks recorded together. The first angle is the project's sound. Recorder
+audio reaches Final Cut as 24-bit integer PCM in `export/recorder/` (it
+rejected the H2essential's 32-bit float WAV: "Invalid edit with no respective
+media"). Each angle keeps its own sound. The project takes picture from a camera angle
 and sound from the recorder; switch cameras in the angle viewer or by blading
 the project. With a rough cut, the angles stay uncut and the project holds one
 multicam clip per kept piece, so every cut can be reopened by trimming.
@@ -554,10 +575,9 @@ multicam clip per kept piece, so every cut can be reopened by trimming.
 The event, the project and the multicam clip are named after the material
 folder (`sony_run`, `sony_run Multicam`); set another name with `export.name`
 or **Final Cut event name** in the settings. The event lists the multicam or
-synchronized clip and every video file of the material, so they can be used
-outside the project. Files sync could not place and ignored false starts carry
+synchronized clip and every video file of the material (Sony proxies such as
+`C0030S03.MP4` excluded), so they can be used outside the project. Files sync could not place and ignored false starts carry
 the keyword **Not synchronized**.
-The recorder appears as **Recorder (repaired)** when sync repaired its losses.
 
 Media links are relative to the document (`../../DJI_0921.mov`), so import
 straight from the material folder as Final Cut sees it (for example over a

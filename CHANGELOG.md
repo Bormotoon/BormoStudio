@@ -6,6 +6,12 @@ All notable changes to Studio will be documented in this file.
 
 ### Changed
 
+- Final Cut multicam: one angle per camera body (device from QuickTime tags or
+  the Sony XML sidecar, `scan.grouping: auto`), not per folder; recorder
+  angles per kind of track, all parts of a take in one angle, or as chosen by
+  `export.recorder_angles` (including one stereo angle of two tracks).
+  Recorder audio is exported as 24-bit PCM: Final Cut rejected 32-bit float
+  WAV. Sony proxies are no longer listed in the event.
 - BormoStudio is now licensed under the GNU GPL v3 or later
   (`GPL-3.0-or-later`; it was MIT). The desktop app bundles PyQt6, which is
   GPL v3. Code from Podcast Reels Forge keeps its MIT notice.
@@ -43,6 +49,15 @@ All notable changes to Studio will be documented in this file.
 
 ### Fixed
 
+- Sync: parts of a recorder take split by the device (Broadcast WAV stamps
+  continuing to the sample) are placed one after the other; recordings the
+  device clock puts apart are never matched to each other. On a 6.5 h Zoom
+  take the parts had been joined by false text matches and the 7 h shoot
+  became a 196-min timeline with each camera's files stacked in parallel.
+- Recorder repair: tracks of one take (front, rear, mix, processed copies)
+  share one clock; a loss is applied only when most of them saw it, and then
+  to all of them alike. A loss between two continuous camera files no longer
+  counts the tracker's impossible backward jumps (a false 5.2 s insert).
 - The microphone speakers stage held every recorder file decoded at once and
   framed whole lanes for voice signatures (~9 GB plus ~5 GB per long lane on a
   30-file, 3-hour shoot); systemd-oomd killed the run and the desktop session

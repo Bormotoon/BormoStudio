@@ -18,6 +18,7 @@ from studio.core.av_calibration import calibration_view, picture_placement, pict
 from studio.core.project import AssetKind, AssetRole, Project, describe_artifact, stable_fingerprint
 from studio.core.timeline import EditMap, KeepRange, timeline_to_edited
 from studio.stages.base import Decision, GpuUse, Requirement, StageContext, StageOutput
+from studio.stages.export_recorder import RecorderPiece, recorder_pieces
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,6 +46,8 @@ class SequenceClip:
     source_duration_s: float | None = None
     # Name shown in the NLE; the file name when unset.
     label: str | None = None
+    # Sound of the recorder (its angles give the multicam its sound).
+    recorder: bool = False
 
     @property
     def name(self) -> str:
@@ -98,7 +101,7 @@ class ExportStage:
             for path in paths if path.is_file()
         ]
         return stable_fingerprint(
-            "export-v18", project.assets, project.placements, project.audio_warp_maps,
+            "export-v19", project.assets, project.placements, project.audio_warp_maps,
             inputs, settings.get("export", {}), settings.get("roughcut", {}),
             # Lip-sync calibration enters only once a camera is calibrated.
             *filter(None, [calibration_view(settings)]),
@@ -120,22 +123,30 @@ class ExportStage:
         # Final Cut event, project and multicam carry this name; files stay Studio.*.
         name = str(conf.get("name") or "").strip() or context.project.source_dir.name
         camera_audio = export_camera_audio(context)
+        recorder = recorder_pieces(context.project, context.settings,
+                                   context.work_dir / "export" / "recorder")
         shifts = picture_shifts(context.project, context.settings)
+
+        rendered = {*camera_audio.values(),
+                    *(piece.path for piece in recorder
+                      if piece.path.is_relative_to(context.work_dir))}
 
         def located(sequence: Sequence) -> Sequence:
             return replace(sequence, clips=tuple(
                 replace(clip, path=context.project.work_dir
                         / clip.path.relative_to(context.work_dir))
-                if clip.path in camera_audio.values() else clip for clip in sequence.clips
+                if clip.path in rendered else clip for clip in sequence.clips
             ))
 
         sequence = located(build_sequence(context.project, name, use_edit=bool(use_edit),
                                           retimed=True, camera_audio=camera_audio,
                                           marker_kinds=markers, marker_min_s=marker_min_s,
-                                          picture_shift=shifts))
+                                          picture_shift=shifts, recorder=recorder))
         fcpxml = context.work_dir / "export" / "Studio.fcpxml"
         xmeml = context.work_dir / "export" / "Studio.xml"
-        artifacts = list(camera_audio.values())
+        artifacts = [*camera_audio.values(),
+                     *(piece.path for piece in recorder
+                       if piece.path.is_relative_to(context.work_dir))]
         targets = conf.get("targets", ["multicam", "xmeml"])
         # The runner publishes work_dir into the project's work folder.
         published = context.project.work_dir / fcpxml.parent.relative_to(context.work_dir)
@@ -146,7 +157,7 @@ class ExportStage:
             # the project as multicam clips, so every cut can be reopened.
             uncut = located(build_sequence(context.project, name, use_edit=False,
                                            retimed=True, camera_audio=camera_audio,
-                                           picture_shift=shifts))
+                                           picture_shift=shifts, recorder=recorder))
             edit = roughcut_edit(context.project) if use_edit else None
             artifacts.append(write_multicam(
                 uncut, fcpxml if "fcpxml" not in targets
@@ -222,10 +233,13 @@ def build_sequence(project: Project, name: str = "Studio", *, use_edit: bool = T
                     retimed: bool = False,
                     camera_audio: dict[str, Path] | None = None,
                     marker_kinds: str = "all", marker_min_s: float = 0.0,
-                    picture_shift: Mapping[str, float] | None = None) -> Sequence:
+                    picture_shift: Mapping[str, float] | None = None,
+                    recorder: list[RecorderPiece] | None = None) -> Sequence:
     """``marker_kinds``: ``all``, ``cuts`` (accepted cuts only) or ``none``;
     cuts shorter than ``marker_min_s`` get no marker. ``picture_shift`` moves a
-    camera's picture earlier by its lip-sync calibration (asset id → seconds)."""
+    camera's picture earlier by its lip-sync calibration (asset id → seconds).
+    ``recorder``: the recorder angles' files (``export_recorder``); by default
+    one angle per placed recorder file."""
     assets = {asset.id: asset for asset in project.assets}
     clips: list[SequenceClip] = []
     recorders = [placement for placement in project.placements
@@ -298,7 +312,18 @@ def build_sequence(project: Project, name: str = "Studio", *, use_edit: bool = T
         camera_index += 1
     if not clips:
         raise ValueError("cannot build a sequence without placed camera clips")
-    for index, placement in enumerate(recorders):
+    if recorder is not None:
+        for index, piece in enumerate(recorder):
+            rate = piece.placement.k if retimed else 1.0
+            clips.append(audio_metadata(SequenceClip(
+                piece.asset_id, piece.path, piece.placement.in_s,
+                piece.placement.duration_s * rate, piece.placement.offset_s, -3000 - index,
+                True, has_video=False, rate=rate, angle=piece.angle, recorder=True,
+                # Never the file stem: Final Cut relinking by name would offer
+                # the original recorder, a different (too short) file.
+                label=piece.label,
+            )))
+    for index, placement in enumerate(recorders if recorder is None else []):
         asset = assets[placement.asset_id]
         repaired = project.outputs.get(f"recorder:{asset.id}", [])
         # The repaired recorder is the clock its placement was measured on.
@@ -309,7 +334,7 @@ def build_sequence(project: Project, name: str = "Studio", *, use_edit: bool = T
         clips.append(audio_metadata(SequenceClip(
             asset.id, path, placement.in_s, placement.duration_s * rate,
             placement.offset_s, -3000 - index, True, has_video=False, rate=rate,
-            angle=angle,
+            angle=angle, recorder=True,
             # Unlike the file stem, this never resembles the original recorder,
             # which Final Cut would offer, too short, when relinking by name.
             label=f"{angle} (repaired)" if path != project.source_dir / asset.path else angle,
@@ -363,12 +388,17 @@ def build_sequence(project: Project, name: str = "Studio", *, use_edit: bool = T
                       for keep in edit.keep) if edit is not None else start)
             markers.append(SequenceMarker(at, cut["note"], cut["reason"]))
     placed_ids = {placement.asset_id for placement in project.placements}
+    # Sony proxies (C0030S03.MP4 beside C0030.MP4 on the card) are copies, not
+    # material: furry listed each ZV-E10 clip twice in the Final Cut browser.
+    stems = {asset.path.stem.upper() for asset in project.assets}
+    proxies = {f"{stem}S03" for stem in stems} & stems
     unplaced = tuple(
         SequenceClip(asset.id, project.source_dir / asset.path, 0.0,
                      float(info["duration_s"]), 0.0, 0,
                      bool(info.get("audio_codec")), **_media_fields(info))
         for asset in project.assets
         if asset.kind == AssetKind.VIDEO and asset.id not in placed_ids
+        and asset.path.stem.upper() not in proxies
         and (info := asset.manual.get("media_info", {})).get("duration_s")
     )
     return Sequence(

@@ -221,3 +221,14 @@ def test_unplaced_files_are_listed_in_the_event(tmp_path: Path) -> None:
     assert listed["lost"].find("keyword").get("value") == "Not synchronized"
     assert listed["camera"].find("keyword") is None
     assert [clip.get("name") for clip in root.findall(".//spine//asset-clip")] == ["camera"]
+
+
+def test_sony_proxies_are_not_listed_beside_their_clips(tmp_path: Path) -> None:
+    project = Project(tmp_path, tmp_path / "_studio")
+    clip = Asset("c0030", Path("CLIP/C0030.MP4"), "video", AssetRole.CAMERA)
+    clip.manual["media_info"] = {"fps": "25", "duration_s": 6}
+    proxy = Asset("c0030s03", Path("SUB/C0030S03.MP4"), "video", AssetRole.IGNORE)
+    proxy.manual["media_info"] = {"fps": "25", "duration_s": 6}
+    project.assets = [clip, proxy]
+    project.placements = [SourcePlacement("c0030", 0, 0, 6)]
+    assert build_sequence(project).unplaced == ()

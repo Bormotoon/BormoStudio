@@ -65,7 +65,9 @@ def write_multicam(sequence: Sequence, output: Path, *, media_base: Path,
                       key=lambda element: _parse_time(element.get("offset", "0s")))
 
     end = max(clip.timeline_start_s + clip.duration_s for clip in clips)
-    has_recorder = any(name.startswith("Recorder") for name in names)
+    recorder_names = list(dict.fromkeys(clip.angle for clip in clips
+                                        if clip.recorder and clip.angle))
+    has_recorder = bool(recorder_names)
     if len(videos_names) == 1 and has_recorder:
         template = _synchronized(f"{sequence.name} Synchronized", videos_names[0],
                                  [name for name in names if name != videos_names[0]],
@@ -75,8 +77,7 @@ def write_multicam(sequence: Sequence, output: Path, *, media_base: Path,
             return deepcopy(template)
     else:
         angle_ids = {name: f"angle-{index}" for index, name in enumerate(names, 1)}
-        recorder = next((angle_ids[name] for name in names if name.startswith("Recorder")),
-                        None)
+        recorder = angle_ids[recorder_names[0]] if recorder_names else None
         media = ET.SubElement(resources, "media", id="r-multicam",
                               name=f"{sequence.name} Multicam")
         multicam = ET.SubElement(media, "multicam", format="r1", tcStart="0s",
