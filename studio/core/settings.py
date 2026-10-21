@@ -181,6 +181,9 @@ class ExportSettings:
     marker_min_s: float = 0.0
     # Final Cut event, project and multicam name; empty: the material folder's name.
     name: str = ""
+    # Recorder angles ({name, files} or {name, left, right}, path patterns);
+    # empty: one angle per kind of recorder track (export_recorder).
+    recorder_angles: list[dict[str, str]] = field(default_factory=list)
 
 
 @dataclass(slots=True)

@@ -261,6 +261,10 @@ SECTIONS: tuple[Section, ...] = (
                  "multicam: Final Cut multicam (Studio.fcpxml); xmeml: Premiere / Resolve "
                  "XML; fcpxml: the flat Final Cut timeline; otio: OpenTimelineIO."),
             Item("fcpxml_version", "FCPXML version"),
+            Item("recorder_angles", "Recorder angles",
+                 "Empty: one angle per kind of recorder track. Or a list of {name, "
+                 "files} or {name, left, right} with patterns of file paths in the "
+                 "material folder; left and right make one stereo angle."),
         )),
         Group("Markers", (
             Item("markers", "Markers",
