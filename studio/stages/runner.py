@@ -56,10 +56,16 @@ def run_stage_process(
     project = Project.load(project_path)
     # A private snapshot keeps the worker's inputs identical to the planner's,
     # even if the project YAML changes while the worker is running.
+    if (os.environ.get("BORMOFACTORY_ARBITER_ENABLED") == "1" or Path(os.environ.get("BORMOFACTORY_SOCKET_PATH") or "/run/bormofactory/arbiter.sock").exists()):
+        settings = dict(settings)
+        llm_cfg = dict(settings.get("llm") or {})
+        llm_cfg["managed"] = False
+        settings["llm"] = llm_cfg
     with tempfile.TemporaryDirectory(prefix=".settings-", dir=project.work_dir) as temporary:
         snapshot = Path(temporary) / "settings.yaml"
         snapshot.write_text(yaml.safe_dump(settings), encoding="utf-8")
-        return _run_stage_process(
+        with _stage_lease_context(stage_id, settings):
+            return _run_stage_process(
             stage_id,
             project_path,
             snapshot,
@@ -71,6 +77,25 @@ def run_stage_process(
             on_event,
             fingerprint_parts,
         )
+
+
+_STAGE_ARBITER_PROFILES = {
+    "transcribe": "whisper-large-v3",
+    "diarize": "forge-diarize",
+    "cut": "studio-render",
+    "render": "studio-render",
+}
+
+
+def _stage_lease_context(stage_id: str, settings: dict[str, Any]):
+    sock = Path(os.environ.get("BORMOFACTORY_SOCKET_PATH") or "/run/bormofactory/arbiter.sock")
+    arbiter_on = os.environ.get("BORMOFACTORY_ARBITER_ENABLED") == "1" or sock.exists()
+    profile = _STAGE_ARBITER_PROFILES.get(stage_id)
+    if not arbiter_on or profile is None or os.environ.get("BORMOFACTORY_LEASE_ID"):
+        return contextlib.nullcontext()
+    from bormofactory.resources.lease import gpu5060_lease
+
+    return gpu5060_lease(project="bormostudio", profile=profile, mode="exclusive")
 
 
 def _run_stage_process(

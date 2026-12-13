@@ -236,6 +236,12 @@ def llama_trial(
     """Start an owned server with ``params``, time one completion, stop it."""
     from studio.llm.server import LlamaServer, server_arguments
 
+    if (
+        (os.environ.get("BORMOFACTORY_ARBITER_ENABLED") == "1" or Path(os.environ.get("BORMOFACTORY_SOCKET_PATH") or "/run/bormofactory/arbiter.sock").exists())
+        and not os.environ.get("BORMOFACTORY_LEASE_ID")
+    ):
+        raise RuntimeError("llama_trial requires an exclusive GPU lease when BormoFactory arbiter is active")
+
     port = _free_port()
     settings = {**llm, **params}
     server = LlamaServer(Path(executable), model, work_dir, port,
