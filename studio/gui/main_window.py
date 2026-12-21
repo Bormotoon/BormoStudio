@@ -15,6 +15,7 @@ from PyQt6.QtWidgets import (
     QApplication,
     QCheckBox,
     QFileDialog,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QListWidget,
@@ -36,10 +37,11 @@ from studio.gui.bridge import RunnerBridge
 from studio.gui.cut_timeline import CutTimeline, TimelineCut
 from studio.gui.material import MaterialPage
 from studio.gui.modules import ModulesPage
-from studio.gui.settings_page import BasicOptions, SettingsPage
+from studio.gui.settings_page import SettingsPage
 from studio.gui.setup_wizard import SetupWizard
 from studio.gui.source_timeline import SourceTimeline
 from studio.gui.subtitles import SubtitleEditor
+from studio.gui.wizard import WorkflowWizard
 from studio.stages.timeline_preview import TimelinePreview
 
 # Navigation rows the basic mode hides: Material, Plan, Edit, Subtitles, Settings.
@@ -50,13 +52,14 @@ class MainWindow(QMainWindow):
     def __init__(self, preferences: QSettings | None = None) -> None:
         super().__init__()
         self.setWindowTitle("BormoStudio")
-        self.resize(1100, 720)
+        self.resize(1180, 780)
         # Per-user GUI choices such as the mode; project settings live in the project.
         self.preferences = preferences or QSettings("BormoStudio", "Studio")
         self.bridge = RunnerBridge(self)
         self.source: Path | None = None
         self.pending_view = "material"
         self.navigation = QListWidget()
+        self.navigation.setObjectName("navList")
         self.navigation.addItems(
             ["Start", "Material", "Plan", "Edit", "Work", "Result", "Subtitles"]
         )
@@ -119,14 +122,31 @@ class MainWindow(QMainWindow):
         self.advanced.setToolTip("Every processing setting, the material and plan pages, "
                                  "cut review and subtitles")
         about_button = QPushButton("About / Licenses")
+        about_button.setObjectName("ghostBtn")
         about_button.clicked.connect(lambda: AboutDialog(self).exec())
-        side = QVBoxLayout()
-        side.addWidget(self.navigation)
+
+        sidebar = QFrame()
+        sidebar.setObjectName("sidebar")
+        sidebar.setFixedWidth(220)
+        side = QVBoxLayout(sidebar)
+        side.setContentsMargins(14, 18, 14, 16)
+        side.setSpacing(8)
+        brand_title = QLabel("BormoStudio")
+        brand_title.setObjectName("brandTitle")
+        brand_sub = QLabel("STUDIO SUITE")
+        brand_sub.setObjectName("brandSubtitle")
+        side.addWidget(brand_title)
+        side.addWidget(brand_sub)
+        side.addSpacing(8)
+        side.addWidget(self.navigation, 1)
         side.addWidget(self.advanced)
         side.addWidget(about_button)
+
         layout = QHBoxLayout()
-        layout.addLayout(side, 1)
-        layout.addWidget(self.pages, 4)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        layout.addWidget(sidebar)
+        layout.addWidget(self.pages, 1)
         central = QWidget()
         central.setLayout(layout)
         self.setCentralWidget(central)
@@ -168,26 +188,31 @@ class MainWindow(QMainWindow):
     def _build_pages(self) -> None:
         start = QWidget()
         start_layout = QVBoxLayout(start)
-        title = QLabel("Turn raw recordings into an editable project")
-        title.setObjectName("hero")
-        start_layout.addWidget(title)
-        start_layout.addWidget(self._basic_start())
+        start_layout.setContentsMargins(0, 0, 0, 0)
+        start_layout.setSpacing(0)
+        start_layout.addWidget(self._basic_start(), 1)
         self.advanced_start = QWidget()
         advanced_layout = QVBoxLayout(self.advanced_start)
-        advanced_layout.setContentsMargins(0, 0, 0, 0)
+        advanced_layout.setContentsMargins(24, 20, 24, 20)
+        advanced_layout.setSpacing(12)
+        adv_title = QLabel("Turn raw recordings into an editable project")
+        adv_title.setObjectName("hero")
+        advanced_layout.addWidget(adv_title)
         choose = QPushButton("Choose material folder")
+        choose.setObjectName("primaryBtn")
         choose.clicked.connect(self._choose)
-        advanced_layout.addWidget(choose)
+        advanced_layout.addWidget(choose, alignment=Qt.AlignmentFlag.AlignLeft)
         setup = QPushButton("Set up processing")
         setup.clicked.connect(self._setup)
-        advanced_layout.addWidget(setup)
-        start_layout.addWidget(self.advanced_start)
-        start_layout.addStretch()
+        advanced_layout.addWidget(setup, alignment=Qt.AlignmentFlag.AlignLeft)
+        advanced_layout.addStretch()
+        start_layout.addWidget(self.advanced_start, 1)
         self.pages.addWidget(start)
         self.pages.addWidget(self.material)
         plan = self._page(self.plan_label, "Build plan", self._plan)
         self.pages.addWidget(plan)
         run = QPushButton("Run processing plan")
+        run.setObjectName("primaryBtn")
         run.clicked.connect(self._run)
         self.install_target: tuple[str, str] | None = None
         self.install_button = QPushButton("Install missing requirement")
@@ -200,12 +225,18 @@ class MainWindow(QMainWindow):
         self.pages.addWidget(self._review_page())
         work = QWidget()
         work_layout = QVBoxLayout(work)
+        work_layout.setContentsMargins(24, 20, 24, 20)
+        work_layout.setSpacing(12)
+        work_title = QLabel("Обработка проекта")
+        work_title.setObjectName("hero")
+        work_layout.addWidget(work_title)
         work_layout.addWidget(self.progress_label)
         work_layout.addWidget(self.progress_bar)
         work_layout.addWidget(self.log, 1)
         cancel = QPushButton("Cancel")
+        cancel.setObjectName("dangerBtn")
         cancel.clicked.connect(self.bridge.cancel)
-        work_layout.addWidget(cancel)
+        work_layout.addWidget(cancel, alignment=Qt.AlignmentFlag.AlignLeft)
         self.pages.addWidget(work)
         result = self._page(self.result, "Open export folder", self._open_result)
         result_layout = result.layout()
@@ -217,34 +248,20 @@ class MainWindow(QMainWindow):
         self.pages.addWidget(self.settings_page)
 
     def _basic_start(self) -> QWidget:
-        """Basic mode: choose a folder, glance at four choices, process."""
-        self.basic_start = QWidget()
-        layout = QVBoxLayout(self.basic_start)
-        layout.setContentsMargins(0, 0, 0, 0)
-        intro = QLabel(
-            "Choose the folder with the recordings. Studio finds the cameras and the "
-            "recorder, synchronizes them, transcribes the speech, removes pauses and "
-            "retakes and writes Final Cut Pro and Premiere projects into _studio/export."
-        )
-        intro.setWordWrap(True)
-        layout.addWidget(intro)
-        choose = QPushButton("Choose material folder")
-        choose.clicked.connect(self._choose_basic)
-        layout.addWidget(choose)
-        self.folder_label = QLabel("No folder chosen yet.")
-        self.folder_label.setWordWrap(True)
-        layout.addWidget(self.folder_label)
-        self.basic_options = BasicOptions()
-        self.basic_options.setEnabled(False)
-        layout.addWidget(self.basic_options)
-        self.process_button = QPushButton("Process")
-        self.process_button.setEnabled(False)
-        self.process_button.clicked.connect(self._process)
-        layout.addWidget(self.process_button)
-        self.basic_status = QLabel("")
-        self.basic_status.setWordWrap(True)
-        layout.addWidget(self.basic_status)
-        return self.basic_start
+        """Basic mode: macOS-style dual-mode wizard (Reels Forge / WhisperSync)."""
+        self.wizard = WorkflowWizard()
+        self.basic_start: QWidget = self.wizard
+        self.folder_label = self.wizard.folder_label
+        self.basic_options = self.wizard.basic_options
+        self.process_button = self.wizard.process_button
+        self.basic_status = self.wizard.basic_status
+        self.wizard.source_selected.connect(self._on_wizard_source)
+        self.wizard.process_requested.connect(self._process)
+        return self.wizard
+
+    def _on_wizard_source(self, folder: Path) -> None:
+        self.source = folder
+        self.subtitles.dirty = False
 
     def _mode_toggled(self, advanced: bool) -> None:
         # The basic mode hides the settings page: unsaved edits there would block runs.
@@ -277,17 +294,8 @@ class MainWindow(QMainWindow):
     def _load_basic(self) -> None:
         if self.source is None:
             return
-        self.folder_label.setText(f"Material: {self.source}")
-        try:
-            self.basic_options.load(self.source / "_studio")
-        except (ValueError, OSError) as exc:
-            self.basic_options.setEnabled(False)
-            self.process_button.setEnabled(False)
-            self.basic_status.setText(f"{exc}\nFix the project settings in the advanced mode.")
-            return
-        self.basic_options.setEnabled(True)
-        self.process_button.setEnabled(True)
-        self.basic_status.setText("")
+        self.wizard.source = self.source
+        self.wizard.load_from_project(self.source / "_studio")
 
     def _choose_basic(self) -> None:
         if not self.settings_page.confirm_discard() or not self.subtitles.confirm_discard():
@@ -300,14 +308,14 @@ class MainWindow(QMainWindow):
         self._load_basic()
 
     def _process(self) -> None:
-        """Save the basic choices and run the whole pipeline on the chosen folder."""
+        """Save the wizard choices and run the whole pipeline on the chosen source."""
         if self.source is None:
             return
         if self.bridge.process.state() != QProcess.ProcessState.NotRunning:
             self.basic_status.setText("Processing is already running.")
             return
         try:
-            self.basic_options.save(self.source / "_studio")
+            self.wizard.save(self.source / "_studio")
             self.bridge.start("run", self.source, ["--events"])
         except (ValueError, OSError, RuntimeError) as exc:
             self.basic_status.setText(str(exc))
@@ -788,6 +796,7 @@ class MainWindow(QMainWindow):
 
 def main() -> int:
     app = QApplication(sys.argv)
+    app.setStyle("Fusion")
     stylesheet = files("studio.gui").joinpath("theme.qss").read_text(encoding="utf-8")
     app.setStyleSheet(stylesheet)
     window = MainWindow()
