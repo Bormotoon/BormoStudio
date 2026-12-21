@@ -948,7 +948,7 @@ def run_cascade(
                 failed += 1
         ctrl = control_accuracy(segments, "llm", pre_llm_ref)
         gated = False
-        if ctrl["checked"] > 0 and ctrl["accuracy"] is not None and ctrl["accuracy"] <= baseline:
+        if ctrl["checked"] > 0 and (ctrl["correct"] / ctrl["checked"]) <= baseline:
             gated = True
             for item in segments:
                 item.votes.pop("llm", None)

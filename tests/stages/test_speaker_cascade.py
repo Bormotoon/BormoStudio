@@ -355,12 +355,25 @@ def test_llm_step_gated_when_accuracy_at_or_below_majority_baseline(tmp_path: Pa
     assert CASCADE_VERSION == "cascade-v4"
     segs = [Segment(i, float(i), float(i + 1), "x", speaker="A" if i < 8 else "B")
             for i in range(10)]
+    assert majority_baseline([], []) == 0.0
+    assert control_accuracy([], "llm", {}) == {
+        "checked": 0, "correct": 0, "accuracy": None,
+    }
     assert majority_baseline(segs, ["A", "B"]) == pytest.approx(0.8)
     segs[0].votes["llm"] = {"A": 1.0}
     segs[1].votes["llm"] = {"B": 1.0}
     assert control_accuracy(segs, "llm", {0: "A", 1: "A"}) == {
         "checked": 2, "correct": 1, "accuracy": 0.5,
     }
+    # Three-speaker calibrate floor uses chance (1/3) instead of 0.5.
+    bad = [Segment(i, float(i), float(i + 1), "x",
+                   votes={"a": {"A": 1.0}, "b": {"A": 1.0}, "bad": {"C": 1.0}},
+                   weights={"a": 1.0, "b": 1.0, "bad": 1.0})
+           for i in range(6)]
+    rel3 = calibrate(bad, ["A", "B", "C"], "audio", set())
+    assert rel3["bad"] < 0.5
+    assert rel3["bad"] >= (1.0 / 3.0) - 1e-9
+    assert calibrate([], [], "audio", set()) == {}
 
     project, raw = _three_sources(tmp_path)
     # Create an uncertain interval (60-80 s) where camA lags and camB is silent.

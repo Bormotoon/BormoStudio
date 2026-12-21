@@ -37,10 +37,104 @@ def test_group_windows_merges_overlapping_and_close_preserves_order() -> None:
 
 def test_group_windows_handles_empty_duplicate_and_zero_length() -> None:
     assert camera_evidence.group_windows([]) == []
-    groups = camera_evidence.group_windows([(5.0, 5.0), (5.0, 6.0)])
+    groups = camera_evidence.group_windows([(5.0, 5.0), (5.0, 6.0), (5.0, 6.0)])
     assert len(groups) == 1
     assert groups[0].start == 5.0 and groups[0].end == 6.0
-    assert len(groups[0].members) == 2
+    assert [idx for idx, _s, _e in groups[0].members] == [0, 1, 2]
+
+
+def test_segment_ffmpeg_cmd_applies_scale_for_4k_and_omits_for_720p(tmp_path: Path) -> None:
+    seg = camera_evidence.WindowSegment(1.0, 5.5, ((0, 1.0, 5.5),))
+    cmd_4k = camera_evidence._segment_ffmpeg_cmd(
+        tmp_path / "clip.mp4", seg, src_w=3840, src_h=2160, work_w=1280, work_h=720,
+        vfps=25, device="cpu",
+    )
+    vf_4k = cmd_4k[cmd_4k.index("-vf") + 1]
+    assert "scale=1280:720" in vf_4k
+    cmd_720 = camera_evidence._segment_ffmpeg_cmd(
+        tmp_path / "clip.mp4", seg, src_w=1280, src_h=720, work_w=1280, work_h=720,
+        vfps=25, device="cpu",
+    )
+    vf_720 = cmd_720[cmd_720.index("-vf") + 1]
+    assert "scale=" not in vf_720
+
+
+def test_window_speaking_score_slices_crops_and_aligns_offset() -> None:
+    import sys
+    import types
+
+    seen: list[tuple[int, int]] = []
+
+    class _FakeTensor:
+        def __init__(self, values: list[Any]) -> None:
+            self.values = values
+
+    fake_torch = types.ModuleType("torch")
+    fake_torch.stack = lambda items: _FakeTensor(list(items))  # type: ignore[attr-defined]
+
+    def fake_scores(feats: np.ndarray, crops: Any, first_frame: int, device: str) -> np.ndarray:
+        seen.append((len(crops.values), first_frame))
+        return np.array([1.0, 3.0], dtype=np.float32)
+
+    track = Track(id=0, shot=0)
+    track.crop_first = 10
+    track.crops = list(range(100))  # frames 10..109
+    empty_track = Track(id=1, shot=0)
+    feats = np.zeros((200, 13), dtype=np.float32)
+    with (
+        patch.dict(sys.modules, {"torch": fake_torch}),
+        patch.object(active_speaker, "speaking_scores", side_effect=fake_scores),
+    ):
+        score = camera_evidence._window_speaking_score(
+            feats, [empty_track, track], win_f0=25, win_f1=50, step=5, device="cpu"
+        )
+    assert score == pytest.approx(2.0)
+    # Overlap [25, 50) inside track [10, 110) -> 25 crops starting at offset 0.
+    assert seen == [(25, 0)]
+
+
+def test_window_evidence_short_decode_does_not_produce_nan(tmp_path: Path) -> None:
+    video = tmp_path / "clip.mp4"
+    video.write_bytes(b"")
+    windows = [(1.0, 3.0), (4.5, 6.5)]
+
+    def short_scan(
+        _video: Path,
+        seg: camera_evidence.WindowSegment,
+        _detector: Any,
+        _settings: TrackingSettings,
+        *,
+        src_w: int,
+        src_h: int,
+        work_w: int,
+        work_h: int,
+        collect_crops: bool,
+    ) -> tuple[list[list[Face]], list[Track]]:
+        assert (src_w, src_h) == (3840, 2160)
+        assert (work_w, work_h) == (1280, 720)
+        track = Track(id=0, shot=0)
+        track.idx = [0, 1]
+        track.faces = [Face(0.5, 0.5, 100.0, 200.0, 0.99)] * 2
+        # Only 2 samples decoded, far before the second window at s0=45.
+        return [[], []], [track]
+
+    class _FakeDetector:
+        def __init__(self, src_w: int, src_h: int, device: str) -> None:
+            self.src_w = src_w
+            self.src_h = src_h
+
+    with (
+        patch.object(camera_evidence, "probe_size", return_value=(3840, 2160)),
+        patch.object(camera_evidence, "_cuda_ready", return_value=True),
+        patch.object(camera_evidence, "GpuFaceDetector", _FakeDetector),
+        patch.object(camera_evidence, "_scan_segment_video", side_effect=short_scan),
+        patch.object(active_speaker, "asd_available", return_value=False),
+    ):
+        result = camera_evidence.window_evidence(
+            video, windows, TrackingSettings(device="cuda", active_speaker=True, detect_fps=5.0)
+        )
+    assert result["windows"][1]["faces"] == 0
+    assert result["windows"][1]["face_height"] == 0.0
 
 
 def test_working_size_downscales_4k_and_preserves_even_dimensions() -> None:
@@ -77,11 +171,14 @@ def test_window_evidence_groups_calls_and_preserves_input_order(tmp_path: Path) 
         _detector: Any,
         _settings: TrackingSettings,
         *,
+        src_w: int,
+        src_h: int,
         work_w: int,
         work_h: int,
         collect_crops: bool,
     ) -> tuple[list[list[Face]], list[Track]]:
         scan_calls.append((seg.start, seg.end))
+        assert (src_w, src_h) == (3840, 2160)
         assert (work_w, work_h) == (1280, 720)
         n = int(round((seg.end - seg.start) * 5))
         samples = [[] for _ in range(n)]

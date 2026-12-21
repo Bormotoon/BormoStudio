@@ -140,27 +140,22 @@ def _slice_audio_window(
     return pcm[lo:hi]
 
 
-def _scan_segment_video(
+def _segment_ffmpeg_cmd(
     video: Path,
     seg: WindowSegment,
-    detector: GpuFaceDetector,
-    settings: TrackingSettings,
     *,
+    src_w: int,
+    src_h: int,
     work_w: int,
     work_h: int,
-    collect_crops: bool,
-) -> tuple[list[list[Face]], list[Track]]:
-    """Decode one contiguous video segment once with ffmpeg-side downscale."""
-    import torch
-    import torch.nn.functional as F
-
-    device = settings.device
-    vfps = active_speaker.VIDEO_FPS
-    step = max(1, int(round(vfps / settings.detect_fps)))
+    vfps: float,
+    device: str,
+) -> list[str]:
+    """Build the single ffmpeg video decode command for one contiguous segment."""
     vf_parts = [f"fps={vfps}"]
-    if (work_w, work_h) != (detector.src_w, detector.src_h):
+    if (work_w, work_h) != (src_w, src_h):
         vf_parts.append(f"scale={work_w}:{work_h}")
-    cmd = [
+    return [
         ffmpeg_bin(),
         "-hide_banner",
         "-nostdin",
@@ -183,6 +178,38 @@ def _scan_segment_video(
         "rawvideo",
         "pipe:1",
     ]
+
+
+def _scan_segment_video(
+    video: Path,
+    seg: WindowSegment,
+    detector: GpuFaceDetector,
+    settings: TrackingSettings,
+    *,
+    src_w: int,
+    src_h: int,
+    work_w: int,
+    work_h: int,
+    collect_crops: bool,
+) -> tuple[list[list[Face]], list[Track]]:
+    """Decode one contiguous video segment once with ffmpeg-side downscale."""
+    import torch
+    import torch.nn.functional as F
+
+    device = settings.device
+    vfps = active_speaker.VIDEO_FPS
+    step = max(1, int(round(vfps / settings.detect_fps)))
+    min_face_px = settings.min_face_size * (work_h / src_h) if src_h > 0 else settings.min_face_size
+    cmd = _segment_ffmpeg_cmd(
+        video,
+        seg,
+        src_w=src_w,
+        src_h=src_h,
+        work_w=work_w,
+        work_h=work_h,
+        vfps=vfps,
+        device=device,
+    )
     linker = TrackLinker(src_w=work_w, src_h=work_h, fps=vfps / step)
     samples: list[list[Face]] = []
     frame_bytes = work_w * work_h * 3 // 2
@@ -210,7 +237,7 @@ def _scan_segment_video(
                     found = [
                         face
                         for face in detector.detect_nv12(batch[0])
-                        if face.height_px >= settings.min_face_size
+                        if face.height_px >= min_face_px
                     ]
                     faces = merge_faces(found, min_distance=0.02)
                     samples.append(faces)
@@ -319,6 +346,8 @@ def window_evidence(
             seg,
             detector,
             settings,
+            src_w=src_w,
+            src_h=src_h,
             work_w=work_w,
             work_h=work_h,
             collect_crops=use_asd,
@@ -327,7 +356,7 @@ def window_evidence(
         for orig_idx, w_start, w_end in seg.members:
             s0 = max(0, int(round((w_start - seg.start) * sample_fps)))
             s1 = min(len(samples), max(s0, int(round((w_end - seg.start) * sample_fps))))
-            n = s1 - s0
+            n = max(0, s1 - s0)
             strong: list[Track] = []
             heights: list[float] = []
             for track in tracks:
@@ -336,7 +365,7 @@ def window_evidence(
                     for idx, face in zip(track.idx, track.faces, strict=True)
                     if s0 <= idx < s1
                 ]
-                if n and len(in_win) >= 0.5 * n:
+                if n > 0 and len(in_win) >= 0.5 * n:
                     strong.append(track)
                     heights.append(
                         float(np.median([face.height_px for _i, face in in_win])) / work_h
