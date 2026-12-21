@@ -267,3 +267,17 @@ def test_grouped_audio_mfcc_matches_per_window_decode_and_is_faster(tmp_path: Pa
         corr = float(np.corrcoef(old[:common].ravel(), new[:common].ravel())[0, 1])
         assert corr > 0.99
     assert new_s < old_s
+
+
+def test_segment_ffmpeg_cmd_omits_cuda_hwaccel_on_fallback() -> None:
+    seg = camera_evidence.WindowSegment(start=1.0, end=5.0, members=((0, 1.0, 5.0),))
+    cmd_cuda = camera_evidence._segment_ffmpeg_cmd(
+        Path("clip.mp4"), seg, src_w=3840, src_h=2160, work_w=1280, work_h=720,
+        vfps=25, device="cuda", hwaccel=True,
+    )
+    cmd_fallback = camera_evidence._segment_ffmpeg_cmd(
+        Path("clip.mp4"), seg, src_w=3840, src_h=2160, work_w=1280, work_h=720,
+        vfps=25, device="cuda", hwaccel=False,
+    )
+    assert "-hwaccel" in cmd_cuda
+    assert "-hwaccel" not in cmd_fallback

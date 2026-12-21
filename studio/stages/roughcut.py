@@ -9,6 +9,7 @@ from typing import Any
 
 from studio.core.audio_spans import Span, detect_silence, unknown_sound_spans, word_gaps
 from studio.core.project import Project, stable_fingerprint
+from studio.core.settings import fingerprint_view
 from studio.core.timeline import file_to_timeline, timeline_to_file
 from studio.core.transcript import Transcript, Word
 from studio.core.voice_fill import subtract
@@ -114,7 +115,7 @@ class RoughcutStage:
         return stable_fingerprint(
             "roughcut-v6", content, project.placements,
             _sha256(source, project.work_dir) if source and source.is_file() else "missing",
-            settings.get("roughcut", {}), llm_identity,
+            fingerprint_view("roughcut", settings.get("roughcut", {})), llm_identity,
         )
 
     def run(self, context: StageContext) -> StageOutput:

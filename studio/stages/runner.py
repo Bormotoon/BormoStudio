@@ -65,7 +65,7 @@ def run_stage_process(
     with tempfile.TemporaryDirectory(prefix=".settings-", dir=project.work_dir) as temporary:
         snapshot = Path(temporary) / "settings.yaml"
         snapshot.write_text(yaml.safe_dump(settings), encoding="utf-8")
-        with _stage_lease_context(stage_id):
+        with _stage_lease_context(stage_id, settings):
             return _run_stage_process(
                 stage_id,
                 project_path,
@@ -82,15 +82,68 @@ def run_stage_process(
 
 _STAGE_ARBITER_PROFILES = {
     "transcribe": "whisper-large-v3",
+    "sync": "whisper-large-v3",
     "speakers": "forge-diarize",
-    "roughcut": "studio-render",
     "program": "studio-render",
     "reel_render": "studio-render",
 }
 
+_NON_CUDA_DEVICES = frozenset({"cpu", "mlx"})
+_NON_CUDA_ENCODERS = frozenset({"cpu", "libx264", "videotoolbox"})
 
-def _stage_lease_context(stage_id: str) -> contextlib.AbstractContextManager[Any]:
+
+def _stage_arbiter_profile(stage_id: str, settings: dict[str, Any]) -> str | None:
+    """Return the GPU arbiter profile needed by ``stage_id`` under ``settings``."""
     profile = _STAGE_ARBITER_PROFILES.get(stage_id)
+    if profile is None:
+        return None
+    if stage_id == "transcribe":
+        tr = settings.get("transcribe") or {}
+        device = str(tr.get("device", "auto")).lower()
+        return None if device in _NON_CUDA_DEVICES else profile
+    if stage_id == "sync":
+        sync = settings.get("sync") or {}
+        tr = settings.get("transcribe") or {}
+        tr_device = str(tr.get("device", "auto")).lower()
+        needs_whisper = (
+            str(sync.get("self_check", "off")).lower() != "off"
+            and tr_device not in _NON_CUDA_DEVICES
+        )
+        needs_sep = (
+            str(sync.get("voice_enhance", "off")).lower() != "off"
+            or bool(sync.get("camera_ambience", False))
+        )
+        return profile if (needs_whisper or needs_sep) else None
+    if stage_id == "speakers":
+        sp = settings.get("speakers") or {}
+        method = str(sp.get("method", "auto")).lower()
+        if method not in {"pyannote", "cascade"}:
+            return None
+        device = str(sp.get("device", "cpu")).lower()
+        uses_cuda_diarize = device not in _NON_CUDA_DEVICES
+        uses_cuda_vision = method == "cascade" and bool(sp.get("cascade_vision", True))
+        return profile if (uses_cuda_diarize or uses_cuda_vision) else None
+    if stage_id == "program":
+        prog = settings.get("program") or {}
+        encoder = str(prog.get("encoder", "auto")).lower()
+        return None if encoder in _NON_CUDA_ENCODERS else profile
+    if stage_id == "reel_render":
+        reels = settings.get("reels") or {}
+        encoder = str(reels.get("encoder", "auto")).lower()
+        uses_nvenc = encoder not in _NON_CUDA_ENCODERS
+        uses_vision = (
+            bool(reels.get("tracking", False))
+            and str(reels.get("tracking_device", "cuda")).lower() not in _NON_CUDA_DEVICES
+        )
+        return profile if (uses_nvenc or uses_vision) else None
+    return profile
+
+
+def _stage_lease_context(
+    stage_id: str,
+    settings: dict[str, Any] | None = None,
+) -> contextlib.AbstractContextManager[Any]:
+    profile = _stage_arbiter_profile(stage_id, settings or {})
     if not arbiter_active() or profile is None or os.environ.get("BORMOFACTORY_LEASE_ID"):
         return contextlib.nullcontext()
     from bormofactory.resources.lease import gpu5060_lease

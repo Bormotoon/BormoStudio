@@ -8,6 +8,7 @@ instead of spawning one 4K ``ffmpeg`` seek/decode per window.
 
 from __future__ import annotations
 
+import logging
 import subprocess
 import tempfile
 from dataclasses import dataclass
@@ -30,6 +31,8 @@ from studio.vision.face_track import (
     probe_size,
 )
 from studio.vision.ffmpeg import ffmpeg_bin
+
+LOG = logging.getLogger(__name__)
 
 DEFAULT_MAX_GAP_S = 2.0
 DEFAULT_WORK_MAX_HEIGHT = 720
@@ -150,6 +153,7 @@ def _segment_ffmpeg_cmd(
     work_h: int,
     vfps: float,
     device: str,
+    hwaccel: bool = True,
 ) -> list[str]:
     """Build the single ffmpeg video decode command for one contiguous segment."""
     vf_parts = [f"fps={vfps}"]
@@ -162,7 +166,7 @@ def _segment_ffmpeg_cmd(
         "-nostats",
         "-v",
         "error",
-        *(["-hwaccel", "cuda"] if device.startswith("cuda") else []),
+        *(["-hwaccel", "cuda"] if hwaccel and device.startswith("cuda") else []),
         "-ss",
         f"{seg.start:.3f}",
         "-to",
@@ -191,6 +195,7 @@ def _scan_segment_video(
     work_w: int,
     work_h: int,
     collect_crops: bool,
+    hwaccel: bool = True,
 ) -> tuple[list[list[Face]], list[Track]]:
     """Decode one contiguous video segment once with ffmpeg-side downscale."""
     import torch
@@ -209,6 +214,7 @@ def _scan_segment_video(
         work_h=work_h,
         vfps=vfps,
         device=device,
+        hwaccel=hwaccel,
     )
     linker = TrackLinker(src_w=work_w, src_h=work_h, fps=vfps / step)
     samples: list[list[Face]] = []
@@ -217,6 +223,8 @@ def _scan_segment_video(
     if device.startswith("cuda"):
         host = host.pin_memory()
     view = memoryview(host.numpy())  # type: ignore[arg-type]
+    returncode = 0
+    stderr_tail = ""
     with tempfile.TemporaryFile() as err:
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=err)
         assert proc.stdout is not None
@@ -262,8 +270,10 @@ def _scan_segment_video(
                         sampled = F.grid_sample(
                             gray, grid, mode="bilinear", padding_mode="zeros", align_corners=False
                         )
+                        # Keep stored crops on CPU so long segments do not accumulate VRAM;
+                        # active_speaker.speaking_scores streams chunks back to GPU.
                         crops = sampled.add_(110.0).round_().clamp_(0, 255).to(torch.uint8)
-                        crops = crops.view(got, len(live), 112, 112)
+                        crops = crops.view(got, len(live), 112, 112).cpu()
                         for k, track in enumerate(live):
                             if track.crop_first < 0:
                                 track.crop_first = frame
@@ -273,7 +283,38 @@ def _scan_segment_video(
                         break
         finally:
             proc.stdout.close()
-            proc.wait()
+            returncode = proc.wait()
+            if returncode != 0:
+                err.seek(0)
+                stderr_tail = err.read().decode("utf-8", errors="replace").strip()[-400:]
+    if returncode != 0 and frame == 0:
+        if hwaccel and device.startswith("cuda"):
+            LOG.warning(
+                "CUDA hwaccel decode failed for %s [%.2f..%.2f] (%s); retrying on CPU decode",
+                video.name,
+                seg.start,
+                seg.end,
+                stderr_tail or f"exit {returncode}",
+            )
+            return _scan_segment_video(
+                video,
+                seg,
+                detector,
+                settings,
+                src_w=src_w,
+                src_h=src_h,
+                work_w=work_w,
+                work_h=work_h,
+                collect_crops=collect_crops,
+                hwaccel=False,
+            )
+        LOG.warning(
+            "ffmpeg decode failed for %s [%.2f..%.2f]: %s",
+            video.name,
+            seg.start,
+            seg.end,
+            stderr_tail or f"exit {returncode}",
+        )
     return samples, linker.tracks
 
 
@@ -392,5 +433,7 @@ def window_evidence(
                 "face_height": max(heights) if heights else 0.0,
                 "speaking": speaking,
             }
+        for track in tracks:
+            track.crops.clear()
     results = [item for item in ordered if item is not None]
     return {"windows": results, "active_speaker": use_asd}

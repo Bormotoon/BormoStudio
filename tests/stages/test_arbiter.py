@@ -92,19 +92,26 @@ def test_stage_arbiter_profiles_match_real_stage_registry() -> None:
 
 
 @pytest.mark.parametrize(
-    ("stage_id", "expected_profile"),
+    ("stage_id", "stage_settings", "expected_profile"),
     [
-        ("transcribe", "whisper-large-v3"),
-        ("speakers", "forge-diarize"),
-        ("roughcut", "studio-render"),
-        ("program", "studio-render"),
-        ("reel_render", "studio-render"),
+        ("transcribe", {"transcribe": {"device": "cuda"}}, "whisper-large-v3"),
+        ("sync", {"sync": {"self_check": "warn"}, "transcribe": {"device": "cuda"}},
+         "whisper-large-v3"),
+        ("sync", {"sync": {"voice_enhance": "denoise"}}, "whisper-large-v3"),
+        ("speakers", {"speakers": {"method": "pyannote", "device": "cuda"}}, "forge-diarize"),
+        ("speakers", {"speakers": {"method": "cascade", "device": "cpu", "cascade_vision": True}},
+         "forge-diarize"),
+        ("program", {"program": {"encoder": "auto"}}, "studio-render"),
+        ("reel_render", {"reels": {"encoder": "nvenc"}}, "studio-render"),
+        ("reel_render", {"reels": {"encoder": "cpu", "tracking": True, "tracking_device": "cuda"}},
+         "studio-render"),
     ],
 )
 def test_gpu_stage_acquires_lease_and_disables_managed_llm_when_enabled(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     stage_id: str,
+    stage_settings: dict[str, Any],
     expected_profile: str,
 ) -> None:
     _clear_arbiter_env(monkeypatch, tmp_path)
@@ -133,7 +140,7 @@ def test_gpu_stage_acquires_lease_and_disables_managed_llm_when_enabled(
         project_path,
         settings_path,
         "fp",
-        effective_settings={"llm": {"managed": True, "port": 11440}},
+        effective_settings={**stage_settings, "llm": {"managed": True, "port": 11440}},
     )
     assert result.manifest.stage == stage_id
     assert result.manifest.status is ArtifactStatus.OK
@@ -145,6 +152,43 @@ def test_gpu_stage_acquires_lease_and_disables_managed_llm_when_enabled(
         ("enter", None),
     ]
     assert events[-1] == ("exit", None)
+
+
+@pytest.mark.parametrize(
+    ("stage_id", "stage_settings"),
+    [
+        ("transcribe", {"transcribe": {"device": "cpu"}}),
+        ("transcribe", {"transcribe": {"device": "mlx"}}),
+        ("sync", {"sync": {"self_check": "off", "voice_enhance": "off", "camera_ambience": False}}),
+        ("speakers", {"speakers": {"method": "mics"}}),
+        ("speakers", {"speakers": {"method": "pyannote", "device": "cpu"}}),
+        ("speakers", {"speakers": {"method": "cascade", "device": "cpu", "cascade_vision": False}}),
+        ("roughcut", {"roughcut": {"llm": True}}),
+        ("program", {"program": {"encoder": "libx264"}}),
+        ("reel_render", {"reels": {"encoder": "cpu", "tracking": False}}),
+    ],
+)
+def test_cpu_only_stage_configurations_skip_gpu_lease(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    stage_id: str,
+    stage_settings: dict[str, Any],
+) -> None:
+    _clear_arbiter_env(monkeypatch, tmp_path)
+    monkeypatch.setenv("BORMOFACTORY_ARBITER_ENABLED", "1")
+    events = _install_fake_arbiter(monkeypatch)
+    project_path, settings_path = _make_project(tmp_path)
+    monkeypatch.setattr(
+        runner, "_run_stage_process", lambda sid, *args, **kwargs: _fake_result(sid),
+    )
+    runner.run_stage_process(
+        stage_id,
+        project_path,
+        settings_path,
+        "fp",
+        effective_settings={**stage_settings, "llm": {"managed": True}},
+    )
+    assert events == []
 
 
 def test_socket_existence_activates_arbiter(

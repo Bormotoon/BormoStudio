@@ -32,14 +32,22 @@ All notable changes to Studio will be documented in this file.
   Forge (`MIT`), Light-ASD (`MIT`), Gemma 4 (`Apache 2.0`), and SIL OFL 1.1
   attributions, plus clickable model license links in `ModulesPage` / Setup
   Wizard.
-- Shared `studio/core/arbiter.py::arbiter_active()` helper with real registered
-  stage IDs (`transcribe`, `speakers`, `roughcut`, `program`, `reel_render`)
-  and 18 unit tests in `tests/stages/test_arbiter.py`.
+- Shared `studio/core/arbiter.py::arbiter_active()` helper with settings-aware
+  GPU lease gating (`_stage_arbiter_profile` for `transcribe`, `sync`,
+  `speakers`, `program`, `reel_render`; CPU-only configs skip exclusive GPU
+  leases) and unit tests in `tests/stages/test_arbiter.py`.
 - `docs/acceptance/OWNER_ACCEPTANCE_PACK.md` consolidating all owner/hardware
   acceptance checklists.
 
 ### Fixed
 
+- `studio/core/settings.py` & `studio/stages/roughcut.py`: added
+  `roughcut.llm_slips_min_confidence` to `LATER_DEFAULTS` and switched
+  `RoughcutStage.fingerprint()` to `fingerprint_view("roughcut", ...)` so
+  existing projects do not invalidate rough-cut caches on upgrade.
+- `studio/vision/camera_evidence.py`: keep stored Light-ASD face crops on CPU
+  and clear them per segment to bound VRAM; retry without `-hwaccel cuda` and
+  log `ffmpeg` stderr when CUDA decode fails with zero frames.
 - `studio/core/autotune.py`: added missing `import os` in `llama_trial()`
   arbiter guard.
 - `studio/stages/runner.py`: fixed `_STAGE_ARBITER_PROFILES` to use real

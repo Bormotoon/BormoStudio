@@ -579,6 +579,7 @@ LATER_DEFAULTS: dict[str, Any] = {
     "speakers.cascade_llm": True,
     "speakers.cascade_min_source_s": 30.0,
     "speakers.base_url": "",
+    "roughcut.llm_slips_min_confidence": None,
 }
 # Kept under a section whose stage does not read them. The lip-sync calibration
 # only moves pictures in exports, the program, previews and reels, which
