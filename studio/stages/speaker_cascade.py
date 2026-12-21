@@ -37,7 +37,7 @@ from studio.core.timeline import SourcePlacement, timeline_to_file
 from studio.core.transcript import Transcript, Word
 
 #: Changes whenever the cascade decides differently: results are recomputed.
-CASCADE_VERSION = "cascade-v3"
+CASCADE_VERSION = "cascade-v4"
 FRAME_S = 0.1
 AUDIO_WEIGHT = 1.0
 VISION_WEIGHT = 1.5
@@ -162,6 +162,42 @@ def posterior(
     return best, min(MAX_POSTERIOR, 1 / total)
 
 
+def majority_baseline(segments: list[Segment], people: list[str]) -> float:
+    """Share of decided segments spoken by the most frequent participant."""
+    counts: dict[str, int] = defaultdict(int)
+    for item in segments:
+        if item.speaker in people:
+            counts[item.speaker] += 1
+    total = sum(counts.values())
+    if total <= 0:
+        return 0.0
+    return max(counts.values()) / total
+
+
+def control_accuracy(
+    segments: list[Segment],
+    key: str,
+    reference: dict[int, str],
+) -> dict[str, Any]:
+    """Measure how often ``key`` agrees with pre-step ``reference`` labels."""
+    checked = 0
+    correct = 0
+    for item in segments:
+        expected = reference.get(item.id)
+        dist = item.votes.get(key)
+        if expected is None or not dist:
+            continue
+        predicted = max(sorted(dist), key=lambda name: dist[name])
+        checked += 1
+        if predicted == expected:
+            correct += 1
+    return {
+        "checked": checked,
+        "correct": correct,
+        "accuracy": round(correct / checked, 4) if checked else None,
+    }
+
+
 def calibrate(
     segments: list[Segment], people: list[str], step: str, open_ids: set[int],
     *, iterations: int = 10,
@@ -171,6 +207,7 @@ def calibrate(
 
     ``open_ids`` are the phrases this step looked at; they take its name.
     """
+    chance = 1.0 / max(2, len(people))
     reliability: dict[str, float] = {}
     for _round in range(iterations):
         agree: dict[str, float] = defaultdict(float)
@@ -190,8 +227,9 @@ def calibrate(
                 trust = max(0.0, (sure - 1 / count) / (1 - 1 / count))
                 agree[key] += weight * trust * distribution.get(label, 0.0)
                 total[key] += weight * trust
-        # Laplace keeps a rarely seen key near chance.
-        updated = {key: min(0.99, max(0.5, (agree[key] + 1) / (total[key] + 2)))
+        # Laplace keeps a rarely seen key near chance; never grant positive
+        # weight below chance.
+        updated = {key: min(0.99, max(chance, (agree[key] + 1) / (total[key] + 2)))
                    for key in total}
         changed = 0
         for segment in segments:
@@ -889,6 +927,13 @@ def run_cascade(
         language = "en" if transcript.language.lower().startswith("en") else "ru"
         people_text = llm_people(segments, people, hints, language,
                                  confident=options.confident)
+        open_before = set(open_ids())
+        pre_llm_ref = {
+            item.id: item.speaker
+            for item in segments
+            if item.id not in open_before and item.speaker in people
+        }
+        baseline = majority_baseline(segments, people)
         windows = llm_windows(segments, open_ids())
         applied = failed = 0
         for number, (shown, open_lines) in enumerate(windows):
@@ -901,10 +946,26 @@ def run_cascade(
                                              set(open_lines), people, payload)
             except (OSError, ValueError, KeyError, TypeError):
                 failed += 1
-        reliability = calibrate(segments, people, "llm", set(open_ids()))
-        report["steps"].append({**_step_report("llm", segments, options.confident),
-                                "requests": len(windows), "failed": failed,
-                                "answers": applied, "reliability": _rounded(reliability)})
+        ctrl = control_accuracy(segments, "llm", pre_llm_ref)
+        gated = False
+        if ctrl["checked"] > 0 and ctrl["accuracy"] is not None and ctrl["accuracy"] <= baseline:
+            gated = True
+            for item in segments:
+                item.votes.pop("llm", None)
+                item.weights.pop("llm", None)
+        reliability = calibrate(segments, people, "llm", set() if gated else open_before)
+        if gated:
+            reliability["llm"] = 0.0
+        report["steps"].append({
+            **_step_report("llm", segments, options.confident),
+            "requests": len(windows),
+            "failed": failed,
+            "answers": applied,
+            "control": ctrl,
+            "majority_baseline": round(baseline, 4),
+            "gated": gated,
+            "reliability": _rounded(reliability),
+        })
     elif options.llm and open_ids():
         report["steps"].append({"step": "llm", "skipped": "no language model configured"})
     return segments, report

@@ -1,0 +1,172 @@
+"""Tests for grouped, downscaled Light-ASD window evidence extraction."""
+
+from __future__ import annotations
+
+import subprocess
+import time
+from pathlib import Path
+from typing import Any
+from unittest.mock import patch
+
+import numpy as np
+import pytest
+
+from studio.vision import active_speaker, camera_evidence
+from studio.vision.face_track import Face, Track, TrackingSettings
+from studio.vision.ffmpeg import ffmpeg_bin
+
+
+def test_group_windows_merges_overlapping_and_close_preserves_order() -> None:
+    windows = [
+        (20.0, 22.0),  # idx 0 — separate late segment
+        (1.0, 3.0),    # idx 1 — first segment
+        (4.5, 6.0),    # idx 2 — gap 1.5s <= 2.0s, merges with 1
+        (2.0, 4.0),    # idx 3 — overlaps 1
+        (12.0, 14.0),  # idx 4 — separate middle segment
+    ]
+    groups = camera_evidence.group_windows(windows, max_gap_s=2.0)
+    assert [(g.start, g.end) for g in groups] == [
+        (1.0, 6.0),
+        (12.0, 14.0),
+        (20.0, 22.0),
+    ]
+    seen_indices = [idx for g in groups for idx, _s, _e in g.members]
+    assert sorted(seen_indices) == [0, 1, 2, 3, 4]
+    assert [idx for idx, _s, _e in groups[0].members] == [1, 3, 2]
+
+
+def test_group_windows_handles_empty_duplicate_and_zero_length() -> None:
+    assert camera_evidence.group_windows([]) == []
+    groups = camera_evidence.group_windows([(5.0, 5.0), (5.0, 6.0)])
+    assert len(groups) == 1
+    assert groups[0].start == 5.0 and groups[0].end == 6.0
+    assert len(groups[0].members) == 2
+
+
+def test_working_size_downscales_4k_and_preserves_even_dimensions() -> None:
+    assert camera_evidence.working_size(3840, 2160, max_height=720) == (1280, 720)
+    assert camera_evidence.working_size(1920, 1080, max_height=720) == (1280, 720)
+    assert camera_evidence.working_size(1280, 720, max_height=720) == (1280, 720)
+    assert camera_evidence.working_size(641, 481, max_height=720) == (640, 480)
+    assert camera_evidence.working_size(0, 0) == (0, 0)
+
+
+def test_slice_audio_window_matches_expected_sample_bounds() -> None:
+    sr = active_speaker.SAMPLE_RATE
+    pcm = np.arange(sr * 5, dtype=np.int16)
+    sliced = camera_evidence._slice_audio_window(pcm, seg_start=10.0, win_start=11.0, win_end=12.5)
+    assert sliced.size == int(1.5 * sr)
+    assert int(sliced[0]) == sr
+    assert camera_evidence._slice_audio_window(pcm, 10.0, 20.0, 21.0).size == 0
+
+
+def test_window_evidence_empty_returns_immediately(tmp_path: Path) -> None:
+    result = camera_evidence.window_evidence(tmp_path / "missing.mp4", [], TrackingSettings())
+    assert result == {"windows": [], "active_speaker": False}
+
+
+def test_window_evidence_groups_calls_and_preserves_input_order(tmp_path: Path) -> None:
+    video = tmp_path / "clip.mp4"
+    video.write_bytes(b"")
+    windows = [(30.0, 32.0), (1.0, 3.0), (3.5, 5.5)]
+    scan_calls: list[tuple[float, float]] = []
+
+    def fake_scan(
+        _video: Path,
+        seg: camera_evidence.WindowSegment,
+        _detector: Any,
+        _settings: TrackingSettings,
+        *,
+        work_w: int,
+        work_h: int,
+        collect_crops: bool,
+    ) -> tuple[list[list[Face]], list[Track]]:
+        scan_calls.append((seg.start, seg.end))
+        assert (work_w, work_h) == (1280, 720)
+        n = int(round((seg.end - seg.start) * 5))
+        samples = [[] for _ in range(n)]
+        track = Track(id=0, shot=0)
+        track.idx = list(range(n))
+        track.faces = [Face(0.5, 0.5, 100.0, 216.0, 0.99) for _ in range(n)]
+        return samples, [track]
+
+    class _FakeDetector:
+        def __init__(self, src_w: int, src_h: int, device: str) -> None:
+            self.src_w = src_w
+            self.src_h = src_h
+
+    with (
+        patch.object(camera_evidence, "probe_size", return_value=(3840, 2160)),
+        patch.object(camera_evidence, "_cuda_ready", return_value=True),
+        patch.object(camera_evidence, "GpuFaceDetector", _FakeDetector),
+        patch.object(camera_evidence, "_scan_segment_video", side_effect=fake_scan),
+        patch.object(active_speaker, "asd_available", return_value=False),
+    ):
+        result = camera_evidence.window_evidence(
+            video, windows, TrackingSettings(device="cuda", active_speaker=True, detect_fps=5.0)
+        )
+    # 3 windows merged into 2 segments (not 3 per-window seeks).
+    assert scan_calls == [(1.0, 5.5), (30.0, 32.0)]
+    assert result["active_speaker"] is False
+    # Output preserves the exact original input order.
+    assert [(w["start"], w["end"]) for w in result["windows"]] == windows
+    assert all(w["faces"] == 1 for w in result["windows"])
+    assert all(w["face_height"] == pytest.approx(216.0 / 720.0) for w in result["windows"])
+
+
+def test_grouped_audio_mfcc_matches_per_window_decode_and_is_faster(tmp_path: Path) -> None:
+    video = tmp_path / "synth_4k.mp4"
+    subprocess.run(
+        [
+            ffmpeg_bin(),
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=1920x1080:rate=25:duration=10",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=48000:duration=10",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-c:a",
+            "aac",
+            str(video),
+        ],
+        check=True,
+    )
+    windows = [(i * 1.0, i * 1.0 + 1.2) for i in range(8)]
+    groups = camera_evidence.group_windows(windows, max_gap_s=2.0)
+    assert len(groups) == 1
+
+    # Old: 8 separate ffmpeg audio decodes.
+    t0 = time.perf_counter()
+    old_feats = [
+        active_speaker.mfcc(camera_evidence._decode_audio_pcm(video, s, e)) for s, e in windows
+    ]
+    old_s = time.perf_counter() - t0
+
+    # New: 1 grouped ffmpeg audio decode + in-memory slicing.
+    t1 = time.perf_counter()
+    pcm = camera_evidence._decode_audio_pcm(video, groups[0].start, groups[0].end)
+    new_feats = [
+        active_speaker.mfcc(
+            camera_evidence._slice_audio_window(pcm, groups[0].start, s, e)
+        )
+        for s, e in windows
+    ]
+    new_s = time.perf_counter() - t1
+
+    for old, new in zip(old_feats, new_feats, strict=True):
+        common = min(old.shape[0], new.shape[0])
+        assert common > 0
+        # Boundary AAC priming can shift by a fraction of a millisecond; mean corr is ~1.0.
+        corr = float(np.corrcoef(old[:common].ravel(), new[:common].ravel())[0, 1])
+        assert corr > 0.99
+    assert new_s < old_s

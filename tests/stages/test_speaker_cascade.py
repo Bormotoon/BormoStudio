@@ -347,3 +347,48 @@ def test_fragments_are_not_people_and_silence_points_to_who_talks() -> None:
     vision_vote(probe, "guest", "Q", -5.0, {"P": 0.75, "Q": 0.2, "R": 0.05})
     vote = probe.votes["vision:guest"]
     assert vote["P"] > 0.9 * (1 - vote["Q"]) and vote["R"] < 0.07
+
+
+def test_llm_step_gated_when_accuracy_at_or_below_majority_baseline(tmp_path: Path) -> None:
+    from studio.stages.speaker_cascade import CASCADE_VERSION, control_accuracy, majority_baseline
+
+    assert CASCADE_VERSION == "cascade-v4"
+    segs = [Segment(i, float(i), float(i + 1), "x", speaker="A" if i < 8 else "B")
+            for i in range(10)]
+    assert majority_baseline(segs, ["A", "B"]) == pytest.approx(0.8)
+    segs[0].votes["llm"] = {"A": 1.0}
+    segs[1].votes["llm"] = {"B": 1.0}
+    assert control_accuracy(segs, "llm", {0: "A", 1: "A"}) == {
+        "checked": 2, "correct": 1, "accuracy": 0.5,
+    }
+
+    project, raw = _three_sources(tmp_path)
+    # Create an uncertain interval (60-80 s) where camA lags and camB is silent.
+    raw["camA"] = {"turns": [{"start": 0, "end": 80, "speaker": "X"},
+                             {"start": 80, "end": 120, "speaker": "Y"}], "embeddings": {}}
+    raw["camB"] = {"turns": [{"start": 0, "end": 60, "speaker": "Y"},
+                             {"start": 80, "end": 120, "speaker": "X"}], "embeddings": {}}
+
+    def bad_llm(prompt: str) -> Any:
+        # Always guesses the opposite speaker (0% accuracy on control lines).
+        answers = []
+        for line in prompt.splitlines():
+            if line.startswith("[") and "] ?:" in line:
+                number = int(line.split("]")[0][1:])
+                text = line.split("?:", 1)[1]
+                start = int(text.split()[0][1:]) * 2
+                answers.append({"line": number, "confidence": 0.95,
+                                "speaker": "SPEAKER_01" if start < 60 else "SPEAKER_00"})
+        return {"answers": answers}
+
+    with patch("studio.stages.speaker_cascade.diarize_sources", return_value=raw):
+        segments, report = run_cascade(project, _transcript(tmp_path),
+                                       {"cascade_vision": False}, tmp_path,
+                                       lambda asset: tmp_path / asset.path,
+                                       complete=bad_llm)
+    llm_step = next(s for s in report["steps"] if s["step"] == "llm")
+    assert llm_step["gated"] is True
+    assert llm_step["reliability"]["llm"] == 0.0
+    assert llm_step["control"]["checked"] > 0
+    assert llm_step["control"]["accuracy"] <= llm_step["majority_baseline"]
+    assert all("llm" not in item.votes for item in segments)
