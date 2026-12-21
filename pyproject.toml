@@ -14,7 +14,8 @@ authors = [{ name = "Bormotoon" }]
 dependencies = [
     "numpy>=1.26.0,<3",
     "platformdirs>=4.0.0,<5",
-    "PyQt6>=6.7.0,<7",
+    # PyQt6 6.12.1 ships a broken QtCore.pyi stub (pyqtSignal.arguments missing default).
+    "PyQt6>=6.7.0,<6.12",
     "PyYAML>=6.0.1,<7",
 ]
 
@@ -81,5 +82,13 @@ warn_unused_configs = true
 [[tool.mypy.overrides]]
 # Optional ML/download dependencies live in managed module environments and ship
 # without type information; Studio code imports them lazily inside those workers.
-module = ["cv2", "torch", "torch.*", "ctranslate2", "faster_whisper", "faster_whisper.*"]
+module = [
+    "bormofactory.*",
+    "cv2",
+    "torch",
+    "torch.*",
+    "ctranslate2",
+    "faster_whisper",
+    "faster_whisper.*",
+]
 ignore_missing_imports = true

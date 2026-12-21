@@ -69,10 +69,10 @@ _CHUNK_FRAMES = 250
 
 def _mel_filterbank(nfilt: int, nfft: int, samplerate: int) -> np.ndarray:
     def hz2mel(hz: np.ndarray | float) -> np.ndarray:
-        return 2595 * np.log10(1 + np.asarray(hz) / 700.0)
+        return np.asarray(2595 * np.log10(1 + np.asarray(hz) / 700.0))
 
     def mel2hz(mel: np.ndarray) -> np.ndarray:
-        return 700 * (10 ** (mel / 2595.0) - 1)
+        return np.asarray(700 * (10 ** (mel / 2595.0) - 1))
 
     melpoints = np.linspace(hz2mel(0.0), hz2mel(samplerate / 2), nfilt + 2)
     bins = np.floor((nfft + 1) * mel2hz(melpoints) / samplerate)

@@ -220,4 +220,6 @@ def test_clip_edges_match_forge(forge_snapshot: None, seed: int) -> None:
     theirs = padded_intervals(
         bounds, 0.0, index=ForgeIndex.from_transcript(transcript.to_dict()),
         edges=ForgeEdges(0.8, 0.4, 0.15, 3.0, 1.2))
-    assert ours == pytest.approx(theirs)
+    assert len(ours) == len(theirs)
+    for pair, expected in zip(ours, theirs, strict=True):
+        assert pair == pytest.approx(expected)

@@ -29,3 +29,6 @@ Thumbs.db
 
 # Downloaded modules, models and caches on this machine (symlinked from ~/.cache etc.)
 /var/
+
+# Draft image generations for social posts (final graphics live in graphics/)
+docs/posts/*/generations/

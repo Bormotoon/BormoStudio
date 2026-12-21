@@ -10,6 +10,7 @@ minus a headroom. Results are recommendations; applying them is explicit.
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import socket
 import subprocess
@@ -236,11 +237,12 @@ def llama_trial(
     """Start an owned server with ``params``, time one completion, stop it."""
     from studio.llm.server import LlamaServer, server_arguments
 
-    if (
-        (os.environ.get("BORMOFACTORY_ARBITER_ENABLED") == "1" or Path(os.environ.get("BORMOFACTORY_SOCKET_PATH") or "/run/bormofactory/arbiter.sock").exists())
-        and not os.environ.get("BORMOFACTORY_LEASE_ID")
-    ):
-        raise RuntimeError("llama_trial requires an exclusive GPU lease when BormoFactory arbiter is active")
+    sock = Path(os.environ.get("BORMOFACTORY_SOCKET_PATH") or "/run/bormofactory/arbiter.sock")
+    arbiter_on = os.environ.get("BORMOFACTORY_ARBITER_ENABLED") == "1" or sock.exists()
+    if arbiter_on and not os.environ.get("BORMOFACTORY_LEASE_ID"):
+        raise RuntimeError(
+            "llama_trial requires an exclusive GPU lease when BormoFactory arbiter is active"
+        )
 
     port = _free_port()
     settings = {**llm, **params}

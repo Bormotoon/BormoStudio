@@ -874,7 +874,7 @@ def _crop_x(cx: np.ndarray | float, src_w: int, crop_w: int) -> np.ndarray:
     """Left edge (source px) of a window of ``crop_w`` centred on ``cx``."""
 
     max_x = max(0.0, float(src_w - crop_w))
-    return np.clip(np.asarray(cx, dtype=float) * src_w - crop_w / 2.0, 0.0, max_x)
+    return np.asarray(np.clip(np.asarray(cx, dtype=float) * src_w - crop_w / 2.0, 0.0, max_x))
 
 
 def _cuda_ready() -> bool:
