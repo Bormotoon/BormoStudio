@@ -131,7 +131,6 @@ class ModeCard(QFrame):
         self.setProperty("accent", accent)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setMinimumHeight(230)
-        _apply_shadow(self, blur=26, y_offset=8, alpha=70)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 20, 20, 20)
@@ -300,11 +299,9 @@ class WorkflowWizard(QWidget):
             self.step_pills.append(pill)
         root.addWidget(stepper)
 
-        # Animated step stack
+        # Animated step stack (opacity effect attached only during transitions
+        # to avoid nested QGraphicsEffect painter conflicts).
         self.stack = QStackedWidget()
-        self._opacity = QGraphicsOpacityEffect(self.stack)
-        self._opacity.setOpacity(1.0)
-        self.stack.setGraphicsEffect(self._opacity)
 
         self.stack.addWidget(self._build_mode_step())
         self.stack.addWidget(self._build_source_step())
@@ -744,7 +741,6 @@ class WorkflowWizard(QWidget):
 
         card = QFrame()
         card.setObjectName("summaryCard")
-        _apply_shadow(card, blur=24, y_offset=6, alpha=60)
         card_layout = QVBoxLayout(card)
         card_layout.setContentsMargins(22, 20, 22, 20)
         card_layout.setSpacing(10)
@@ -860,11 +856,15 @@ class WorkflowWizard(QWidget):
     def _play_fade_in(self) -> None:
         if self._fade_anim is not None:
             self._fade_anim.stop()
-        anim = QPropertyAnimation(self._opacity, b"opacity", self)
+        effect = QGraphicsOpacityEffect(self.stack)
+        effect.setOpacity(0.35)
+        self.stack.setGraphicsEffect(effect)
+        anim = QPropertyAnimation(effect, b"opacity", self)
         anim.setDuration(190)
         anim.setStartValue(0.35)
         anim.setEndValue(1.0)
         anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        anim.finished.connect(lambda: self.stack.setGraphicsEffect(None))
         self._fade_anim = anim
         anim.start()
 
