@@ -16,6 +16,7 @@ from typing import Any
 
 import yaml
 
+from studio.core.arbiter import arbiter_active
 from studio.core.digest import remember_digest
 from studio.core.launch import python_command
 from studio.core.project import Artifact, ArtifactStatus, Project, StageManifest, describe_artifact
@@ -56,7 +57,7 @@ def run_stage_process(
     project = Project.load(project_path)
     # A private snapshot keeps the worker's inputs identical to the planner's,
     # even if the project YAML changes while the worker is running.
-    if _arbiter_active():
+    if arbiter_active():
         settings = dict(settings)
         llm_cfg = dict(settings.get("llm") or {})
         llm_cfg["managed"] = False
@@ -64,7 +65,7 @@ def run_stage_process(
     with tempfile.TemporaryDirectory(prefix=".settings-", dir=project.work_dir) as temporary:
         snapshot = Path(temporary) / "settings.yaml"
         snapshot.write_text(yaml.safe_dump(settings), encoding="utf-8")
-        with _stage_lease_context(stage_id, settings):
+        with _stage_lease_context(stage_id):
             return _run_stage_process(
                 stage_id,
                 project_path,
@@ -81,25 +82,16 @@ def run_stage_process(
 
 _STAGE_ARBITER_PROFILES = {
     "transcribe": "whisper-large-v3",
-    "diarize": "forge-diarize",
-    "cut": "studio-render",
-    "render": "studio-render",
+    "speakers": "forge-diarize",
+    "roughcut": "studio-render",
+    "program": "studio-render",
+    "reel_render": "studio-render",
 }
 
 
-def _arbiter_active() -> bool:
-    if os.environ.get("BORMOFACTORY_ARBITER_ENABLED") == "1":
-        return True
-    sock = Path(os.environ.get("BORMOFACTORY_SOCKET_PATH") or "/run/bormofactory/arbiter.sock")
-    return sock.exists()
-
-
-def _stage_lease_context(
-    stage_id: str,
-    settings: dict[str, Any],
-) -> contextlib.AbstractContextManager[Any]:
+def _stage_lease_context(stage_id: str) -> contextlib.AbstractContextManager[Any]:
     profile = _STAGE_ARBITER_PROFILES.get(stage_id)
-    if not _arbiter_active() or profile is None or os.environ.get("BORMOFACTORY_LEASE_ID"):
+    if not arbiter_active() or profile is None or os.environ.get("BORMOFACTORY_LEASE_ID"):
         return contextlib.nullcontext()
     from bormofactory.resources.lease import gpu5060_lease
 

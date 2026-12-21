@@ -11,9 +11,10 @@ from typing import Any
 import pytest
 import yaml
 
-from studio.core import autotune
-from studio.core.project import Project
+from studio.core import arbiter, autotune
+from studio.core.project import ArtifactStatus, Project, StageManifest
 from studio.stages import runner
+from studio.stages.worker import stage_registry
 
 
 class _FakeLease:
@@ -29,11 +30,17 @@ class _FakeLease:
         return False
 
 
-def _install_fake_arbiter(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, Any]]:
+def _install_fake_arbiter(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    raise_on_acquire: Exception | None = None,
+) -> list[tuple[str, Any]]:
     events: list[tuple[str, Any]] = []
 
     def gpu5060_lease(*, project: str, profile: str, mode: str) -> _FakeLease:
         events.append(("acquire", (project, profile, mode)))
+        if raise_on_acquire is not None:
+            raise raise_on_acquire
         return _FakeLease(events)
 
     pkg = types.ModuleType("bormofactory")
@@ -58,6 +65,18 @@ def _make_project(tmp_path: Path) -> tuple[Path, Path]:
     return project_path, settings_path
 
 
+def _fake_result(stage_id: str) -> runner.RunResult:
+    manifest = StageManifest(
+        stage=stage_id,
+        fingerprint="fp",
+        inputs={},
+        artifacts=[],
+        status=ArtifactStatus.OK,
+        producer_version="test",
+    )
+    return runner.RunResult((), manifest)
+
+
 def _clear_arbiter_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     missing_sock = tmp_path / "no-arbiter.sock"
     monkeypatch.delenv("BORMOFACTORY_ARBITER_ENABLED", raising=False)
@@ -66,13 +85,20 @@ def _clear_arbiter_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     return missing_sock
 
 
+def test_stage_arbiter_profiles_match_real_stage_registry() -> None:
+    registered = set(stage_registry().keys())
+    unknown = set(runner._STAGE_ARBITER_PROFILES) - registered
+    assert unknown == set(), f"unknown stage IDs in _STAGE_ARBITER_PROFILES: {unknown}"
+
+
 @pytest.mark.parametrize(
     ("stage_id", "expected_profile"),
     [
         ("transcribe", "whisper-large-v3"),
-        ("diarize", "forge-diarize"),
-        ("cut", "studio-render"),
-        ("render", "studio-render"),
+        ("speakers", "forge-diarize"),
+        ("roughcut", "studio-render"),
+        ("program", "studio-render"),
+        ("reel_render", "studio-render"),
     ],
 )
 def test_gpu_stage_acquires_lease_and_disables_managed_llm_when_enabled(
@@ -95,11 +121,11 @@ def test_gpu_stage_acquires_lease_and_disables_managed_llm_when_enabled(
         fp: str,
         settings: dict[str, Any],
         *args: Any,
-    ) -> str:
+    ) -> runner.RunResult:
         captured["snapshot"] = yaml.safe_load(snapshot.read_text(encoding="utf-8"))
         captured["settings"] = settings
         captured["events_inside"] = list(events)
-        return "ok"
+        return _fake_result(sid)
 
     monkeypatch.setattr(runner, "_run_stage_process", fake_run)
     result = runner.run_stage_process(
@@ -109,7 +135,8 @@ def test_gpu_stage_acquires_lease_and_disables_managed_llm_when_enabled(
         "fp",
         effective_settings={"llm": {"managed": True, "port": 11440}},
     )
-    assert result == "ok"  # type: ignore[comparison-overlap]
+    assert result.manifest.stage == stage_id
+    assert result.manifest.status is ArtifactStatus.OK
     assert captured["settings"]["llm"]["managed"] is False
     assert captured["settings"]["llm"]["port"] == 11440
     assert captured["snapshot"]["llm"]["managed"] is False
@@ -138,9 +165,9 @@ def test_socket_existence_activates_arbiter(
         fp: str,
         settings: dict[str, Any],
         *args: Any,
-    ) -> str:
+    ) -> runner.RunResult:
         captured["managed"] = settings["llm"]["managed"]
-        return "ok"
+        return _fake_result(sid)
 
     monkeypatch.setattr(runner, "_run_stage_process", fake_run)
     runner.run_stage_process(
@@ -152,6 +179,58 @@ def test_socket_existence_activates_arbiter(
     )
     assert captured["managed"] is False
     assert [e[0] for e in events] == ["acquire", "enter", "exit"]
+
+
+def test_enabled_zero_overrides_socket_presence(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    sock = _clear_arbiter_env(monkeypatch, tmp_path)
+    sock.touch()
+    monkeypatch.setenv("BORMOFACTORY_ARBITER_ENABLED", "0")
+    assert arbiter.arbiter_active() is False
+
+
+def test_empty_socket_path_falls_back_to_default(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    default_sock = tmp_path / "default-arbiter.sock"
+    default_sock.touch()
+    monkeypatch.delenv("BORMOFACTORY_ARBITER_ENABLED", raising=False)
+    monkeypatch.setenv("BORMOFACTORY_SOCKET_PATH", "")
+    monkeypatch.setattr(arbiter, "DEFAULT_SOCKET_PATH", str(default_sock))
+    assert arbiter.arbiter_active() is True
+
+
+def test_acquire_failure_prevents_worker_start(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    _clear_arbiter_env(monkeypatch, tmp_path)
+    monkeypatch.setenv("BORMOFACTORY_ARBITER_ENABLED", "1")
+    events = _install_fake_arbiter(
+        monkeypatch, raise_on_acquire=RuntimeError("arbiter busy")
+    )
+    project_path, settings_path = _make_project(tmp_path)
+    called = False
+
+    def fake_run(*args: Any, **kwargs: Any) -> runner.RunResult:
+        nonlocal called
+        called = True
+        return _fake_result("transcribe")
+
+    monkeypatch.setattr(runner, "_run_stage_process", fake_run)
+    with pytest.raises(RuntimeError, match="arbiter busy"):
+        runner.run_stage_process(
+            "transcribe",
+            project_path,
+            settings_path,
+            "fp",
+            effective_settings={"llm": {"managed": True}},
+        )
+    assert called is False
+    assert [e[0] for e in events] == ["acquire"]
 
 
 def test_non_gpu_stage_skips_lease_but_disables_managed_llm(
@@ -172,9 +251,9 @@ def test_non_gpu_stage_skips_lease_but_disables_managed_llm(
         fp: str,
         settings: dict[str, Any],
         *args: Any,
-    ) -> str:
+    ) -> runner.RunResult:
         captured["managed"] = settings["llm"]["managed"]
-        return "ok"
+        return _fake_result(sid)
 
     monkeypatch.setattr(runner, "_run_stage_process", fake_run)
     runner.run_stage_process(
@@ -207,13 +286,13 @@ def test_existing_lease_id_skips_nested_lease_acquisition(
         fp: str,
         settings: dict[str, Any],
         *args: Any,
-    ) -> str:
+    ) -> runner.RunResult:
         captured["managed"] = settings["llm"]["managed"]
-        return "ok"
+        return _fake_result(sid)
 
     monkeypatch.setattr(runner, "_run_stage_process", fake_run)
     runner.run_stage_process(
-        "render",
+        "program",
         project_path,
         settings_path,
         "fp",
@@ -232,7 +311,7 @@ def test_lease_released_when_worker_raises_or_cancels(
     events = _install_fake_arbiter(monkeypatch)
     project_path, settings_path = _make_project(tmp_path)
 
-    def boom(*args: Any, **kwargs: Any) -> Any:
+    def boom(*args: Any, **kwargs: Any) -> runner.RunResult:
         raise runner.StageProcessError("stage transcribe was cancelled")
 
     monkeypatch.setattr(runner, "_run_stage_process", boom)
@@ -265,9 +344,9 @@ def test_arbiter_inactive_keeps_managed_llm_and_skips_lease(
         fp: str,
         settings: dict[str, Any],
         *args: Any,
-    ) -> str:
+    ) -> runner.RunResult:
         captured["managed"] = settings["llm"]["managed"]
-        return "ok"
+        return _fake_result(sid)
 
     monkeypatch.setattr(runner, "_run_stage_process", fake_run)
     runner.run_stage_process(
@@ -359,7 +438,7 @@ def test_stage_lease_context_does_not_mutate_caller_settings(
     project_path, settings_path = _make_project(tmp_path)
     original_llm = {"managed": True}
     original = {"llm": original_llm}
-    monkeypatch.setattr(runner, "_run_stage_process", lambda *args, **kwargs: "ok")
+    monkeypatch.setattr(runner, "_run_stage_process", lambda *args, **kwargs: _fake_result("scan"))
     runner.run_stage_process("scan", project_path, settings_path, "fp", effective_settings=original)
     assert original["llm"]["managed"] is True
-    assert isinstance(runner._stage_lease_context("scan", original), contextlib.nullcontext)
+    assert isinstance(runner._stage_lease_context("scan"), contextlib.nullcontext)

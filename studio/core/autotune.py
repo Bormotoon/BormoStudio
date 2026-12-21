@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 from urllib.request import Request, urlopen
 
+from studio.core.arbiter import arbiter_active
 from studio.core.launch import python_command
 
 HEADROOM_MB = 1024
@@ -237,9 +238,7 @@ def llama_trial(
     """Start an owned server with ``params``, time one completion, stop it."""
     from studio.llm.server import LlamaServer, server_arguments
 
-    sock = Path(os.environ.get("BORMOFACTORY_SOCKET_PATH") or "/run/bormofactory/arbiter.sock")
-    arbiter_on = os.environ.get("BORMOFACTORY_ARBITER_ENABLED") == "1" or sock.exists()
-    if arbiter_on and not os.environ.get("BORMOFACTORY_LEASE_ID"):
+    if arbiter_active() and not os.environ.get("BORMOFACTORY_LEASE_ID"):
         raise RuntimeError(
             "llama_trial requires an exclusive GPU lease when BormoFactory arbiter is active"
         )
