@@ -6,6 +6,47 @@ All notable changes to Studio will be documented in this file.
 
 ### Changed
 
+- Light-ASD (`studio/vision/camera_evidence.py`) groups overlapping/close
+  windows into contiguous segments, decodes 16 kHz mono audio once per segment,
+  and downscales video in `ffmpeg` to YuNet working size (720p max height). On a
+  synthetic 4K clip (10 windows): **4.50×** faster (`16.490s → 3.664s`) and
+  **10.59×** fewer raw bytes (`3732.5 MB → 352.5 MB`).
+- Speaker cascade updated to `cascade-v4`: measures LLM control-line accuracy
+  against `majority_baseline` and automatically strips/gates LLM votes
+  (`reliability.llm = 0.0`, `gated: true`) when `accuracy <= majority_baseline`.
+  `calibrate()` now floors reliability at chance (`1 / max(2, len(people))`).
+- Replaced `bignoodletoooblique.ttf` with `OswaldBold.ttf` (`Oswald Bold`,
+  SIL OFL 1.1) across caption presets, subtitle editor defaults, tests, and
+  font documentation.
+- BormoStudio's PyInstaller spec and `pyproject.toml` `license-files` now both
+  bundle `LICENSE` and `docs/THIRD_PARTY.md`. Pinned `PyQt6>=6.7.0,<6.12` to
+  avoid the broken `QtCore.pyi` stub in PyQt6 6.12.1.
+
+### Added
+
+- `roughcut.llm_slips_min_confidence` (optional `float | None`) and matching
+  GUI field handling in `SettingsPage`, plus clearer RU/EN `slips` prompts
+  excluding deliberate contrasts («не X, а Y» / «not X, but Y»).
+- `AboutDialog` (`studio/gui/about.py`) accessible from the main window sidebar
+  with `GPL-3.0-or-later`, WeSpeaker ResNet34 (`CC BY 4.0`), Podcast Reels
+  Forge (`MIT`), Light-ASD (`MIT`), Gemma 4 (`Apache 2.0`), and SIL OFL 1.1
+  attributions, plus clickable model license links in `ModulesPage` / Setup
+  Wizard.
+- Shared `studio/core/arbiter.py::arbiter_active()` helper with real registered
+  stage IDs (`transcribe`, `speakers`, `roughcut`, `program`, `reel_render`)
+  and 18 unit tests in `tests/stages/test_arbiter.py`.
+- `docs/acceptance/OWNER_ACCEPTANCE_PACK.md` consolidating all owner/hardware
+  acceptance checklists.
+
+### Fixed
+
+- `studio/core/autotune.py`: added missing `import os` in `llama_trial()`
+  arbiter guard.
+- `studio/stages/runner.py`: fixed `_STAGE_ARBITER_PROFILES` to use real
+  registered stage IDs instead of nonexistent `diarize`/`cut`/`render`, fixed
+  indentation and return annotation.
+- `tests/reels/test_forge_parity.py`: replaced nested `pytest.approx(list[tuple])`
+  with pair-by-pair assertions for `pytest 9.2` compatibility.
 - Final Cut multicam: one angle per camera body (device from QuickTime tags or
   the Sony XML sidecar, `scan.grouping: auto`), not per folder; recorder
   angles per kind of track, all parts of a take in one angle, or as chosen by

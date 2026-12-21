@@ -4,7 +4,41 @@ This file distinguishes implemented contracts from plan items that still need
 legacy migration or external acceptance. It intentionally does not mark a
 phase complete merely because a similarly named module exists.
 
-## Current snapshot — 2026-10-12
+## Current snapshot — 2026-12-21
+
+Autonomous code/test/license/Linux-packaging work for v1.0 is completed and
+verified with independent adversarial audits (`PASS 100%` on Tracks A, E, B, C).
+All remaining owner/hardware checks are consolidated in
+[acceptance/OWNER_ACCEPTANCE_PACK.md](acceptance/OWNER_ACCEPTANCE_PACK.md).
+
+- **Track A (`43c35f5`, `dc32808`, pushed to `origin/main`):** clean repo
+  hygiene (`import/` archived to `var/import_archive_2026-10-21/`, draft
+  generations gitignored), shared `arbiter_active()` helper, real stage IDs
+  (`transcribe`, `speakers`, `roughcut`, `program`, `reel_render`), 18 arbiter
+  unit tests, `mypy` 0 errors across 167 source files (`PyQt6<6.12`), frozen
+  WhisperSync suite **403/403**.
+- **Track E (`c30a94f`):** `bignoodletoooblique.ttf` removed and replaced with
+  `OswaldBold.ttf` (SIL OFL 1.1); Gemma 4 GGUF verified **Apache 2.0**;
+  Light-ASD verified **MIT**; `AboutDialog` + clickable license links in
+  `ModulesPage`/Setup Wizard; `LICENSE` + `docs/THIRD_PARTY.md` bundled in
+  wheel & PyInstaller. Zero open `unknown`/`verify` items in `THIRD_PARTY.md`.
+- **Track B (`c0ab10f`, `ae2d5da`):** `camera_evidence.py` grouped segment
+  decode + ffmpeg-side 720p downscale (**4.50×** faster, **10.59×** fewer raw
+  bytes on 4K synthetic clip); `speaker_cascade.py` bumped to `cascade-v4` with
+  automatic LLM gating when `accuracy <= majority_baseline`. B4 listening is
+  `BLOCKED_OWNER`.
+- **Track C (`0d50a46`, `879b39c`):** `roughcut.llm_slips_min_confidence`,
+  deliberate-contrast exclusion in RU/EN `slips` prompts, `float | None` GUI
+  field handling in `settings_page.py`, fixtures `scan`/`plan` and
+  `check_program.py --help` verified. C1/C2/C4 are `BLOCKED_OWNER`.
+- **Track F (Linux):** PyInstaller binary built (`var/dist/bormostudio`, 92 MB),
+  installed to isolated `var/clean_prefix`, `--check-resources` OK, archive
+  verified (`LICENSE`, `THIRD_PARTY.md`, `OswaldBold.ttf`, no `bignoodle` or
+  `legacy`), `doctor` / `scan` / `plan` / offscreen GUI smoke (exit `124`) all
+  passed from `/tmp`; `night_run.sh` syntax & no-args check OK; platform guard
+  tests 18/18. F3/F4 are `BLOCKED_HW`.
+
+## Previous snapshot — 2026-10-12
 
 This section is the authoritative current inventory. The dated continuation entries
 below are historical evidence: their test counts and remaining-gap lists describe
