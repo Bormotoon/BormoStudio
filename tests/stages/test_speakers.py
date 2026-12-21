@@ -42,7 +42,10 @@ def test_energy_bins_respect_placement_inpoint_and_clock() -> None:
     assert envelope.tolist() == [0, 1, 1, 1, 1, 0]
 
 
-def test_worker_stage_decodes_stereo_mics_with_bleed_and_offset(tmp_path: Path) -> None:
+def test_worker_stage_decodes_stereo_mics_with_bleed_and_offset(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("BORMOFACTORY_ARBITER_ENABLED", "0")
     rate = 16000
     time = np.arange(rate * 2) / rate
     tone = np.sin(2 * np.pi * 440 * time) * 0.5
