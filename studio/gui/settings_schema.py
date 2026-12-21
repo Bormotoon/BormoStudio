@@ -242,6 +242,8 @@ SECTIONS: tuple[Section, ...] = (
                  "suggest: listed unaccepted in the Edit list; cut: applied."),
             Item("llm_min_confidence", "Minimum confidence",
                  "Findings below it are rejected."),
+            Item("llm_slips_min_confidence", "Minimum confidence for slips",
+                 "Optional stricter threshold for slips (empty uses Minimum confidence)."),
             Item("llm_max_cut_s", "Longest LLM cut, s"),
             Item("llm_max_start_s", "Latest conversation start, s"),
             Item("llm_chunk_chars", "Characters per request"),

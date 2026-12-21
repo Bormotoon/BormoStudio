@@ -29,9 +29,10 @@ _TASKS = {
                  "тут же поправил. quote — только ошибочный кусок, без поправки; fix — "
                  "дословно то, чем спикер поправился (в той же или следующей фразе). "
                  "Нет поправки — нет оговорки: неверное окончание, падеж или неудачная "
-                 "формулировка, которые спикер не исправил, не предлагай. Пример: во "
-                 "фразе «приходи в среду, то есть в четверг» quote — «в среду, то есть», "
-                 "fix — «в четверг»; quote никогда не содержит поправку, а fix "
+                 "формулировка, которые спикер не исправил, не предлагай. Осознанные "
+                 "противопоставления («не X, а Y», «не только..., но и...») — не оговорки. "
+                 "Пример: во фразе «приходи в среду, то есть в четверг» quote — «в среду, "
+                 "то есть», fix — «в четверг»; quote никогда не содержит поправку, а fix "
                  "не пересказывает её своими словами.",
         "fillers": "fillers — паразиты по смыслу: «как бы», «в общем», «то есть», "
                    "которые ничего не добавляют именно в этом месте.",
@@ -44,9 +45,11 @@ _TASKS = {
                  "immediately corrected. quote is only the wrong part, not the fix; fix is "
                  "the speaker's correction, verbatim (in the same or the next phrase). "
                  "No correction, no slip: never suggest a wrong ending or awkward wording "
-                 "the speaker left as it was. Example: in \"come on Wednesday, I mean "
-                 "Thursday\" quote is \"on Wednesday, I mean\" and fix is \"Thursday\"; "
-                 "quote never contains the correction and fix never rewords it.",
+                 "the speaker left as it was. Deliberate contrasts (\"not X, but Y\", "
+                 "\"not only... but also...\") are not slips. Example: in \"come on "
+                 "Wednesday, I mean Thursday\" quote is \"on Wednesday, I mean\" and fix "
+                 "is \"Thursday\"; quote never contains the correction and fix never "
+                 "rewords it.",
         "fillers": "fillers — semantic fillers: \"like\", \"you know\", \"I mean\" that add "
                    "nothing at this exact spot.",
     },
@@ -114,6 +117,7 @@ class LlmOptions:
     detectors: tuple[str, ...] = DETECTORS
     language: str = "ru"
     min_confidence: float = 0.6
+    slips_min_confidence: float | None = None
     max_cut_s: float = 8.0
     max_start_s: float = 600.0
     chunk_chars: int = 6000
@@ -291,8 +295,21 @@ def _accept_quote(
     if confidence is None:
         _reject(result, detector, item, "invalid confidence")
         return
-    if confidence < options.min_confidence:
-        _reject(result, detector, item, "below llm_min_confidence")
+    use_slips_threshold = (
+        detector == "slips" and options.slips_min_confidence is not None
+    )
+    threshold = (
+        options.slips_min_confidence
+        if use_slips_threshold and options.slips_min_confidence is not None
+        else options.min_confidence
+    )
+    if confidence < threshold:
+        _reject(
+            result,
+            detector,
+            item,
+            "below llm_slips_min_confidence" if use_slips_threshold else "below llm_min_confidence",
+        )
         return
     span = locate_quote(by_id[phrase_id].words, quote)
     if span is None:

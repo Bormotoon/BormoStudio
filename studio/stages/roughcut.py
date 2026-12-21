@@ -254,10 +254,12 @@ def _run_llm(
     language = str(conf.get("llm_prompt_language", "auto"))
     if language not in {"ru", "en"}:
         language = "en" if transcript.language.lower().startswith("en") else "ru"
+    slips_threshold = conf.get("llm_slips_min_confidence")
     options = LlmOptions(
         detectors=tuple(conf.get("llm_detectors", ("start", "slips", "fillers", "delivery"))),
         language=language,
         min_confidence=float(conf.get("llm_min_confidence", 0.6)),
+        slips_min_confidence=float(slips_threshold) if slips_threshold is not None else None,
         max_cut_s=float(conf.get("llm_max_cut_s", 8.0)),
         max_start_s=float(conf.get("llm_max_start_s", 600.0)),
         chunk_chars=int(conf.get("llm_chunk_chars", 6000)),

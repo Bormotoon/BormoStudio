@@ -190,3 +190,60 @@ def test_detector_wording_is_part_of_the_fingerprint(tmp_path, monkeypatch) -> N
     before = RoughcutStage().fingerprint(project, settings)
     monkeypatch.setitem(roughcut_llm._TASKS["ru"], "slips", "другая формулировка")
     assert RoughcutStage().fingerprint(project, settings) != before
+
+
+def test_slips_min_confidence_filters_slips_only_and_validates(tmp_path) -> None:
+    from studio.core.project import Project
+    from studio.stages.roughcut_llm import LlmOptions, run_detectors
+
+    words = [
+        Word("не", 0.0, 0.2), Word("среда,", 0.2, 0.6),
+        Word("а", 0.6, 0.7), Word("четверг", 0.7, 1.1),
+        Word("как", 1.2, 1.4), Word("бы", 1.4, 1.6), Word("да", 1.6, 1.8),
+    ]
+    transcript = Transcript(tmp_path / "a.wav", "ru", 2.0, [Segment(0.0, 2.0, words)])
+
+    def complete(_prompt: str) -> dict:
+        return {
+            "start": None,
+            "slips": [{"phrase": 0, "quote": "среда,", "fix": "четверг",
+                       "confidence": 0.75, "reason": "contrast"}],
+            "fillers": [{"phrase": 0, "quote": "как бы",
+                         "confidence": 0.75, "reason": "filler"}],
+        }
+
+    # Default (slips_min_confidence=None) uses min_confidence=0.6 -> both accepted.
+    base = run_detectors(
+        transcript, [], complete,
+        LlmOptions(detectors=("slips", "fillers"), language="ru", min_confidence=0.6),
+    )
+    assert {f.detector for f in base.findings} == {"slips", "fillers"}
+
+    # Stricter slips_min_confidence=0.85 -> rejects slip (0.75), keeps filler (0.75).
+    strict = run_detectors(
+        transcript, [], complete,
+        LlmOptions(detectors=("slips", "fillers"), language="ru",
+                   min_confidence=0.6, slips_min_confidence=0.85),
+    )
+    assert [f.detector for f in strict.findings] == ["fillers"]
+    assert any(r["why"] == "below llm_slips_min_confidence" for r in strict.rejected)
+
+    # Validation rejects out-of-range / NaN values.
+    settings = Settings()
+    settings.roughcut.llm_slips_min_confidence = 0.85
+    validate_settings(settings)
+    for bad in (-0.1, 1.1, float("nan")):
+        settings.roughcut.llm_slips_min_confidence = bad
+        with pytest.raises(SettingsError):
+            validate_settings(settings)
+
+    # Fingerprint changes when llm_slips_min_confidence changes.
+    work = tmp_path / "_studio"
+    path = work / "timeline.json"
+    transcript.save(path)
+    project = Project(tmp_path, work, transcripts={"timeline": path})
+    fp_a = RoughcutStage().fingerprint(project, {"roughcut": {"llm": True}})
+    fp_b = RoughcutStage().fingerprint(
+        project, {"roughcut": {"llm": True, "llm_slips_min_confidence": 0.85}}
+    )
+    assert fp_a != fp_b

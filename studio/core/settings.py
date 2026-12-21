@@ -159,6 +159,7 @@ class RoughcutSettings:
     )
     llm_apply: str = "suggest"
     llm_min_confidence: float = 0.6
+    llm_slips_min_confidence: float | None = None
     llm_max_cut_s: float = 8.0
     llm_max_start_s: float = 600.0
     llm_chunk_chars: int = 6000
@@ -1070,6 +1071,11 @@ def _validate_roughcut_llm(roughcut: RoughcutSettings) -> None:
         0 <= roughcut.llm_min_confidence <= 1
     ):
         raise SettingsError("roughcut.llm_min_confidence must be between 0 and 1")
+    if roughcut.llm_slips_min_confidence is not None and (
+        not math.isfinite(roughcut.llm_slips_min_confidence)
+        or not (0 <= roughcut.llm_slips_min_confidence <= 1)
+    ):
+        raise SettingsError("roughcut.llm_slips_min_confidence must be between 0 and 1")
     for name in ("llm_max_cut_s", "llm_max_start_s", "request_timeout_s"):
         _positive(f"roughcut.{name}", getattr(roughcut, name))
     if roughcut.llm_chunk_chars < 500:
