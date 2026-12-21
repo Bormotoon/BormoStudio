@@ -237,3 +237,22 @@ def test_basic_options_keep_advanced_choices(tmp_path: Path) -> None:
     settings = load_settings([tmp_path / "settings.yaml"])
     assert settings.export.markers == "all" and settings.transcribe.language == "de"
     app.processEvents()
+
+
+def test_optional_float_field_returns_none_when_empty_and_parses_float() -> None:
+    import pytest
+
+    from studio.gui.settings_page import make_field
+
+    _app = QApplication.instance() or QApplication([])
+    field = make_field("roughcut.llm_slips_min_confidence", float | None, None, {})
+    field.set(None)
+    assert field.widget.placeholderText() == "default"
+    assert field.get() is None
+    field.set(0.85)
+    assert field.get() == pytest.approx(0.85)
+    field.widget.setText("")
+    assert field.get() is None
+    field.widget.setText("bad")
+    with pytest.raises(ValueError, match="invalid number"):
+        field.get()

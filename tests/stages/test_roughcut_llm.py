@@ -232,7 +232,7 @@ def test_slips_min_confidence_filters_slips_only_and_validates(tmp_path) -> None
     settings = Settings()
     settings.roughcut.llm_slips_min_confidence = 0.85
     validate_settings(settings)
-    for bad in (-0.1, 1.1, float("nan")):
+    for bad in (-0.1, 1.1, float("nan"), float("inf"), float("-inf")):
         settings.roughcut.llm_slips_min_confidence = bad
         with pytest.raises(SettingsError):
             validate_settings(settings)

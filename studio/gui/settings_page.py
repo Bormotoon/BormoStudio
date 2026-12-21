@@ -127,6 +127,16 @@ def _optional_int(text: str) -> int | str | None:
         return text
 
 
+def _optional_float(text: str) -> float | None:
+    text = text.strip()
+    if not text:
+        return None
+    try:
+        return float(text)
+    except ValueError as exc:
+        raise ValueError(f"invalid number {text!r}") from exc
+
+
 def _yaml_value(text: str, empty: object) -> object:
     if not text.strip():
         return empty
@@ -190,6 +200,11 @@ def make_field(dotted: str, kind: Any, default: object,
         line.setPlaceholderText("detect automatically")
         return Field(line, line.text, lambda: line.text().strip() or None,
                      lambda value: line.setText(value or ""), line.textChanged)
+    if args == {float, type(None)}:
+        line.setPlaceholderText("default")
+        return Field(line, line.text, lambda: _optional_float(line.text()),
+                     lambda value: line.setText("" if value is None else str(value)),
+                     line.textChanged)
     if args == {int, str, type(None)}:
         line.setPlaceholderText("default")
         return Field(line, line.text, lambda: _optional_int(line.text()),
