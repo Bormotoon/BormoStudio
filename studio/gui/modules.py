@@ -66,6 +66,11 @@ class ModulesPage(QWidget):
             "then YuNet and Light-ASD for automatic framing."
         )
         self.status.setWordWrap(True)
+        self.license_label = QLabel()
+        self.license_label.setWordWrap(True)
+        self.license_label.setOpenExternalLinks(True)
+        self.model.currentIndexChanged.connect(self._update_model_license)
+        self._update_model_license()
         self.log = QTextEdit()
         self.log.setReadOnly(True)
         self.log.setAccessibleName("Installation log")
@@ -77,12 +82,50 @@ class ModulesPage(QWidget):
             self.module,
             install,
             self.model,
+            self.license_label,
             download,
             inspect,
             models,
             self.log,
         ):
             layout.addWidget(widget)
+
+    def _update_model_license(self) -> None:
+        from studio.modules.catalog import CATALOG
+
+        name = str(self.model.currentData() or "")
+        if name == "yunet":
+            url = "https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet"
+            self.license_label.setText(f'Model license: MIT — <a href="{url}">OpenCV Zoo YuNet</a>')
+            return
+        if name == "light-asd":
+            url = "https://github.com/Junhua-Liao/Light-ASD"
+            self.license_label.setText(
+                f'Model license: MIT — <a href="{url}">Junhua-Liao/Light-ASD</a>'
+            )
+            return
+        entry = CATALOG.get(name)
+        if entry is None:
+            self.license_label.clear()
+            return
+        if entry.kind == "gguf":
+            url = f"https://huggingface.co/{entry.repo}"
+            self.license_label.setText(
+                f'Model license: Apache 2.0 — <a href="{url}">{entry.repo}</a>'
+            )
+        elif entry.kind == "whisper":
+            url = f"https://huggingface.co/{entry.repo}"
+            self.license_label.setText(
+                f'Model license: MIT — <a href="{url}">{entry.repo}</a>'
+            )
+        else:
+            url = f"https://huggingface.co/{entry.repo}" if "/" in entry.repo else ""
+            if url:
+                self.license_label.setText(
+                    f'Model card &amp; terms: <a href="{url}">{entry.repo}</a>'
+                )
+            else:
+                self.license_label.clear()
 
     def select_target(self, kind: str, name: str) -> None:
         """Preselect what a stage reported missing; installing stays explicit."""

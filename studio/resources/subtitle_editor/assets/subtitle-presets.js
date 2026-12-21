@@ -2,7 +2,7 @@
 // Do not edit by hand: change podcast_reels_forge/utils/subtitle_presets.py.
 window.FORGE_SUBTITLE_PRESETS = {
   "lookDefaults": {
-    "fontPath": "assets/fonts/bignoodletoooblique.ttf",
+    "fontPath": "assets/fonts/OswaldBold.ttf",
     "fontSizePx": 96,
     "spacingPx": 0,
     "bold": true,
@@ -46,8 +46,8 @@ window.FORGE_SUBTITLE_PRESETS = {
         "en": "Forge (default)"
       },
       "description": {
-        "ru": "Янтарный BigNoodle с толстым чёрным контуром, реплика целиком.",
-        "en": "Amber BigNoodle with a heavy black outline; whole cue at once."
+        "ru": "Янтарный Oswald Bold с толстым чёрным контуром, реплика целиком.",
+        "en": "Amber Oswald Bold with a heavy black outline; whole cue at once."
       },
       "look": {},
       "render": {
@@ -502,7 +502,6 @@ window.FORGE_SUBTITLE_PRESETS = {
     "assets/fonts/PressStart2P-Regular.ttf": 1.374,
     "assets/fonts/RubikMonoOne-Regular.ttf": 1.238,
     "assets/fonts/RussoOne-Regular.ttf": 1.205,
-    "assets/fonts/UnboundedBlack.ttf": 1.548,
-    "assets/fonts/bignoodletoooblique.ttf": 1.076
+    "assets/fonts/UnboundedBlack.ttf": 1.548
   }
 };

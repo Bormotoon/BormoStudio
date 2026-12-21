@@ -128,7 +128,7 @@
     const SHARED = window.FORGE_SUBTITLE_PRESETS || { lookDefaults: {}, presets: {} };
 
     const DEFAULTS = {
-      fontPath: "assets/fonts/bignoodletoooblique.ttf",
+      fontPath: "assets/fonts/OswaldBold.ttf",
       fontSizePx: 96, spacingPx: 0, bold: true, italic: false, underline: false, strikeout: false,
       // \kf заливает слово от вторичного цвета к основному: белое — ещё не
       // произнесено, янтарное — уже прозвучало. Толстый контур вместо тени —

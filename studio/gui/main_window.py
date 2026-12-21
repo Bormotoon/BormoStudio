@@ -31,6 +31,7 @@ from PyQt6.QtWidgets import (
 
 from studio.core.launch import python_command
 from studio.core.project import Project
+from studio.gui.about import AboutDialog
 from studio.gui.bridge import RunnerBridge
 from studio.gui.cut_timeline import CutTimeline, TimelineCut
 from studio.gui.material import MaterialPage
@@ -117,9 +118,12 @@ class MainWindow(QMainWindow):
         self.advanced = QCheckBox("Advanced mode")
         self.advanced.setToolTip("Every processing setting, the material and plan pages, "
                                  "cut review and subtitles")
+        about_button = QPushButton("About / Licenses")
+        about_button.clicked.connect(lambda: AboutDialog(self).exec())
         side = QVBoxLayout()
         side.addWidget(self.navigation)
         side.addWidget(self.advanced)
+        side.addWidget(about_button)
         layout = QHBoxLayout()
         layout.addLayout(side, 1)
         layout.addWidget(self.pages, 4)

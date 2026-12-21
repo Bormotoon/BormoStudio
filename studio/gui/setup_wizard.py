@@ -83,9 +83,10 @@ class SetupWizard(QWizard):
         ready = [CATALOG[name].title for name in sorted(self.installed_models)]
         summary = QLabel(
             "Already downloaded: " + (", ".join(ready) if ready else "none") + ".\n"
-            "Transcription needs one Whisper model; text and reels need a GGUF model "
-            "or another local LLM endpoint. Downloads resume and are checksum-verified; "
-            "you can also skip this and download later from Modules and models."
+            "Transcription needs one Whisper model (MIT); text and reels need a GGUF model "
+            "(Gemma 4: Apache 2.0) or another local LLM endpoint. Downloads resume and are "
+            "checksum-verified; model terms are linked below. You can also skip this and "
+            "download later from Modules and models."
         )
         summary.setWordWrap(True)
         layout.addWidget(summary)

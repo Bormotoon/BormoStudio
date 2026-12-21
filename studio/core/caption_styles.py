@@ -23,7 +23,6 @@ REFERENCE_FONT_SIZE = 96
 # Family names of the packaged fonts (fc-scan) and their average glyph width
 # per pixel of font size, for a font-aware characters-per-line estimate.
 FONTS = {
-    "assets/fonts/bignoodletoooblique.ttf": ("BigNoodleTooOblique", 0.42),
     "assets/fonts/MontserratBlack.ttf": ("Montserrat Black", 0.72),
     "assets/fonts/OswaldBold.ttf": ("Oswald Bold", 0.5),
     "assets/fonts/PressStart2P-Regular.ttf": ("Press Start 2P", 1.0),
@@ -273,7 +272,7 @@ def style_lines(options: CaptionOptions) -> list[str]:
     look = options.look
     scale = options.scale
     margin = options.play_res[1] / PLAY_RES[1]
-    family = FONTS.get(str(look.get("fontPath")), ("BigNoodleTooOblique", 0))[0]
+    family = FONTS.get(str(look.get("fontPath")), ("Oswald Bold", 0))[0]
 
     def style(name: str, primary: str, outline: float, outline_color: str, back: str,
               shadow: float, border: int, size_percent: float) -> str:

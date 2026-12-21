@@ -82,7 +82,7 @@ def test_highlight_modes_write_valid_events(mode: str) -> None:
                                             "caption_highlight": mode})
     script = to_styled_ass(build_cues(_words("we ship today"), options), options)
     events = [line for line in script.splitlines() if line.startswith("Dialogue:")]
-    assert events and "Style: Default,BigNoodleTooOblique" in script
+    assert events and "Style: Default,Oswald Bold" in script
     if mode == "karaoke":
         assert len(events) == 1 and "\\kf" in events[0]
     elif mode != "none":

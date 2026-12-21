@@ -1,6 +1,6 @@
 # Subtitle fonts
 
-All fonts here except `bignoodletoooblique.ttf` come from [google/fonts](https://github.com/google/fonts)
+All fonts here come from [google/fonts](https://github.com/google/fonts)
 under the SIL Open Font License 1.1 (the `OFL-*.txt` files next to this note). They back the
 built-in subtitle presets (`podcast_reels_forge/utils/subtitle_presets.py`); every one covers Cyrillic.
 
