@@ -207,8 +207,10 @@ class ProgramSettings:
 @dataclass(slots=True)
 class ComputeSettings:
     allow_cpu: bool = False
-    # Processes for CPU-heavy steps (locating cameras); 0 = all cores but one.
+    # Processes for CPU-heavy steps (locating cameras); 0 = RAM- and CPU-aware auto.
     cpu_workers: int = 0
+    # Optional fast-SSD directory for Whisper / separator model weights.
+    models_dir: str = ""
     # Free RAM held by libvirt VMs while a run (or a whole queue) lasts: shrink
     # vm_domains (empty: every running one) by balloon down to their use plus
     # vm_headroom_mb (never below vm_min_mb), and shut vm_stop_domains down

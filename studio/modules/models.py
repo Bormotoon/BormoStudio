@@ -164,13 +164,23 @@ def digest(path: Path) -> str:
     return value.hexdigest()
 
 
-def whisper_model_source(model: str, manager: ModelManager | None = None) -> str:
+def whisper_model_source(
+    model: str,
+    manager: ModelManager | None = None,
+    *,
+    models_dir: str | Path | None = None,
+) -> str:
     """Local directory of a downloaded catalog Whisper model, else the name itself."""
+    roots: list[Path] = []
+    if models_dir:
+        roots.append(Path(models_dir).expanduser())
     override_root = os.environ.get("BSTUDIO_WHISPER_DIR", "").strip()
     if override_root:
-        candidate = Path(override_root) / model
-        if (candidate / "model.bin").is_file():
-            return str(candidate)
+        roots.append(Path(override_root).expanduser())
+    for root in roots:
+        for candidate in (root / model, root / "whisper" / model):
+            if (candidate / "model.bin").is_file():
+                return str(candidate)
     from studio.modules.catalog import whisper_entry
 
     entry = whisper_entry(model)

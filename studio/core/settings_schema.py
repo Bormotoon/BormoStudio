@@ -578,8 +578,10 @@ SECTIONS: tuple[Section, ...] = (
     )),
     Section("compute", "Compute", (
         Group("Processes", (
-            Item("cpu_workers", "CPU workers", "0: auto (75% of cores, 25% left for system)."),
-            Item("allow_cpu", "Allow CPU fallback", "Not used yet."),
+            Item("cpu_workers", "CPU workers", "0: RAM- and CPU-aware auto."),
+            Item("models_dir", "Models directory",
+                 "Optional fast-SSD directory for Whisper and voice-enhancement models."),
+            Item("allow_cpu", "Allow CPU fallback", "Allow CPU fallback when GPU is unavailable."),
         )),
         Group("Virtual machines", (
             Item("host_memory", "Free VM memory during runs",

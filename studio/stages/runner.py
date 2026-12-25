@@ -223,6 +223,15 @@ def _run_stage_process(
             str(result_project),
         ],
     )
+    stage_env = gpu_device_env()
+    compute_cfg = settings.get("compute") if isinstance(settings, dict) else None
+    models_override = (
+        str(compute_cfg.get("models_dir", "")).strip()
+        if isinstance(compute_cfg, dict)
+        else ""
+    )
+    if models_override:
+        stage_env["BSTUDIO_WHISPER_DIR"] = str(Path(models_override).expanduser())
     process = subprocess.Popen(
         command,
         stdout=subprocess.PIPE,
@@ -230,7 +239,7 @@ def _run_stage_process(
         text=True,
         encoding="utf-8",
         errors="replace",
-        env=gpu_device_env(),
+        env=stage_env,
         start_new_session=os.name != "nt",
         preexec_fn=child_death_and_nice_preexec(),
     )

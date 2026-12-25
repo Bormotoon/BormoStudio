@@ -79,6 +79,35 @@ def _venv_bin_names(name: str) -> tuple[str, ...]:
     return (f"bin/{name}", f"Scripts/{name}.exe")
 
 
+def managed_sep_venv_dir() -> Path:
+    """Canonical per-user directory for the standalone voice-enhancement venv."""
+    return Path(user_data_dir(APP_NAME)) / "venvs" / "sep"
+
+
+def install_sep_venv(
+    target_dir: Path | None = None,
+    *,
+    include_resemble: bool = True,
+    python_executable: str | None = None,
+) -> Path:
+    """Create a standalone voice-enhancement venv in ``target_dir`` (no sibling repo needed)."""
+    venv_dir = (target_dir or managed_sep_venv_dir()).expanduser()
+    py = python_executable or sys.executable
+    if not (venv_dir / _venv_bin_names("python")[0]).is_file():
+        subprocess.run([py, "-m", "venv", str(venv_dir)], check=True)
+    pip_bin = next(
+        (venv_dir / rel for rel in _venv_bin_names("pip") if (venv_dir / rel).is_file()),
+        None,
+    )
+    if pip_bin is None:
+        raise RuntimeError(f"pip not found inside {venv_dir}")
+    packages = ["soundfile", "audio-separator"]
+    if include_resemble:
+        packages.append("resemble-enhance")
+    subprocess.run([str(pip_bin), "install", "--upgrade", *packages], check=True)
+    return venv_dir
+
+
 def sep_venv_candidates(repo_root: Path) -> list[Path]:
     """Directories that might hold the separation venv, most specific first."""
     candidates: list[Path] = []
@@ -88,16 +117,11 @@ def sep_venv_candidates(repo_root: Path) -> list[Path]:
     from studio.modules.manager import ModuleManager
 
     candidates.append(ModuleManager().root / "separation")
-    candidates.append(repo_root / ".sep-venv")
-    # Reuse a sibling WhisperSync checkout's `.sep-venv` when present so users
-    # don't have to install a duplicate multi-GB audio-separator stack.
-    candidates.append(repo_root.parent / "WhisperSync" / ".sep-venv")
-    # An installed package sits in site-packages, where no `.sep-venv` will
-    # ever be; the user data directory is where an installed WhisperSync can
-    # legitimately keep one. Deliberately NOT the current directory: making the
-    # backend depend on where the user happened to launch from would let an
-    # unrelated `.sep-venv` be picked up silently.
+    candidates.append(managed_sep_venv_dir())
     candidates.append(Path(user_data_dir(APP_NAME)) / ".sep-venv")
+    candidates.append(repo_root / ".sep-venv")
+    # Legacy fallback: reuse a sibling WhisperSync checkout's `.sep-venv` when present.
+    candidates.append(repo_root.parent / "WhisperSync" / ".sep-venv")
     seen: set[Path] = set()
     unique: list[Path] = []
     for c in candidates:
