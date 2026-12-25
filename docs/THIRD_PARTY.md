@@ -72,3 +72,7 @@ None. Previously open items resolved:
 | FFmpeg / ffprobe | all media work | Not shipped; the user's build decides LGPL/GPL. Shipping one later means choosing an LGPL build or GPL terms for the bundle. |
 | llama.cpp `llama-server` | managed LLM | MIT; not shipped |
 | notify-send / osascript | desktop notifications | system |
+
+## Development-only reference snapshots (`legacy/`)
+
+The `legacy/` directory (including `legacy/whispersync`, PolyForm Noncommercial, and `legacy/forge`, MIT) is kept solely as a development parity/characterization test baseline. It is **never** included in source distributions (`sdist`), wheels (`whl`), or PyInstaller bundles.

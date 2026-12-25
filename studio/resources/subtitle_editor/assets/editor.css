@@ -1,6 +1,56 @@
+    /* ===== STANDALONE DESIGN TOKENS & SHELL ===== */
+    :root {
+      --font-ui: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      --md-sys-color-background: #0f1115;
+      --md-sys-color-on-background: #eceef2;
+      --md-sys-color-surface-container-low: #161920;
+      --md-sys-color-surface-container: #1d212b;
+      --md-sys-color-surface-container-highest: #2a303d;
+      --md-sys-color-on-surface-variant: #b8c0cf;
+      --md-sys-color-outline: #7c8599;
+      --md-sys-color-outline-variant: #343b4a;
+      --md-sys-color-primary: #ffd60a;
+      --md-sys-color-on-primary: #1a1500;
+      --md-sys-color-secondary: #8ab4f8;
+      --md-sys-color-secondary-container: #273b5a;
+      --md-sys-color-on-secondary-container: #d7e6ff;
+      --md-elevation-1: 0 1px 3px rgba(0, 0, 0, 0.35);
+      --md-elevation-2: 0 6px 18px rgba(0, 0, 0, 0.45);
+      --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+      --ease-emphasized: cubic-bezier(0.2, 0, 0, 1);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0;
+      background: var(--md-sys-color-background);
+      color: var(--md-sys-color-on-background);
+      font-family: var(--font-ui);
+    }
+    .app-shell { display: flex; min-height: 100vh; }
+    .main-content { flex: 1; padding: 18px 22px; max-width: 100%; }
+    .page-header {
+      display: flex; justify-content: space-between; align-items: center;
+      gap: 16px; margin-bottom: 14px; flex-wrap: wrap;
+    }
+    .page-header-text h2 { margin: 0 0 2px; font-size: 20px; font-weight: 700; }
+    .page-header-text p { margin: 0; font-size: 13px; color: var(--md-sys-color-outline); }
+    .lang-toggle { display: inline-flex; gap: 4px; background: var(--md-sys-color-surface-container); padding: 3px; border-radius: 10px; border: 1px solid var(--md-sys-color-outline-variant); }
+    .lang-toggle-btn {
+      border: 0; background: transparent; color: var(--md-sys-color-on-surface-variant);
+      padding: 6px 12px; border-radius: 7px; cursor: pointer; font-weight: 600; font-size: 12px;
+    }
+    .lang-toggle-btn.active { background: var(--md-sys-color-primary); color: var(--md-sys-color-on-primary); }
+    .card {
+      background: var(--md-sys-color-surface-container-low);
+      border: 1px solid var(--md-sys-color-outline-variant);
+      border-radius: 20px; padding: 16px;
+    }
+    .card-title { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; font-size: 14px; }
+    .card-title svg { width: 18px; height: 18px; color: var(--md-sys-color-primary); }
+
     /* ===== INLINED ASS STYLE EDITOR (scoped) ===== */
     #assEditorRoot { --brand-color: #E1306C; --ease-out: cubic-bezier(0,0,0,1); display:block; font-family: var(--font-ui, system-ui, sans-serif); color:var(--md-sys-color-on-background); }
-    #assEditorRoot {
 .app {
       display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(420px, 1fr);
       gap: 12px; padding: 0; height: 78vh;

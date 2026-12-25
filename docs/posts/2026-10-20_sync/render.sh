@@ -6,7 +6,8 @@ for i in $(seq 1 10); do
   google-chrome --headless=new --disable-gpu --hide-scrollbars --virtual-time-budget=8000 \
     --window-size=1200,1400 --screenshot=graphics/raw_$i.png "file://$PWD/slides.html?s=$i" >/dev/null 2>&1
 done
-/home/borm/VibeCoding/PedObraz/.venv/bin/python -I - "$PWD/graphics" <<'PY'
+PYTHON_BIN="${ART_PYTHON:-python3}"
+"$PYTHON_BIN" -I - "$PWD/graphics" <<'PY'
 import sys
 from pathlib import Path
 from PIL import Image

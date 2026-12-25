@@ -20,6 +20,8 @@ fixtures/generated/
 *.lock
 !legacy/forge/requirements.lock
 !legacy/forge/requirements-dev.lock
+!legacy/whispersync/requirements.lock
+!legacy/whispersync/requirements-dev.lock
 
 # Editors and operating systems
 .idea/

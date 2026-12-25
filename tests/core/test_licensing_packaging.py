@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import tomllib
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python 3.10
+    import tomli as tomllib  # type: ignore[no-redef]
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -39,3 +42,10 @@ def test_third_party_doc_has_no_open_verify_or_unknown_entries() -> None:
     assert "bignoodletoooblique.ttf` has no license file" in text
     assert "Apache 2.0" in text
     assert "Light-ASD" in text and "MIT" in text
+
+
+def test_pyproject_excludes_legacy_and_docs_posts() -> None:
+    pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    packages = pyproject["tool"]["setuptools"]["packages"]["find"]["include"]
+    assert packages == ["studio*"]
+    assert not any("legacy" in p or "docs" in p for p in packages)

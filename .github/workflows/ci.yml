@@ -31,8 +31,6 @@ jobs:
       - name: Install system dependencies
         run: sudo apt-get update && sudo apt-get install -y ffmpeg espeak-ng libegl1 libgl1 libxkbcommon0 libdbus-1-3 libfontconfig1
       - name: Test Studio
-        env:
-          QT_QPA_PLATFORM: offscreen
         run: pytest -q
       - name: Lint Studio
         run: ruff check studio tools tests

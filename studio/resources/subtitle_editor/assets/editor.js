@@ -912,6 +912,17 @@
     buildPresetGrid();
     window.addEventListener('forge:langchange', () => buildPresetGrid());
 
+    // Standalone RU/EN toggle (no external app.js dependency).
+    const langBtns = document.querySelectorAll('.lang-toggle-btn[data-lang]');
+    langBtns.forEach(btn => {
+      btn.addEventListener('click', () => {
+        const lang = btn.getAttribute('data-lang') || 'ru';
+        document.documentElement.lang = lang;
+        langBtns.forEach(b => b.classList.toggle('active', b === btn));
+        window.dispatchEvent(new CustomEvent('forge:langchange', { detail: { lang } }));
+      });
+    });
+
     document.getElementById('connectBtn').addEventListener('click', async () => {
       try {
         projHandle = await window.showDirectoryPicker({ mode: "readwrite" });

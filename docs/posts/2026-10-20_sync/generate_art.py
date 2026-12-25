@@ -1,21 +1,20 @@
 #!/usr/bin/env python3
 """ЮН — обложка поста про синхрон BormoStudio.
 
-Модель, LoRA, стиль и негатив — из комплекта PedObraz (docs/vk/launch_2026-09-29/generate_art.py),
-здесь только свои сюжеты. Запуск из корня PedObraz, вне app.slice:
-    systemd-run --user --slice=ml.slice --unit=bstudio-art --collect -p MemoryMax=20G \\
-      --working-directory=/home/borm/VibeCoding/PedObraz \\
-      .venv/bin/python -u /srv/storage/docs/BormoStudio/docs/posts/2026-10-20_sync/generate_art.py
+Модель, LoRA, стиль и негатив — из внешнего комплекта PedObraz (``$PEDOBRAZ_ROOT``),
+здесь только свои сюжеты. Запуск:
+    PEDOBRAZ_ROOT=/path/to/PedObraz .venv/bin/python -u docs/posts/2026-10-20_sync/generate_art.py
 """
 
 from __future__ import annotations
 
 import importlib.util
 import json
+import os
 from pathlib import Path
 
 OUT = Path(__file__).resolve().parent
-PEDOBRAZ = Path("/home/borm/VibeCoding/PedObraz")
+PEDOBRAZ = Path(os.environ.get("PEDOBRAZ_ROOT", OUT / "kit"))
 _spec = importlib.util.spec_from_file_location("kit", PEDOBRAZ / "docs/vk/launch_2026-09-29/generate_art.py")
 kit = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(kit)

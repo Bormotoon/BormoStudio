@@ -2,18 +2,14 @@
 
 from __future__ import annotations
 
-import ast
 import hashlib
 import os
-import sys
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
-from importlib.resources import files
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from studio.core.launch import frozen_root
 from studio.core.names import models_dir
 from studio.core.workspace import project_lock, published
 from studio.modules.cancellation import check_cancelled
@@ -32,27 +28,10 @@ class ModelRecipe:
 
 def recipes() -> dict[str, ModelRecipe]:
     result = {}
-    for name, module, filename in (
-        ("yunet", "face_crop.py", "face_detection_yunet_2023mar.onnx"),
-        ("light-asd", "active_speaker.py", "light_asd_talkset.model"),
-    ):
-        source = (
-            frozen_root() / "managed" / "studio" / "vision" / module
-            if getattr(sys, "frozen", False)
-            else files("studio.vision").joinpath(module)
-        )
-        tree = ast.parse(source.read_text(encoding="utf-8"))
-        constants = {
-            target.id: ast.literal_eval(node.value)
-            for node in tree.body
-            if isinstance(node, ast.Assign)
-            for target in node.targets
-            if isinstance(target, ast.Name) and target.id in {"MODEL_URL", "MODEL_SHA256"}
-        }
-        url = constants["MODEL_URL"]
-        if name == "yunet":
-            url = "https://media.githubusercontent.com/media/opencv/opencv_zoo/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx"
-        result[name] = ModelRecipe(filename, url, constants["MODEL_SHA256"])
+    from studio.modules.vision_recipes import VISION_MODELS
+
+    for name, filename, url, sha256 in VISION_MODELS:
+        result[name] = ModelRecipe(filename, url, sha256)
     return result
 
 
