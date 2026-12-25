@@ -203,6 +203,8 @@ SECTIONS: tuple[Section, ...] = (
                  "pauses this short."),
             Item("max_word_gap_s", "Split segments at word gaps over, s",
                  "Isolated 1–2 word series beyond such a gap are checked."),
+            Item("cache_max_age_days", "Expire Whisper cache after, days",
+                 "0 disables cache pruning."),
         )),
     )),
     Section("roughcut", "Rough cut", (
@@ -610,6 +612,9 @@ SECTIONS: tuple[Section, ...] = (
             Item("max_duration_s", "Longest video, s", "0 = no limit."),
             Item("skip_live", "Skip live streams"),
             Item("exclude", "Excluded video IDs"),
+            Item("since", "Uploaded on or after", "YYYY-MM-DD or YYYYMMDD."),
+            Item("until", "Uploaded on or before", "YYYY-MM-DD or YYYYMMDD."),
+            Item("self_update_days", "Auto-update yt-dlp every N days", "0 = disabled."),
         )),
     )),
     Section("batch", "Batch", (

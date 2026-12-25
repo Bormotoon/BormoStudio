@@ -59,6 +59,49 @@ def yt_dlp_options(conf: object) -> list[str]:
 
 
 INCOMPLETE = ".fetch-incomplete"
+_FALLBACK_CLIENTS = ("web_safari", "tv", "android")
+_UNAVAILABLE_MARKERS = (
+    "video unavailable",
+    "requested format is not available",
+    "no video formats found",
+    "sign in to confirm",
+)
+
+
+def maybe_self_update_yt_dlp(self_update_days: int, state_dir: Path | None = None) -> bool:
+    """Optionally run ``yt-dlp -U`` when older than ``self_update_days``."""
+    import time
+
+    if self_update_days <= 0:
+        return False
+    from platformdirs import user_state_dir
+
+    from studio.core.names import APP
+
+    root = state_dir or Path(user_state_dir(APP))
+    root.mkdir(parents=True, exist_ok=True)
+    marker = root / "yt-dlp-update.ts"
+    now = time.time()
+    if marker.is_file():
+        try:
+            last = float(marker.read_text(encoding="utf-8").strip())
+            if now - last < self_update_days * 86400:
+                return False
+        except (OSError, ValueError):
+            pass
+    try:
+        res = run_cancellable([*_yt_dlp_command(), "-U"], lambda: False, timeout=120)
+        if res.returncode == 0:
+            marker.write_text(f"{now:.0f}\n", encoding="utf-8")
+            return True
+    except (OSError, RuntimeError):
+        pass
+    return False
+
+
+def _is_retryable_client_error(stderr: str) -> bool:
+    lower = stderr.lower()
+    return any(marker in lower for marker in _UNAVAILABLE_MARKERS)
 
 
 def fetch_to_directory(
@@ -73,20 +116,31 @@ def fetch_to_directory(
     destination.mkdir(parents=True, exist_ok=True)
     (destination / INCOMPLETE).write_text(url + "\n", encoding="utf-8")
     output = destination / "source.%(ext)s"
-    command = [
-        *_yt_dlp_command(),
-        "--no-playlist",
-        "--no-overwrites",
-        "--continue",
-        "--write-info-json",
-        *(options or []),
-        "--output",
-        str(output),
-        "--",
-        url,
-    ]
+    base_opts = list(options or [])
+
+    def _build_cmd(extra: list[str]) -> list[str]:
+        return [
+            *_yt_dlp_command(),
+            "--no-playlist",
+            "--no-overwrites",
+            "--continue",
+            "--write-info-json",
+            *base_opts,
+            *extra,
+            "--output",
+            str(output),
+            "--",
+            url,
+        ]
+
     try:
-        result = run_cancellable(command, cancelled)
+        result = run_cancellable(_build_cmd([]), cancelled)
+        if result.returncode and _is_retryable_client_error(result.stderr):
+            for client in _FALLBACK_CLIENTS:
+                extra = ["--extractor-args", f"youtube:player_client={client}"]
+                result = run_cancellable(_build_cmd(extra), cancelled)
+                if not result.returncode or not _is_retryable_client_error(result.stderr):
+                    break
     except InstallationCancelled:
         raise InstallationCancelled(
             "Download cancelled; the partial file is kept and the same command resumes it."

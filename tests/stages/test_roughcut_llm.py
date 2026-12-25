@@ -247,3 +247,55 @@ def test_slips_min_confidence_filters_slips_only_and_validates(tmp_path) -> None
         project, {"roughcut": {"llm": True, "llm_slips_min_confidence": 0.85}}
     )
     assert fp_a != fp_b
+
+
+def test_roughcut_llm_passes_json_schemas(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import studio.llm.providers as providers_mod
+    import studio.llm.retries as retries_mod
+    from studio.core.project import Project
+    from studio.llm.schemas import ROUGHCUT_CHUNK_SCHEMA, ROUGHCUT_DELIVERY_SCHEMA
+    from studio.stages.base import StageContext
+    from studio.stages.retake_models import RetakeGroup, Take
+    from studio.stages.roughcut import _run_llm
+
+    seen_schemas: list[tuple[dict[str, object], ...]] = []
+
+    def fake_request(
+        self: object,
+        _provider: object,
+        _prompt: str,
+        validate: object = None,
+        schemas: tuple[dict[str, object], ...] = (),
+    ) -> dict[str, object]:
+        seen_schemas.append(schemas)
+        if schemas and schemas[0] is ROUGHCUT_CHUNK_SCHEMA:
+            return {"start": None, "slips": [], "fillers": []}
+        return {"choices": []}
+
+    monkeypatch.setattr(retries_mod.JsonRequestBudget, "request", fake_request)
+    monkeypatch.setattr(
+        providers_mod, "LlamaProvider", lambda *args, **kwargs: object()
+    )
+    tx_path = tmp_path / "tx.json"
+    tx = Transcript(
+        tmp_path / "a.wav", "ru", 10.0,
+        [Segment(0.0, 2.0, (Word("Привет", 0.0, 1.0), Word("мир", 1.0, 2.0)))],
+    )
+    tx.save(tx_path)
+    project = Project(tmp_path, tmp_path / "_studio", transcripts={"timeline": tx_path})
+    group = RetakeGroup(
+        takes=[
+            Take(0.0, 1.0, "Привет"),
+            Take(2.0, 3.0, "Привет мир"),
+        ],
+    )
+    _run_llm(
+        StageContext(project, {"roughcut": {"llm": True}}, tmp_path / "_studio"),
+        tx,
+        [group],
+        {"llm_detectors": ("start", "slips", "fillers", "delivery")},
+    )
+    assert any(s and s[0] is ROUGHCUT_CHUNK_SCHEMA for s in seen_schemas)
+    assert any(s and s[0] is ROUGHCUT_DELIVERY_SCHEMA for s in seen_schemas)

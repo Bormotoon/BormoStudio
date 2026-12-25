@@ -79,3 +79,22 @@ def test_cancel_mid_download_keeps_partial_and_same_url_resumes(tmp_path, monkey
     media, info = fetch_to_directory("https://youtu.be/x", destination)
     assert media.name == "source.mp4" and info.name == "source.info.json"
     assert not (destination / fetch.INCOMPLETE).exists()
+
+
+def test_fetch_retries_with_fallback_clients_on_unavailable(tmp_path: Path, monkeypatch) -> None:
+    seen: list[list[str]] = []
+
+    def run(command: list[str], *_: object, **__: object) -> object:
+        seen.append(command)
+        if len(seen) == 1:
+            return type("Result", (), {"returncode": 1, "stderr": "ERROR: Video unavailable"})()
+        (tmp_path / "source.mp4").write_bytes(b"media")
+        (tmp_path / "source.info.json").write_text("{}", encoding="utf-8")
+        return type("Result", (), {"returncode": 0, "stderr": ""})()
+
+    monkeypatch.setattr(fetch, "run_cancellable", run)
+    media, info = fetch_to_directory("https://youtu.be/x", tmp_path)
+    assert media.name == "source.mp4"
+    assert info.name == "source.info.json"
+    assert len(seen) == 2
+    assert "youtube:player_client=web_safari" in seen[1]

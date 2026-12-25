@@ -198,3 +198,91 @@ def test_engines_of_one_model_share_its_backend() -> None:
     check = WhisperEngine(base)
     assert rescue.backend is check.backend
     assert WhisperEngine(replace(base, model="base")).backend is not check.backend
+
+
+def test_cache_pruning_removes_only_expired_own_entries(tmp_path: Path) -> None:
+    import json
+    import os
+    import time
+
+    from studio.stages.transcribe import CACHE_SCHEMA
+
+    old_ts = time.time() - 10 * 86400
+    own_expired = tmp_path / ("a" * 64 + ".json")
+    own_expired.write_text(json.dumps({"cache_schema": CACHE_SCHEMA}), encoding="utf-8")
+    os.utime(own_expired, (old_ts, old_ts))
+
+    own_fresh = tmp_path / ("b" * 64 + ".json")
+    own_fresh.write_text(json.dumps({"cache_schema": CACHE_SCHEMA}), encoding="utf-8")
+
+    foreign_json = tmp_path / "other.json"
+    foreign_json.write_text(json.dumps({"cache_schema": CACHE_SCHEMA}), encoding="utf-8")
+    os.utime(foreign_json, (old_ts, old_ts))
+
+    wrong_schema = tmp_path / ("c" * 64 + ".json")
+    wrong_schema.write_text(json.dumps({"cache_schema": "other-v0"}), encoding="utf-8")
+    os.utime(wrong_schema, (old_ts, old_ts))
+
+    removed = WhisperEngine.prune_cache(tmp_path, max_age_days=3.0)
+    assert removed == 1
+    assert not own_expired.exists()
+    assert own_fresh.exists()
+    assert foreign_json.exists()
+    assert wrong_schema.exists()
+
+
+def test_cuda_oom_respects_allow_cpu(tmp_path: Path, monkeypatch: object) -> None:
+    import pytest
+
+    from studio.stages.transcribe import FasterWhisperBackend
+
+    backend = object.__new__(FasterWhisperBackend)
+    backend.device = "cuda"
+    backend.compute_type = "float16"
+    backend.unload = lambda: None  # type: ignore[method-assign]
+
+    def always_oom(_audio: Path, _settings: TranscribeSettings) -> Transcript:
+        if backend.device == "cuda":
+            raise RuntimeError("CUDA out of memory")
+        return Transcript(Path("a.wav"), "ru", 1.0, [])
+
+    monkeypatch.setattr(backend, "_transcribe_once", always_oom)  # type: ignore[attr-defined]
+
+    # allow_cpu=False must raise a clear VRAM error.
+    with pytest.raises(RuntimeError, match="allow_cpu is False"):
+        backend.transcribe(
+            tmp_path / "a.wav",
+            TranscribeSettings(mode="quality", batch_size=1, allow_cpu=False),
+        )
+
+    # allow_cpu=True falls back to CPU and succeeds.
+    result = backend.transcribe(
+        tmp_path / "a.wav",
+        TranscribeSettings(mode="quality", batch_size=1, allow_cpu=True),
+    )
+    assert backend.device == "cpu"
+    assert result.duration == 1.0
+
+
+def test_sane_uses_memory_energy_probe_without_ffmpeg(
+    tmp_path: Path, monkeypatch: object,
+) -> None:
+    import numpy as np
+
+    import studio.stages.transcribe as tr_mod
+
+    monkeypatch.setattr(  # type: ignore[attr-defined]
+        tr_mod,
+        "energy_probe",
+        lambda _audio: (_ for _ in ()).throw(AssertionError("must not spawn ffmpeg energy_probe")),
+    )
+
+    class _MemBackend:
+        device = "cpu"
+        compute_type = "int8"
+        _last_samples = np.zeros(16000 * 2, dtype=np.float32)
+
+    engine = WhisperEngine(TranscribeSettings(device="cpu", compute_type="int8"))
+    engine.backend = _MemBackend()  # type: ignore[assignment]
+    tx = Transcript(tmp_path / "a.wav", "ru", 2.0, [])
+    assert engine._sane(tx, tmp_path / "a.wav").duration == 2.0

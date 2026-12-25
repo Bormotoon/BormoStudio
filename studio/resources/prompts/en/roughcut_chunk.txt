@@ -15,7 +15,7 @@ removed in a rough cut. A human makes the final decision.
 6. Empty lists are a normal answer. Return JSON only.
 
 # Response format
-{"start": {"phrase": 3, "reason": "..."} or null,
+{"start": null,
  "slips": [{"phrase": 12, "quote": "...", "fix": "...", "reason": "...", "confidence": 0.8}],
  "fillers": [{"phrase": 15, "quote": "...", "reason": "...", "confidence": 0.7}]}
 

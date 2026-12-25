@@ -79,3 +79,21 @@ def test_reel_captions_take_the_second_pass(tmp_path: Path,
     assert "00:00:00,900 -->" in (folder / "reel-001.srt").read_text()
     # The reel transcript the editor opens keeps the original timings.
     assert Transcript.load(folder / "reel-001.json").words[0].start == pytest.approx(0.6)
+
+
+def test_load_model_uses_whisper_model_source_and_supports_mlx(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import studio.modules.models as models
+    import studio.stages.transcribe as transcribe
+
+    calls: list[tuple[str, str]] = []
+    monkeypatch.setattr(models, "whisper_model_source", lambda name: f"/resolved/{name}")
+
+    class _FakeMlx:
+        def __init__(self, settings: object) -> None:
+            calls.append(("mlx", getattr(settings, "model", "")))
+
+    monkeypatch.setattr(transcribe, "MlxWhisperBackend", _FakeMlx)
+    subtitle_sync.load_model("large-v3", device="mlx")
+    assert calls == [("mlx", "/resolved/large-v3")]

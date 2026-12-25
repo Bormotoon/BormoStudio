@@ -188,3 +188,17 @@ def test_suspect_word_does_not_end_the_head() -> None:
                            edge_pad_s=0.2, silence=[Span(0, 14), Span(16, 140)])
     head = next(cut for cut in edit.cuts if cut.reason == "head")
     assert head.end == pytest.approx(141.5)
+
+
+def test_apply_cut_overrides_fuzzy_window_fallback() -> None:
+    from studio.stages.roughcut import Cut, EditList, apply_cut_overrides
+
+    cut = Cut(start=10.1, end=12.0, reason="filler", confidence=0.9, note="um")
+    edit = EditList("cut", ((0.0, 20.0),), (cut,), ())
+    hints = [{"reason": "filler", "start": 10.0, "end": 12.15, "accepted": False}]
+    updated = apply_cut_overrides(edit, 20.0, {}, tolerance_s=0.25, hints=hints)
+    assert updated.cuts[0].accepted is False
+
+    far_hints = [{"reason": "filler", "start": 11.0, "end": 13.0, "accepted": False}]
+    kept = apply_cut_overrides(edit, 20.0, {}, tolerance_s=0.25, hints=far_hints)
+    assert kept.cuts[0].accepted is True

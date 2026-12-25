@@ -41,3 +41,14 @@ def test_extra_extensions_and_the_self_check_mode(tmp_path: Path) -> None:
     assert self_check_transcribe(settings)["mode"] == "quality"
     settings["sync"]["self_check_transcribe_mode"] = "fast"
     assert self_check_transcribe(settings) == {"mode": "fast", "model": "m"}
+
+
+def test_transcribe_cache_max_age_days_default_keeps_fingerprint() -> None:
+    from studio.core.settings import fingerprint_view
+
+    assert fingerprint_view("transcribe", {}) == fingerprint_view(
+        "transcribe", {"cache_max_age_days": 0.0}
+    )
+    assert "cache_max_age_days" in fingerprint_view(
+        "transcribe", {"cache_max_age_days": 7.0}
+    )

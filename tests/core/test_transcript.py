@@ -63,3 +63,17 @@ def test_corrected_segment_round_trips_original_words_for_audit() -> None:
     restored = Transcript.from_dict(corrected.to_dict())
     assert restored.segments[0].text == "Здравствуйте."
     assert restored.segments[0].raw_words == transcript.segments[0].words
+
+
+def test_from_dict_rejects_non_finite_timings() -> None:
+    import pytest
+
+    bad = _transcript().to_dict()
+    bad["duration"] = float("nan")
+    with pytest.raises(ValueError, match="non-finite"):
+        Transcript.from_dict(bad)
+
+    bad2 = _transcript().to_dict()
+    bad2["segments"][0]["words"][0]["start"] = float("inf")
+    with pytest.raises(ValueError, match="non-finite"):
+        Transcript.from_dict(bad2)

@@ -111,13 +111,29 @@ class Transcript:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Transcript:
+        import math
+
+        def _finite(val: Any, label: str) -> float:
+            num = float(val)
+            if not math.isfinite(num):
+                raise ValueError(f"non-finite {label} in transcript: {val!r}")
+            return num
+
         schema = int(data.get("schema_version", TRANSCRIPT_SCHEMA_VERSION))
         if schema != TRANSCRIPT_SCHEMA_VERSION:
             raise ValueError(f"unsupported transcript schema: {schema}")
+        duration = _finite(data.get("duration", 0.0), "duration")
+        for seg in data.get("segments", ()):
+            _finite(seg.get("start", 0.0), "segment.start")
+            _finite(seg.get("end", 0.0), "segment.end")
+            for w in seg.get("words", ()):
+                _finite(w.get("start", 0.0), "word.start")
+                _finite(w.get("end", 0.0), "word.end")
+                _finite(w.get("probability", 1.0), "word.probability")
         return cls(
             source_audio=Path(data.get("source_audio") or data["audio"]),
             language=str(data.get("language", "")),
-            duration=float(data.get("duration", 0.0)),
+            duration=duration,
             segments=[
                 Segment(
                     start=float(segment["start"]),

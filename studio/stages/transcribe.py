@@ -74,6 +74,8 @@ class TranscribeSettings:
     use_cache: bool = True
     vad_merge_gap_s: float = 1.5
     max_word_gap_s: float = 2.0
+    cache_max_age_days: float = 0.0
+    allow_cpu: bool = True
     # Candidates sampled at a fallback temperature, beam patience, and whether
     # each window sees the previous text (None: on in quality mode only).
     best_of: int = 5
@@ -104,6 +106,8 @@ class TranscribeSettings:
             use_cache=bool(values.get("use_cache", True)),
             vad_merge_gap_s=float(values.get("vad_merge_gap_s", 1.5)),
             max_word_gap_s=float(values.get("max_word_gap_s", 2.0)),
+            cache_max_age_days=float(values.get("cache_max_age_days", 0.0)),
+            allow_cpu=bool(values.get("allow_cpu", True)),
             best_of=int(values.get("best_of", 5)),
             patience=float(values.get("patience", 1.0)),
             condition_on_previous_text=(
@@ -169,6 +173,15 @@ class FasterWhisperBackend:
                     current = replace(current, batch_size=max(1, current.batch_size // 2))
                 elif current.mode == "fast":
                     current = replace(current, mode="quality", quality_beam_size=1)
+                elif self.device == "cuda" and current.allow_cpu:
+                    self.unload()
+                    self.device = "cpu"
+                    self.compute_type = _resolve_compute_type("cpu", "auto")
+                    continue
+                elif self.device == "cuda" and not current.allow_cpu:
+                    raise RuntimeError(
+                        "Whisper ran out of GPU VRAM and compute.allow_cpu is False"
+                    ) from exc
                 else:
                     raise
                 self.unload()
@@ -176,6 +189,7 @@ class FasterWhisperBackend:
     def _transcribe_once(self, audio: Path, settings: TranscribeSettings) -> Transcript:
         model = self._ensure_model()
         samples, clips = self._speech_clips(audio, settings)
+        self._last_samples = samples
         if not clips:
             return Transcript(audio, settings.language or "", len(samples) / 16000, [],
                               settings.model, self.device, self.compute_type, settings.mode)
@@ -539,7 +553,14 @@ class WhisperEngine:
 
     def _sane(self, transcript: Transcript, audio: Path) -> Transcript:
         """Repair words torn from their phrase (any backend); see ``transcript_sanity``."""
-        return repair_detached_words(transcript, energy_probe(audio),
+        last_samples = getattr(self.backend, "_last_samples", None)
+        if last_samples is not None:
+            from studio.core.transcript_sanity import memory_energy_probe
+
+            probe = memory_energy_probe(last_samples, sample_rate=16000)
+        else:
+            probe = energy_probe(audio)
+        return repair_detached_words(transcript, probe,
                                      max_word_gap_s=self.settings.max_word_gap_s)
 
     def _key(self, path: Path, stream_index: int | None, audio_filter: str | None = None) -> str:
@@ -553,6 +574,32 @@ class WhisperEngine:
             self.backend.device,
             self.backend.compute_type,
         )
+
+    @staticmethod
+    def prune_cache(cache_dir: Path, max_age_days: float) -> int:
+        """Delete expired cache files belonging to this Whisper CACHE_SCHEMA only."""
+        import re
+        import time
+
+        if max_age_days <= 0 or not cache_dir.is_dir():
+            return 0
+        cutoff = time.time() - max_age_days * 86400.0
+        removed = 0
+        hex_name = re.compile(r"^[0-9a-f]{64}\.json$")
+        for candidate in cache_dir.iterdir():
+            if not candidate.is_file() or not hex_name.match(candidate.name):
+                continue
+            try:
+                if candidate.stat().st_mtime >= cutoff:
+                    continue
+                wrapper = json.loads(candidate.read_text(encoding="utf-8"))
+                if not isinstance(wrapper, dict) or wrapper.get("cache_schema") != CACHE_SCHEMA:
+                    continue
+                candidate.unlink()
+                removed += 1
+            except (OSError, ValueError):
+                continue
+        return removed
 
     @staticmethod
     def _load(path: Path) -> Transcript | None:

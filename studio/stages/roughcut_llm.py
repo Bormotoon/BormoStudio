@@ -190,6 +190,8 @@ def run_detectors(
     groups: list[RetakeGroup],
     request: Callable[[str], Any],
     options: LlmOptions,
+    *,
+    delivery_request: Callable[[str], Any] | None = None,
 ) -> LlmResult:
     """Run the enabled detectors; ``request`` returns a parsed JSON payload."""
     result = LlmResult()
@@ -224,7 +226,8 @@ def run_detectors(
     if groups and "delivery" in options.detectors:
         result.requests += 1
         try:
-            payload = request(delivery_prompt(groups, options.language))
+            call_delivery = delivery_request or request
+            payload = call_delivery(delivery_prompt(groups, options.language))
         except (OSError, ValueError, KeyError, IndexError, TypeError) as exc:
             result.failures.append(f"delivery: {exc}")
         else:

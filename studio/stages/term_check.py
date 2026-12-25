@@ -34,7 +34,15 @@ _PAIRS = (
     ("и", "й"),
 )
 _DOUBLEABLE_CONSONANTS = frozenset("рнлстпмкфбздж")
-_CAPITAL = re.compile(r"(?<![.!?…\n]\s)(?<!^)\b([А-ЯЁA-Z][а-яёa-z]{3,})\b", re.MULTILINE)
+_CAPITAL = re.compile(
+    r"(?<![.!?…\n]\s)(?<!^)\b("
+    r"[А-ЯЁA-Z][а-яёa-z]+(?:-[А-ЯЁA-Zа-яёa-z]+)+"
+    r"|[A-Za-z]+[A-Z][A-Za-z0-9]*"
+    r"|[А-ЯЁA-Z]{2,}"
+    r"|[А-ЯЁA-Z][а-яёa-z]{3,}"
+    r")\b",
+    re.MULTILINE,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,11 +124,17 @@ class WikiTermVerifier:
 def find_suspect_terms(text: str, *, min_occurrences: int = 2) -> list[SuspectTerm]:
     groups: dict[str, list[str]] = {}
     for word in _CAPITAL.findall(text or ""):
-        groups.setdefault(word.lower()[:6], []).append(word)
+        key = word.lower() if (word.isupper() or "-" in word) else word.lower()[:6]
+        groups.setdefault(key, []).append(word)
     suspects = [
         SuspectTerm(min(forms, key=len), len(forms))
         for forms in groups.values()
-        if len(forms) >= min_occurrences and min(map(len, forms)) >= 6
+        if len(forms) >= min_occurrences
+        and (
+            min(map(len, forms)) >= 6
+            or any(ch.isupper() for ch in forms[0][1:])
+            or "-" in forms[0]
+        )
     ]
     return sorted(suspects, key=lambda item: -item.occurrences)
 
@@ -216,15 +230,23 @@ def verify_terms(
 def apply_term_fixes(text: str, fixes: Iterable[TermFix]) -> tuple[str, int]:
     result, count = text, 0
     for fix in fixes:
-        pattern = re.compile(r"\b(" + re.escape(fix.wrong) + r")([а-яёa-z]*)\b", re.IGNORECASE)
+        start_boundary = r"\b" if fix.wrong[:1].isalnum() or fix.wrong[:1] == "_" else r"(?<!\w)"
+        end_boundary = r"\b" if fix.wrong[-1:].isalnum() or fix.wrong[-1:] == "_" else r"(?!\w)"
+        pattern = re.compile(
+            start_boundary + r"(" + re.escape(fix.wrong) + r")([а-яёa-z]*)" + end_boundary,
+            re.IGNORECASE,
+        )
 
-        # A capital the fix adds on purpose (стекловерфлею → Stack Overflow) is
+        # A capital the fix adds on purpose (стекловерфлею → Stack Overflow, .net → .NET) is
         # kept; otherwise the replacement follows the case of what was heard.
-        deliberate = fix.wrong[:1].islower() and fix.right[:1].isupper()
+        wrong_alpha = next((ch for ch in fix.wrong if ch.isalpha()), "")
+        right_alpha = next((ch for ch in fix.right if ch.isalpha()), "")
+        deliberate = bool(wrong_alpha.islower() and right_alpha.isupper())
 
         def replace(match: re.Match[str], fix: TermFix = fix, deliberate: bool = deliberate) -> str:
             head, tail = match.group(1), match.group(2)
-            if deliberate or head[:1].isupper():
+            head_alpha = next((ch for ch in head if ch.isalpha()), "")
+            if deliberate or head_alpha.isupper():
                 return fix.right + tail
             return fix.right.lower() + tail
 

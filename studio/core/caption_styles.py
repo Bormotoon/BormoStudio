@@ -17,6 +17,9 @@ from functools import lru_cache
 from importlib.resources import files
 from typing import Any
 
+from studio.core.ass_utils import ass_color as _ass_color
+from studio.core.ass_utils import ass_time as _clock
+
 PLAY_RES = (1080, 1920)
 REFERENCE_FONT_SIZE = 96
 
@@ -241,26 +244,156 @@ def build_cues(words: list[TimedWord], options: CaptionOptions) -> list[CaptionC
     return cues
 
 
-def wrap(texts: list[str], per_line: int, max_lines: int) -> set[int]:
-    """Word indices that start a new line; lines bottom-heavy (shorter on top)."""
-    if max_lines < 2 or len(texts) < 2 or len(" ".join(texts)) <= per_line:
+# Prepositions, conjunctions, and short particles that should not dangle at line end.
+NO_LINE_END: frozenset[str] = frozenset({
+    # Russian
+    "и", "а", "но", "или", "да", "ни", "не", "же", "ли", "бы", "в", "во", "на",
+    "к", "ко", "с", "со", "о", "об", "обо", "у", "за", "из", "изо", "от", "ото",
+    "до", "по", "под", "подо", "при", "про", "над", "надо", "без", "безо", "для",
+    "что", "чтобы", "как", "если", "когда", "где", "чем", "то", "это", "ведь",
+    # English
+    "a", "an", "the", "in", "on", "at", "to", "of", "for", "by", "with", "from",
+    "and", "or", "but", "so", "if", "as", "is", "are", "was", "were", "be", "my",
+    "your", "his", "her", "our", "its", "not", "no",
+})
+
+
+class TextMeasurer:
+    """Measures pixel width of caption text using Pillow/fontTools when available."""
+
+    def __init__(self, font_path: str | None = None, font_size: float = REFERENCE_FONT_SIZE):
+        self.font_size = float(font_size)
+        self._font: Any = None
+        if font_path:
+            try:
+                from PIL import ImageFont  # type: ignore[import-not-found]
+
+                res_rel = font_path.removeprefix("assets/")
+                candidate = files("studio.resources").joinpath(*res_rel.split("/"))
+                if candidate.is_file():
+                    self._font = ImageFont.truetype(
+                        str(candidate), size=max(8, round(self.font_size))
+                    )
+            except Exception:
+                self._font = None
+
+    def width(self, text: str) -> float:
+        if self._font is not None:
+            try:
+                box = self._font.getbbox(text)
+                return float(box[2] - box[0])
+            except Exception:
+                pass
+        # Proportional glyph heuristic when Pillow/font file is unavailable.
+        total = 0.0
+        for ch in text:
+            if ch in "ilIj1.,:;!'|()[] ":
+                total += 0.30
+            elif ch in "WMmwЖШЩЮФДЖжшщюф":
+                total += 0.85
+            elif ch.isupper():
+                total += 0.65
+            else:
+                total += 0.55
+        return total * self.font_size
+
+
+def _line_break_penalty(left_word: str) -> float:
+    """Penalty/bonus for breaking a line right after ``left_word``."""
+    stripped = left_word.strip()
+    if not stripped:
+        return 0.0
+    if stripped[-1] in ".!?…":
+        return -45.0
+    if stripped[-1] in ",;:—–":
+        return -25.0
+    bare = re.sub(r"[^\w]", "", stripped).lower()
+    if bare in NO_LINE_END:
+        return 180.0
+    return 0.0
+
+
+def wrap(
+    texts: list[str],
+    per_line: int,
+    max_lines: int,
+    *,
+    balance: str = "bottom_heavy",
+    measurer: TextMeasurer | None = None,
+) -> set[int]:
+    """Word indices that start a new line for ``max_lines`` 1..4.
+
+    Avoids dangling prepositions/conjunctions (``NO_LINE_END``), prefers breaking
+    after punctuation, and respects ``balance`` (``bottom_heavy``, ``balanced``,
+    ``top_heavy``, ``greedy``).
+    """
+    n = len(texts)
+    if max_lines < 2 or n < 2:
         return set()
-    best: tuple[float, int] | None = None
-    for split in range(1, len(texts)):
-        top, bottom = len(" ".join(texts[:split])), len(" ".join(texts[split:]))
-        over = max(0, top - per_line) + max(0, bottom - per_line)
-        # Prefer fitting, then a top line no longer than the bottom one.
-        cost = over * 100 + abs(bottom - top) + (50 if top > bottom else 0)
-        if best is None or cost < best[0]:
-            best = (cost, split)
-    assert best is not None
-    return {best[1]}
+    limit = float(per_line) if measurer is None else float(per_line) * measurer.font_size * 0.55
 
+    def _w(start: int, end: int) -> float:
+        segment = " ".join(texts[start:end])
+        return float(len(segment)) if measurer is None else measurer.width(segment)
 
-def _ass_color(hex_color: str, opacity: float = 1.0) -> str:
-    alpha = round(255 * (1 - max(0.0, min(1.0, opacity))))
-    value = hex_color.lstrip("#")
-    return f"&H{alpha:02X}{value[4:6]}{value[2:4]}{value[0:2]}".upper()
+    if _w(0, n) <= limit:
+        return set()
+
+    if balance == "greedy":
+        breaks: set[int] = set()
+        line_start = 0
+        for idx in range(1, n):
+            if _w(line_start, idx + 1) > limit and len(breaks) < max_lines - 1:
+                breaks.add(idx)
+                line_start = idx
+        return breaks
+
+    # Dynamic programming over (lines_used, word_index) -> (cost, prev_index).
+    max_l = min(max(2, max_lines), 4, n)
+    best_solution: tuple[float, set[int]] | None = None
+    for target_lines in range(2, max_l + 1):
+        dp: list[dict[int, tuple[float, int | None]]] = [{} for _ in range(target_lines + 1)]
+        dp[0][0] = (0.0, None)
+        for line_no in range(1, target_lines + 1):
+            for end in range(line_no, n + 1):
+                if line_no == target_lines and end != n:
+                    continue
+                for start in range(line_no - 1, end):
+                    if start not in dp[line_no - 1]:
+                        continue
+                    prev_cost, _ = dp[line_no - 1][start]
+                    w = _w(start, end)
+                    over = max(0.0, w - limit)
+                    penalty = _line_break_penalty(texts[end - 1]) if end < n else 0.0
+                    # Small per-line rag penalty + balance bias.
+                    cost = prev_cost + over * 100.0 + penalty
+                    if end in dp[line_no] and dp[line_no][end][0] <= cost:
+                        continue
+                    dp[line_no][end] = (cost, start)
+        if n not in dp[target_lines]:
+            continue
+        cuts: list[int] = []
+        cursor: int | None = n
+        for line_no in range(target_lines, 0, -1):
+            assert cursor is not None
+            prev = dp[line_no][cursor][1]
+            if prev is not None and prev > 0:
+                cuts.append(prev)
+            cursor = prev
+        cuts.reverse()
+        bounds = [0, *cuts, n]
+        widths = [_w(bounds[i], bounds[i + 1]) for i in range(len(bounds) - 1)]
+        spread = max(widths) - min(widths)
+        order_penalty = 0.0
+        for i in range(len(widths) - 1):
+            if balance == "bottom_heavy" and widths[i] > widths[i + 1]:
+                order_penalty += 50.0
+            elif balance == "top_heavy" and widths[i] < widths[i + 1]:
+                order_penalty += 50.0
+        total_cost = dp[target_lines][n][0] + spread + order_penalty + (target_lines - 2) * 35.0
+        if best_solution is None or total_cost < best_solution[0]:
+            best_solution = (total_cost, set(cuts))
+    return best_solution[1] if best_solution is not None else set()
 
 
 def _override(hex_color: str) -> str:
@@ -302,14 +435,6 @@ def style_lines(options: CaptionOptions) -> list[str]:
             int(look.get("hlBorderStyle", 1)), look.get("hlScale", 100),
         ))
     return lines
-
-
-def _clock(seconds: float) -> str:
-    ticks = round(max(0.0, seconds) * 100)
-    hours, ticks = divmod(ticks, 360000)
-    minutes, ticks = divmod(ticks, 6000)
-    secs, ticks = divmod(ticks, 100)
-    return f"{hours}:{minutes:02}:{secs:02}.{ticks:02}"
 
 
 def _escape(text: str) -> str:

@@ -9,6 +9,7 @@ import tempfile
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from studio.core.ass_utils import ass_color, ass_escape, ass_time
 from studio.core.project import stable_fingerprint
 from studio.core.publication import publish_files, recover_publications
 from studio.core.transcript import Segment, Transcript, to_srt
@@ -143,7 +144,7 @@ def save_edits(
 
 
 def to_ass(cues: list[Cue], style: SubtitleStyle, *, portrait: bool = False) -> str:
-    color = "&H00" + style.color[5:7] + style.color[3:5] + style.color[1:3]
+    color = ass_color(style.color)
     header = (
         "[Script Info]\nScriptType: v4.00+\n"
         + ("PlayResX: 1080\nPlayResY: 1920\n" if portrait else "PlayResX: 1920\nPlayResY: 1080\n")
@@ -156,17 +157,9 @@ def to_ass(cues: list[Cue], style: SubtitleStyle, *, portrait: bool = False) -> 
         "\n[Events]\nFormat: Layer, Start, End, Style, Name, "
         "MarginL, MarginR, MarginV, Effect, Text\n"
     )
-
-    def clock(seconds: float) -> str:
-        ticks = round(seconds * 100)
-        hours, ticks = divmod(ticks, 360000)
-        minutes, ticks = divmod(ticks, 6000)
-        secs, ticks = divmod(ticks, 100)
-        return f"{hours}:{minutes:02}:{secs:02}.{ticks:02}"
-
-    events = []
-    for cue in cues:
-        text = cue.text.replace("\\", "").replace("{", "").replace("}", "")
-        text = text.replace("\r", "").replace("\n", r"\N")
-        events.append(f"Dialogue: 0,{clock(cue.start)},{clock(cue.end)},Default,,0,0,0,,{text}")
+    events = [
+        f"Dialogue: 0,{ass_time(cue.start)},{ass_time(cue.end)},Default,,0,0,0,,"
+        f"{ass_escape(cue.text)}"
+        for cue in cues
+    ]
     return header + "\n".join(events) + "\n"

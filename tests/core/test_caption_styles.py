@@ -108,3 +108,27 @@ def test_landscape_reels_scale_the_look() -> None:
 def test_invalid_caption_settings(override: str) -> None:
     with pytest.raises(SettingsError):
         load_settings([], [override])
+
+
+def test_wrap_avoids_dangling_prepositions_and_supports_3_4_lines() -> None:
+    from studio.core.caption_styles import NO_LINE_END, TextMeasurer, wrap
+
+    # Russian preposition "в" must not dangle at the end of line 1.
+    ru_words = ["сегодня", "я", "иду", "в", "большую", "студию"]
+    cuts = wrap(ru_words, per_line=15, max_lines=2)
+    assert cuts
+    for cut in cuts:
+        assert ru_words[cut - 1].lower() not in NO_LINE_END
+
+    # 3- and 4-line wrapping on long cues.
+    many = ["слово" + str(i) for i in range(12)]
+    cuts3 = wrap(many, per_line=22, max_lines=3)
+    assert len(cuts3) in {1, 2}
+    cuts4 = wrap(many, per_line=16, max_lines=4)
+    assert 2 <= len(cuts4) <= 3
+
+    # TextMeasurer fallback works cleanly without a font file.
+    measurer = TextMeasurer(font_path="assets/fonts/nonexistent.ttf", font_size=48)
+    assert measurer.width("Hello") > 0
+    real = TextMeasurer(font_path="assets/fonts/OswaldBold.ttf", font_size=48)
+    assert real.width("WWW") > real.width("iii")

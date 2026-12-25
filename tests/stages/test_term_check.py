@@ -40,3 +40,25 @@ def test_a_capital_the_fix_adds_on_purpose_is_kept() -> None:
     fix = TermFix("стекловерфлею", "Stack Overflow", 1, "")
     assert apply_term_fixes("со стекловерфлею, то", [fix]) == ("со Stack Overflow, то", 1)
     assert apply_term_fixes("Стекловерфлею!", [fix]) == ("Stack Overflow!", 1)
+
+
+def test_find_suspect_terms_catches_camelcase_and_hyphenated() -> None:
+    from studio.stages.term_check import TermFix, apply_term_fixes, find_suspect_terms
+
+    text = (
+        "Мы тестировали BormoStudio и BormoStudio вчера, а также "
+        "Ростов-на-Дону и Ростов-на-Дону."
+    )
+    found = {item.term for item in find_suspect_terms(text, min_occurrences=2)}
+    assert "BormoStudio" in found
+    assert "Ростов-на-Дону" in found
+
+    fixed_cpp, n_cpp = apply_term_fixes("Пишем на си++ и c++ каждый день.", [
+        TermFix("c++", "C++", 1, "manual"),
+    ])
+    assert n_cpp == 1 and "C++" in fixed_cpp
+
+    fixed_net, n_net = apply_term_fixes("Проект под .net работает быстро.", [
+        TermFix(".net", ".NET", 1, "manual"),
+    ])
+    assert n_net == 1 and ".NET" in fixed_net

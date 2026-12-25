@@ -179,23 +179,43 @@ def heard_words(model: Any, media: Path, language: str | None) -> list[TimedWord
 
 
 def load_model(name: str, device: str = "auto", compute_type: str = "auto") -> Any:
-    """A faster-whisper model by catalog name or path, CPU when the GPU fails."""
-    from faster_whisper import WhisperModel  # type: ignore[import-not-found]
-
+    """Resolve a whisper model via ModelManager/whisper_backend (incl. MLX on Apple Silicon)."""
     from studio.modules.models import whisper_model_source
 
+    source = whisper_model_source(name)
+    if device == "mlx":
+        try:
+            from studio.stages.transcribe import MlxWhisperBackend, TranscribeSettings
+
+            return MlxWhisperBackend(TranscribeSettings(model=source, device="mlx"))
+        except Exception:
+            device = "cpu"
     if device == "auto":
+        try:
+            import platform
+            import sys
+
+            if sys.platform == "darwin" and platform.machine() == "arm64":
+                import mlx_whisper  # type: ignore[import-not-found]  # noqa: F401
+
+                from studio.stages.transcribe import MlxWhisperBackend, TranscribeSettings
+
+                return MlxWhisperBackend(TranscribeSettings(model=source, device="mlx"))
+        except Exception:
+            pass
         try:
             import ctranslate2  # type: ignore[import-not-found]
 
             device = "cuda" if ctranslate2.get_cuda_device_count() > 0 else "cpu"
         except ImportError:
             device = "cpu"
+    from faster_whisper import WhisperModel  # type: ignore[import-not-found]
+
     if compute_type == "auto":
         compute_type = "float16" if device == "cuda" else "int8"
     try:
-        return WhisperModel(whisper_model_source(name), device=device, compute_type=compute_type)
+        return WhisperModel(source, device=device, compute_type=compute_type)
     except (RuntimeError, ValueError):
         if device == "cpu":
             raise
-        return WhisperModel(whisper_model_source(name), device="cpu", compute_type="int8")
+        return WhisperModel(source, device="cpu", compute_type="int8")

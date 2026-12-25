@@ -86,3 +86,30 @@ def test_a_finished_download_without_a_project_is_taken_as_is(tmp_path, monkeypa
     calls = []
     channel.acquire_channel("url", tmp_path, 1, lambda *args: calls.append(args))
     assert calls  # another video's info: not this download
+
+
+def test_channel_filters_since_until_and_playlist_exclude(monkeypatch):
+    def listing(command, *args, **kwargs):
+        target = command[-1]
+        if target.startswith("https://youtube.com/playlist"):
+            return SimpleNamespace(returncode=0, stdout=json.dumps({"entries": [
+                {"id": "excluded001"},
+            ]}))
+        return SimpleNamespace(returncode=0, stdout=json.dumps({"entries": [
+            {"id": "excluded001", "upload_date": "20260501"},
+            {"id": "tooold00001", "upload_date": "20250101"},
+            {"id": "toonew00001", "upload_date": "20261201"},
+            {"id": "justright01", "upload_date": "20260615"},
+        ]}))
+
+    monkeypatch.setattr(channel, "run_cancellable", listing)
+    found = channel.discover_channel(
+        "https://youtube.com/@example",
+        5,
+        filters={
+            "since": "2026-01-01",
+            "until": "2026-09-01",
+            "exclude": ["https://youtube.com/playlist?list=PL123"],
+        },
+    )
+    assert found == ["justright01"]

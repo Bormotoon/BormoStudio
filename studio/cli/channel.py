@@ -12,6 +12,51 @@ from studio.modules.cancellation import InstallationCancelled, check_cancelled, 
 from studio.stages.fetch import _yt_dlp_command, completed_fetch
 
 
+def _normalize_date(value: Any) -> str:
+    text = str(value or "").strip().replace("-", "")
+    return text if len(text) == 8 and text.isdigit() else ""
+
+
+def _expand_excludes(raw: Any, cancelled: Callable[[], bool]) -> set[str]:
+    """Expand literal video IDs and playlist URLs into a set of excluded video IDs."""
+    excluded: set[str] = set()
+    items = [raw] if isinstance(raw, str) else list(raw or ())
+    for item in items:
+        text = str(item or "").strip()
+        if not text:
+            continue
+        if re.fullmatch(r"[A-Za-z0-9_-]{11}", text):
+            excluded.add(text)
+            continue
+        if text.startswith(("http://", "https://")):
+            result = run_cancellable(
+                [
+                    *_yt_dlp_command(),
+                    "--flat-playlist",
+                    "--dump-single-json",
+                    "--",
+                    text,
+                ],
+                cancelled,
+                timeout=120,
+            )
+            if result.returncode == 0 and result.stdout.strip():
+                try:
+                    payload = json.loads(result.stdout)
+                except ValueError:
+                    continue
+                if isinstance(payload, dict):
+                    vid = str(payload.get("id") or "")
+                    if re.fullmatch(r"[A-Za-z0-9_-]{11}", vid):
+                        excluded.add(vid)
+                    for entry in payload.get("entries") or ():
+                        if isinstance(entry, dict):
+                            eid = str(entry.get("id") or "")
+                            if re.fullmatch(r"[A-Za-z0-9_-]{11}", eid):
+                                excluded.add(eid)
+    return excluded
+
+
 def discover_channel(
     url: str, limit: int, cancelled: Callable[[], bool] = lambda: False,
     filters: dict[str, Any] | None = None,
@@ -19,10 +64,20 @@ def discover_channel(
     if not 1 <= limit <= 1000:
         raise ValueError("channel limit must be between 1 and 1000")
     filters = filters or {}
-    filtered = bool(filters.get("exclude") or filters.get("skip_live", False)
-                    or filters.get("min_duration_s") or filters.get("max_duration_s"))
+    since = _normalize_date(filters.get("since"))
+    until = _normalize_date(filters.get("until"))
+    expanded_exclude = _expand_excludes(filters.get("exclude"), cancelled)
+    effective_filters = {**filters, "exclude": expanded_exclude, "since": since, "until": until}
+    filtered = bool(
+        expanded_exclude
+        or since
+        or until
+        or filters.get("skip_live", False)
+        or filters.get("min_duration_s")
+        or filters.get("max_duration_s")
+    )
     # Filters apply before the limit, so look further when they can drop videos.
-    depth = min(1000, limit * 5) if filtered else limit
+    depth = min(5000, limit * 5) if filtered else limit
     result = run_cancellable(
         [
             *_yt_dlp_command(),
@@ -43,7 +98,7 @@ def discover_channel(
     ids = []
     for entry in payload.get("entries", []):
         if isinstance(entry, dict) and re.fullmatch(r"[A-Za-z0-9_-]{11}", str(entry.get("id", ""))):
-            if entry["id"] not in ids and _wanted(entry, filters):
+            if entry["id"] not in ids and _wanted(entry, effective_filters):
                 ids.append(entry["id"])
     return ids[:limit]
 
@@ -51,6 +106,14 @@ def discover_channel(
 def _wanted(entry: dict[str, Any], filters: dict[str, Any]) -> bool:
     if entry["id"] in set(filters.get("exclude", [])):
         return False
+    since = _normalize_date(filters.get("since"))
+    until = _normalize_date(filters.get("until"))
+    upload_date = _normalize_date(entry.get("upload_date"))
+    if upload_date:
+        if since and upload_date < since:
+            return False
+        if until and upload_date > until:
+            return False
     live = entry.get("live_status") in {"is_live", "is_upcoming", "post_live"}
     if filters.get("skip_live", False) and (live or entry.get("is_live")):
         return False

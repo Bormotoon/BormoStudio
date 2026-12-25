@@ -18,7 +18,13 @@ from studio.stages.retake_models import RetakeGroup, RetakeSettings
 from studio.stages.retakes import detect_retakes
 from studio.stages.roughcut_llm import LlmOptions, LlmResult, run_detectors
 
-FILLERS = {"ну", "вот", "типа", "короче", "ээ", "эээ", "мм", "um", "uh"}
+FILLERS = {
+    # Russian
+    "ну", "вот", "типа", "короче", "ээ", "эээ", "э", "мм", "ммм", "ага", "блин",
+    "кстати", "значит", "ладно", "допустим",
+    # English
+    "um", "uh", "erm", "hmm", "like", "basically", "actually", "literally", "well",
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,6 +79,12 @@ class RoughcutStage:
     optional_after = ("speakers",)
     gpu = GpuUse.NONE
 
+    def effective_gpu(self, settings: dict[str, Any]) -> GpuUse:
+        rc = settings.get("roughcut") or {}
+        if rc.get("llm_enabled", False) or rc.get("llm", False):
+            return GpuUse.LLM
+        return GpuUse.NONE
+
     def requirements(self, settings: dict[str, Any]) -> list[Requirement]:
         conf = _conf(settings)
         if not conf.get("llm", False):
@@ -120,6 +132,7 @@ class RoughcutStage:
 
     def run(self, context: StageContext) -> StageOutput:
         transcript = Transcript.load(context.project.transcripts["timeline"])
+        context.progress(0.05, "analyzing silence and retakes")
         roughcut = context.settings.get("roughcut", {})
         conf = roughcut if isinstance(roughcut, dict) else {}
         source_id = transcript.metadata.get("source_asset_id")
@@ -244,6 +257,11 @@ def _run_llm(
     from studio.llm.providers import LlamaProvider
     from studio.llm.retries import JsonRequestBudget
     from studio.llm.roles import role_provider
+    from studio.llm.schemas import (
+        ANY_OBJECT_SCHEMA,
+        ROUGHCUT_CHUNK_SCHEMA,
+        ROUGHCUT_DELIVERY_SCHEMA,
+    )
 
     provider = role_provider(
         context.settings, "roughcut", "roughcut",
@@ -266,18 +284,47 @@ def _run_llm(
         chunk_chars=int(conf.get("llm_chunk_chars", 6000)),
     )
     return run_detectors(
-        transcript, groups, lambda prompt: budget.request(provider, prompt), options
+        transcript,
+        groups,
+        lambda prompt: budget.request(
+            provider, prompt, schemas=(ROUGHCUT_CHUNK_SCHEMA, ANY_OBJECT_SCHEMA)
+        ),
+        options,
+        delivery_request=lambda prompt: budget.request(
+            provider, prompt, schemas=(ROUGHCUT_DELIVERY_SCHEMA, ANY_OBJECT_SCHEMA)
+        ),
     )
 
 
-def apply_cut_overrides(edit: EditList, duration: float, decisions: dict[str, bool]) -> EditList:
+def apply_cut_overrides(
+    edit: EditList,
+    duration: float,
+    decisions: dict[str, bool],
+    *,
+    tolerance_s: float = 0.25,
+    hints: list[dict[str, Any]] | None = None,
+) -> EditList:
     from dataclasses import replace
 
     if not isinstance(decisions, dict) or not all(
         isinstance(key, str) and isinstance(value, bool) for key, value in decisions.items()
     ):
         raise ValueError("edit overrides must map cut IDs to booleans")
-    cuts = tuple(replace(cut, accepted=decisions.get(cut.id, cut.accepted)) for cut in edit.cuts)
+
+    def _decision_for(cut: Cut) -> bool:
+        if cut.id in decisions:
+            return decisions[cut.id]
+        if hints:
+            for hint in hints:
+                if (
+                    hint.get("reason") == cut.reason
+                    and abs(float(hint.get("start", -999)) - cut.start) <= tolerance_s
+                    and abs(float(hint.get("end", -999)) - cut.end) <= tolerance_s
+                ):
+                    return bool(hint["accepted"])
+        return cut.accepted
+
+    cuts = tuple(replace(cut, accepted=_decision_for(cut)) for cut in edit.cuts)
     return EditList(
         edit.mode, _complement(duration, list(cuts)) if edit.mode == "cut" else ((0.0, duration),),
         cuts, edit.markers,

@@ -36,6 +36,26 @@ SEGMENTATION_VERSION = "clips-1"
 Energy = Callable[[float, float], float]
 
 
+def memory_energy_probe(samples: Any, sample_rate: int = 16000) -> Energy:
+    """In-memory RMS dBFS probe over decoded float32 PCM samples (zero ffmpeg spawns)."""
+    import math
+
+    import numpy as np
+
+    data = np.asarray(samples, dtype=np.float32)
+
+    def probe(start: float, end: float) -> float:
+        lo = max(0, int(round(start * sample_rate)))
+        hi = min(int(data.shape[0]), int(round(end * sample_rate)))
+        if hi <= lo:
+            return -120.0
+        window = data[lo:hi]
+        rms = float(np.sqrt(np.mean(np.square(window, dtype=np.float64))))
+        return 20.0 * math.log10(max(rms, 1e-6))
+
+    return probe
+
+
 def speech_clips(
     fragments: Sequence[tuple[float, float]],
     *,

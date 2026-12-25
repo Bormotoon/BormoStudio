@@ -118,6 +118,8 @@ class TranscribeSettings:
     vad_merge_gap_s: float = 1.5
     # Segments split at longer word gaps; 1-2 word series beyond them are checked.
     max_word_gap_s: float = 2.0
+    # 0 disables automatic pruning of expired Whisper cache entries.
+    cache_max_age_days: float = 0.0
     # "auto"/"cameras" transcribe a recorder only around located cameras (whole
     # file when they cover most of it); "full" always transcribes everything.
     recorder_scope: str = "auto"
@@ -513,6 +515,9 @@ class FetchSettings:
     max_duration_s: float = 0.0
     skip_live: bool = True
     exclude: list[str] = field(default_factory=list)
+    since: str = ""  # YYYY-MM-DD or YYYYMMDD upload date lower bound
+    until: str = ""  # YYYY-MM-DD or YYYYMMDD upload date upper bound
+    self_update_days: int = 0  # 0 = disabled
 
 
 @dataclass(slots=True)
@@ -567,6 +572,10 @@ def load_settings(paths: list[Path], overrides: list[str] | None = None) -> Sett
 # of stage fingerprints (see fingerprint_view), so adding one recomputes nothing.
 LATER_DEFAULTS: dict[str, Any] = {
     "scan.extra_extensions": [],
+    "fetch.since": "",
+    "fetch.until": "",
+    "fetch.self_update_days": 0,
+    "transcribe.cache_max_age_days": 0.0,
     "sync.stretch_method": "auto",
     "sync.seam_snap_max_s": 0.4,
     "sync.self_check_transcribe_mode": "",
@@ -632,7 +641,7 @@ CHOICES: dict[str, tuple[str, ...]] = {
     "export.markers": ("cuts", "all", "none"),
     "program.encoder": ("auto", "nvenc", "videotoolbox", "libx264", "cpu"),
     "speakers.method": ("auto", "mics", "pyannote", "cascade", "off"),
-    "speakers.device": ("auto", "cuda", "cpu"),
+    "speakers.device": ("auto", "cuda", "mps", "cpu"),
     "text.prompt_language": ("auto", "ru", "en"),
     "reels.prompt_language": ("auto", "ru", "en"),
     "reels.framing": ("source", "crop", "fit"),
@@ -641,7 +650,7 @@ CHOICES: dict[str, tuple[str, ...]] = {
     "reels.two_speaker_layout": ("speaker", "split"),
     "reels.speaker_switch": ("cut", "pan"),
     "reels.faceless_shots": ("fit", "crop"),
-    "reels.tracking_device": ("cpu", "cuda"),
+    "reels.tracking_device": ("auto", "cpu", "cuda", "mps"),
     "reels.layout": ("video", "title", "audiogram"),
     "reels.title_field": ("hook", "title"),
     "llm.flash_attn": ("auto", "on", "off"),
@@ -700,6 +709,7 @@ def validate_settings(settings: Settings) -> None:
         raise SettingsError("transcribe.best_of must be at least 1")
     _positive("transcribe.vad_merge_gap_s", settings.transcribe.vad_merge_gap_s)
     _positive("transcribe.max_word_gap_s", settings.transcribe.max_word_gap_s)
+    _non_negative("transcribe.cache_max_age_days", settings.transcribe.cache_max_age_days)
     _non_negative("transcribe.window_margin_s", settings.transcribe.window_margin_s)
     _positive("sync.locate_search_s", settings.sync.locate_search_s)
     _positive("sync.refine_max_lag_s", settings.sync.refine_max_lag_s)
