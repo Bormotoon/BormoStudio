@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import shutil
+import signal
 import subprocess
 import sys
 from collections.abc import Callable, Sequence
@@ -25,7 +27,7 @@ from studio.modules.manager import ModuleManager, module_names
 from studio.stages.base import stage_uses_llm
 from studio.stages.events import EventType, StageEvent
 from studio.stages.fetch import fetch_to_directory
-from studio.stages.planner import build_plan, fingerprint_parts
+from studio.stages.planner import build_plan, fingerprint_parts, preflight_requirements
 from studio.stages.runner import StageProcessError, run_stage_process
 from studio.stages.worker import stage_registry
 
@@ -106,8 +108,17 @@ def _run_pipeline(
     if unknown:
         raise SettingsError(f"unknown stages: {sorted(unknown)}")
 
+    interrupted = False
+
+    def is_cancelled() -> bool:
+        return interrupted or (cancel_file is not None and cancel_file.exists())
+
     def forward(event: StageEvent) -> None:
-        print(event.to_json(), flush=True)
+        nonlocal interrupted
+        try:
+            print(event.to_json(), flush=True)
+        except BrokenPipeError:
+            interrupted = True
 
     warnings: dict[str, list[str]] = {}
 
@@ -117,16 +128,61 @@ def _run_pipeline(
         if stream:
             forward(event)
         elif event.type is EventType.WARNING:
-            print(f"{event.stage}: {event.payload.get('message', '')}", file=sys.stderr)
+            with contextlib.suppress(BrokenPipeError):
+                print(f"{event.stage}: {event.payload.get('message', '')}", file=sys.stderr)
 
     with project_lock(project.work_dir), ExitStack() as cleanup:
+        if hasattr(signal, "SIGTERM"):
+            def _handle_sigterm(_signum: int, _frame: Any) -> None:
+                nonlocal interrupted
+                interrupted = True
+
+            with contextlib.suppress(ValueError):
+                prev_sigterm = signal.signal(signal.SIGTERM, _handle_sigterm)
+                cleanup.callback(signal.signal, signal.SIGTERM, prev_sigterm)
+
+        preflight_issues = preflight_requirements(
+            registry.values(), project, settings, only=only, skip=skip
+        )
+        if preflight_issues:
+            preflight_failures = {
+                stage_id: "missing requirements: "
+                + "; ".join(f"{item.value} ({item.why}): {item.hint}" for item in items)
+                for stage_id, items in preflight_issues.items()
+            }
+            for stage_id, message in preflight_failures.items():
+                with contextlib.suppress(BrokenPipeError):
+                    print(f"{stage_id}: {message}", file=sys.stderr)
+                if stream:
+                    forward(StageEvent(EventType.WARNING, stage_id, {
+                        "message": message,
+                        "missing": [item.to_dict() for item in preflight_issues[stage_id]],
+                    }))
+            report = {
+                "schema_version": 1,
+                "status": "failed",
+                "failures": preflight_failures,
+                "blocked": {},
+                "review": {},
+                "warnings": warnings,
+                "stages": [],
+                "stale_reasons": {},
+            }
+            (project.work_dir / "report.json").write_text(
+                json.dumps(report, indent=2) + "\n",
+                encoding="utf-8",
+            )
+            raise StageProcessError(
+                f"preflight failed: {', '.join(preflight_failures)}; see report.json"
+            )
+
         if batch_session is None:
             # A queue frees VM memory once for all its projects (_run_batch).
             cleanup.enter_context(held_host_memory(settings.get("compute", {})))
             session = ManagedLlamaSession(
                 settings.get("llm", {}),
                 project.work_dir,
-                lambda: cancel_file is not None and cancel_file.exists(),
+                is_cancelled,
             )
             cleanup.callback(session.close)
         else:
@@ -136,7 +192,7 @@ def _run_pipeline(
         stale_reasons: dict[str, str] = {}
         cancelled_run = False
         while True:
-            if cancel_file is not None and cancel_file.exists():
+            if is_cancelled():
                 cancelled_run = True
                 break
             project = Project.load(project_path)
@@ -187,10 +243,10 @@ def _run_pipeline(
                         registry[candidate.stage_id], project, settings
                     ),
                     on_event=relay,
-                    cancelled=lambda: cancel_file is not None and cancel_file.exists(),
+                    cancelled=is_cancelled,
                 )
             except StageProcessError as exc:
-                if cancel_file is not None and cancel_file.exists():
+                if is_cancelled():
                     cancelled_run = True
                     break
                 failures[candidate.stage_id] = str(exc)

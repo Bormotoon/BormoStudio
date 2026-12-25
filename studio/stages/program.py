@@ -91,6 +91,7 @@ class ProgramStage:
         conf = context.settings.get("program", {})
         conf = conf if isinstance(conf, dict) else {}
         edit = program_edit(context.project, context.settings, timeline.duration)
+        max_height_raw = int(conf.get("max_height", 0) or 0)
         render_report = render_project_program(
             context.project,
             edit,
@@ -98,6 +99,7 @@ class ProgramStage:
             encoder=str(conf.get("encoder", "auto")),
             fps=str(conf.get("fps", "auto")),
             crossfade_ms=float(conf.get("crossfade_ms", 10.0)),
+            max_height=max_height_raw if max_height_raw > 0 else None,
             picture_shift=picture_shifts(context.project, context.settings),
         )
         transcript_ranges: list[KeepRange] = []

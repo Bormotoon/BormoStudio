@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import re
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
@@ -61,7 +62,12 @@ class ScanStage:
                                   select_settings(settings, self.settings_keys))
 
     def run(self, context: StageContext) -> StageOutput:
-        assets, warnings = scan(context.project.source_dir, _extensions(context.settings))
+        context.progress(0.01, "Listing media files…")
+        assets, warnings = scan(
+            context.project.source_dir,
+            _extensions(context.settings),
+            progress=context.progress,
+        )
         conf = context.settings.get("scan", {})
         conf = conf if isinstance(conf, dict) else {}
         if conf.get("grouping", "auto") == "auto":
@@ -69,7 +75,7 @@ class ScanStage:
         warnings += ignore_short(assets, float(conf.get("min_duration_s", 3.0)))
         assets = apply_manual_overrides(context.project.assets, assets)
         if conf.get("channel_analysis", "auto") != "off":
-            analyze_assets(context.project.source_dir, assets)
+            analyze_assets(context.project.source_dir, assets, progress=context.progress)
         report = context.work_dir / "stages" / "scan" / "report.json"
         report.parent.mkdir(parents=True, exist_ok=True)
         import json
@@ -82,16 +88,32 @@ class ScanStage:
         from studio.core.recorder_tracks import refresh_tracks
 
         tracks = refresh_tracks(assets, context.project.recorder_tracks)
+        context.progress(1.0, f"{len(assets)} files")
         return StageOutput((report,), {"assets": assets, "recorder_tracks": tracks},
                            tuple(warnings))
 
 
 def scan(
-    source_dir: Path, extra: frozenset[str] = frozenset()
+    source_dir: Path,
+    extra: frozenset[str] = frozenset(),
+    *,
+    progress: Callable[[float, str], None] | None = None,
 ) -> tuple[list[Asset], list[str]]:
     paths = _media_paths(source_dir, extra)
-    with ThreadPoolExecutor(max_workers=min(8, max(1, len(paths)))) as pool:
-        infos = list(pool.map(probe, paths))
+    total = len(paths)
+    if progress is not None:
+        progress(0.02, f"0/{total} files")
+    infos_by_path: dict[Path, MediaInfo] = {}
+    with ThreadPoolExecutor(max_workers=min(4, max(1, total))) as pool:
+        futures = {pool.submit(probe, path): path for path in paths}
+        done = 0
+        for future in as_completed(futures):
+            path = futures[future]
+            infos_by_path[path] = future.result()
+            done += 1
+            if progress is not None and total > 0:
+                progress(0.05 + 0.70 * (done / total), f"{done}/{total}: {path.name}")
+    infos = [infos_by_path[path] for path in paths]
     records = list(zip(paths, infos, strict=True))
     ids = _stable_ids([path for path, _ in records], source_dir)
     assets: list[Asset] = []
@@ -155,7 +177,12 @@ def ignore_short(assets: list[Asset], min_duration_s: float) -> list[str]:
     return warnings
 
 
-def analyze_assets(source_dir: Path, assets: list[Asset]) -> None:
+def analyze_assets(
+    source_dir: Path,
+    assets: list[Asset],
+    *,
+    progress: Callable[[float, str], None] | None = None,
+) -> None:
     """Add ``media_info.channel_analysis`` to audio files with two or more channels."""
     from studio.core.channels import analyze_channels
 
@@ -164,8 +191,10 @@ def analyze_assets(source_dir: Path, assets: list[Asset]) -> None:
         if asset.kind is AssetKind.AUDIO
         and int(asset.manual.get("media_info", {}).get("audio_channels") or 0) >= 2
     ]
+    if not candidates:
+        return
 
-    def analyze(asset: Asset) -> None:
+    def analyze(asset: Asset) -> Asset:
         info = asset.manual["media_info"]
         analysis = analyze_channels(
             source_dir / asset.path, channels=int(info["audio_channels"]),
@@ -174,9 +203,20 @@ def analyze_assets(source_dir: Path, assets: list[Asset]) -> None:
         )
         if analysis is not None:
             info["channel_analysis"] = analysis
+        return asset
 
     with ThreadPoolExecutor(max_workers=min(4, max(1, len(candidates)))) as pool:
-        list(pool.map(analyze, candidates))
+        futures = {pool.submit(analyze, asset): asset for asset in candidates}
+        done = 0
+        total = len(candidates)
+        for future in as_completed(futures):
+            asset = future.result()
+            done += 1
+            if progress is not None:
+                progress(
+                    0.75 + 0.22 * (done / total),
+                    f"Channels {done}/{total}: {asset.path.name}",
+                )
 
 
 def apply_manual_overrides(previous: list[Asset], scanned: list[Asset]) -> list[Asset]:

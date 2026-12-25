@@ -139,6 +139,36 @@ def build_plan(
     return Plan(project.plan_revision, tuple(planned))
 
 
+def preflight_requirements(
+    stages: Iterable[Stage],
+    project: Project,
+    settings: dict[str, Any],
+    *,
+    only: set[str] | None = None,
+    skip: set[str] | None = None,
+) -> dict[str, list[MissingRequirement]]:
+    """Return missing required dependencies across all enabled stages before running discovery."""
+    only = only or set()
+    skip = skip or set()
+    issues: dict[str, list[MissingRequirement]] = {}
+    for stage in _topological_order(stages):
+        if stage.id in skip:
+            continue
+        if only and stage.id not in only:
+            continue
+        decision = stage.decide(project, settings)
+        if decision.kind is DecisionKind.SKIP:
+            continue
+        required = [
+            item
+            for item in missing_requirements(stage.requirements(settings), settings)
+            if not item.optional
+        ]
+        if required:
+            issues[stage.id] = required
+    return issues
+
+
 def fingerprint_parts(stage: Stage, project: Project, settings: dict[str, Any]) -> dict[str, Any]:
     """Hashes of the inputs a manifest records so a later plan can name what changed."""
     transcripts = {

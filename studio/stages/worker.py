@@ -53,11 +53,14 @@ def stage_registry() -> dict[str, Stage]:
     return {stage.id: stage for stage in stages}
 
 
-PROGRESS_INTERVAL_S = 10.0
+PROGRESS_INTERVAL_S = 1.0
 
 
 def _emit(event: StageEvent) -> None:
-    print(event.to_json(), flush=True)
+    try:
+        print(event.to_json(), flush=True)
+    except BrokenPipeError:
+        raise SystemExit(141) from None
 
 
 def execute(
@@ -90,9 +93,12 @@ def execute(
         if now - last[0] < PROGRESS_INTERVAL_S and value < 1.0:
             return
         last[0], last[1] = now, value
-        print(StageEvent(EventType.PROGRESS, stage_id,
-                         {"value": round(value, 4), "message": message}).to_json(),
-              file=events, flush=True)
+        try:
+            print(StageEvent(EventType.PROGRESS, stage_id,
+                             {"value": round(value, 4), "message": message}).to_json(),
+                  file=events, flush=True)
+        except BrokenPipeError:
+            raise SystemExit(141) from None
 
     with redirect_stdout(sys.stderr):
         output = stage.run(StageContext(project, settings, output_dir, progress))

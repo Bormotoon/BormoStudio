@@ -164,8 +164,10 @@ def test_cpu_workers_default_leaves_a_core_free(monkeypatch: pytest.MonkeyPatch)
     from studio.core.parallel import cpu_workers
 
     monkeypatch.setattr(os, "cpu_count", lambda: 8)
-    assert cpu_workers({}) == 7
+    assert cpu_workers({}) == 6
     assert cpu_workers({"compute": {"cpu_workers": 2}}) == 2
+    monkeypatch.setattr(os, "cpu_count", lambda: 4)
+    assert cpu_workers({}) == 3
     monkeypatch.setattr(os, "cpu_count", lambda: 1)
     assert cpu_workers({"compute": {"cpu_workers": 0}}) == 1
 

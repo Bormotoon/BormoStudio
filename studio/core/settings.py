@@ -193,6 +193,7 @@ class ProgramSettings:
     burn_subtitles: bool = False
     encoder: str = "auto"
     fps: str = "auto"
+    max_height: int = 720
     speaker_cameras: dict[str, str] = field(default_factory=dict)
     min_shot_s: float = 1.0
     cut_lead_s: float = 0.2
@@ -232,7 +233,7 @@ class SpeakerSettings:
     max_gap_s: float = 0.3
     tracks: dict[str, str] = field(default_factory=dict)
     model: str = "pyannote/speaker-diarization-3.1"
-    device: str = "cpu"
+    device: str = "auto"
     # How many people talk, when known (pyannote); 0 lets it decide.
     num_speakers: int = 0
     # One name per person across recorder files / diarized sources that do not
@@ -629,7 +630,7 @@ CHOICES: dict[str, tuple[str, ...]] = {
     "export.markers": ("cuts", "all", "none"),
     "program.encoder": ("auto", "nvenc", "videotoolbox", "libx264", "cpu"),
     "speakers.method": ("auto", "mics", "pyannote", "cascade", "off"),
-    "speakers.device": ("cpu", "cuda"),
+    "speakers.device": ("auto", "cuda", "cpu"),
     "text.prompt_language": ("auto", "ru", "en"),
     "reels.prompt_language": ("auto", "ru", "en"),
     "reels.framing": ("source", "crop", "fit"),

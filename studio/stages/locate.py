@@ -145,6 +145,7 @@ def locate_project(
     search_s = float(sync.get("locate_search_s", 120.0))
     previous_positions = (previous or {}).get("positions", {})
     group_hints = (previous or {}).get("deltas", {})
+    order_hint = _load_order_hint(project.source_dir)
     workers = cpu_workers(settings)
     windows = {
         camera.id: camera_windows(project.source_dir / camera.path, _duration(camera))
@@ -199,12 +200,12 @@ def locate_project(
                     source, rest, None, pan=pan, stream=stream, progress=report,
                     duration_s=duration, workers=workers).items():
                 found[camera_id] = Located(position, sharpness, "full")
-        rejected = _out_of_order(cameras, found)
+        rejected = _out_of_order(cameras, found, order_hint=order_hint)
         for camera_id in rejected:
             del found[camera_id]
         _search_between_files(
             cameras, windows, found, source, duration, search_s, pan=pan, stream=stream,
-            workers=workers,
+            workers=workers, order_hint=order_hint,
         )
         for camera in cameras:
             if camera.id not in windows or not windows[camera.id]:
@@ -251,16 +252,36 @@ def _group_deltas(
     return result
 
 
-def _out_of_order(cameras: list[Asset], found: dict[str, Located]) -> dict[str, str]:
+def _load_order_hint(source_dir: Path) -> dict[str, int]:
+    """Read optional user-arranged clip order from ``_studio/preliminary_order.json``."""
+    hint_path = source_dir / "_studio" / "preliminary_order.json"
+    if not hint_path.is_file():
+        return {}
+    try:
+        payload = json.loads(hint_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    order = payload.get("order") if isinstance(payload, dict) else None
+    if not isinstance(order, list):
+        return {}
+    return {str(rel).replace("\\", "/"): idx for idx, rel in enumerate(order)}
+
+
+def _out_of_order(
+    cameras: list[Asset],
+    found: dict[str, Located],
+    order_hint: dict[str, int] | None = None,
+) -> dict[str, str]:
     """Positions that contradict the order of their camera's files, with the reason.
 
     Files of one camera are recorded one after another, so their positions in
-    a recorder must follow their natural name order without overlapping. The
-    largest set of clips that does is kept (ties go to sharper matches); the
-    others are false peaks and are searched again between their neighbours.
+    a recorder must follow their natural name order (or the user's preliminary
+    order hint when provided) without overlapping. The largest set of clips
+    that does is kept (ties go to sharper matches); the others are false peaks
+    and are searched again between their neighbours.
     """
     rejected: dict[str, str] = {}
-    for members in _groups(cameras).values():
+    for members in _groups(cameras, order_hint=order_hint).values():
         chain = [camera for camera in members if camera.id in found]
         if len(chain) < 2:
             continue
@@ -296,18 +317,32 @@ def _order_end(located: Located, duration_s: float) -> float:
                                                  ORDER_TOLERANCE_RATE * duration_s)
 
 
-def _groups(cameras: list[Asset]) -> dict[str, list[Asset]]:
+def _groups(
+    cameras: list[Asset], order_hint: dict[str, int] | None = None
+) -> dict[str, list[Asset]]:
     by_group: dict[str, list[Asset]] = {}
     for camera in cameras:
         by_group.setdefault(_group(camera), []).append(camera)
-    return {group: sorted(members, key=lambda item: _natural(str(item.path)))
-            for group, members in by_group.items()}
+    result: dict[str, list[Asset]] = {}
+    for group, members in by_group.items():
+        if order_hint:
+            def _key(item: Asset) -> tuple[int, int, list[tuple[int, int, str]]]:
+                rel = item.path.as_posix()
+                rank = order_hint.get(rel)
+                if rank is not None:
+                    return (0, rank, _natural(rel))
+                return (1, 0, _natural(rel))
+            result[group] = sorted(members, key=_key)
+        else:
+            result[group] = sorted(members, key=lambda item: _natural(str(item.path)))
+    return result
 
 
 def _search_between_files(
     cameras: list[Asset], windows: dict[str, list[tuple[float, np.ndarray]]],
     found: dict[str, Located], source: Path, duration: float, search_s: float, *,
     pan: str | None, stream: int | None, workers: int,
+    order_hint: dict[str, int] | None = None,
 ) -> None:
     """A second, narrow search for clips the full pass missed or misplaced.
 
@@ -321,7 +356,7 @@ def _search_between_files(
     changed = True
     while changed:  # a clip found this way can lead to the next one
         changed = False
-        for ordered in _groups(cameras).values():
+        for ordered in _groups(cameras, order_hint=order_hint).values():
             for index, camera in enumerate(ordered):
                 if camera.id in found or not windows.get(camera.id):
                     continue

@@ -229,3 +229,54 @@ def test_gui_subtitle_render_command_is_planned(tmp_path: Path) -> None:
     plan = build_plan(stages, project, changed, only={"program_subtitles"})
     target = next(item for item in plan.stages if item.stage_id == "program_subtitles")
     assert target.decision.kind.value == "run"
+
+
+def test_preflight_catches_missing_requirement_before_discovery(tmp_path: Path) -> None:
+    from studio.stages.base import Requirement
+    from studio.stages.planner import preflight_requirements
+
+    class _BlockedWithMissing(_Stage):
+        def decide(self, project: Project, settings: dict) -> Decision:
+            return Decision.blocked("waiting for discovery", "run scan")
+
+        def requirements(self, settings: dict) -> list[Requirement]:
+            return [Requirement("package", "definitely-nonexistent-pkg-xyz", "test")]
+
+    class _SkippedWithMissing(_Stage):
+        def decide(self, project: Project, settings: dict) -> Decision:
+            return Decision.skip("disabled")
+
+        def requirements(self, settings: dict) -> list[Requirement]:
+            return [Requirement("package", "another-nonexistent-pkg-xyz", "test")]
+
+    project = _project(tmp_path)
+    stages = [
+        _Stage("scan"),
+        _BlockedWithMissing("transcribe", ("scan",)),
+        _SkippedWithMissing("reels", ("transcribe",)),
+    ]
+    issues = preflight_requirements(stages, project, {})
+    assert "transcribe" in issues
+    assert issues["transcribe"][0].value == "definitely-nonexistent-pkg-xyz"
+    assert "reels" not in issues
+    assert preflight_requirements(stages, project, {}, only={"scan"}) == {}
+    assert preflight_requirements(stages, project, {}, skip={"transcribe"}) == {}
+
+
+def test_terminate_process_tree_stops_child_group() -> None:
+    import os
+    import subprocess
+    import sys
+
+    from studio.core.proc import child_death_and_nice_preexec, terminate_process_tree
+
+    proc = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(60)"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=os.name != "nt",
+        preexec_fn=child_death_and_nice_preexec(),
+    )
+    terminate_process_tree(proc, grace_s=2.0)
+    assert proc.poll() is not None

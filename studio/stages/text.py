@@ -19,6 +19,8 @@ from studio.llm.session import model_identity
 from studio.stages.base import Decision, GpuUse, Requirement, StageContext, StageOutput
 
 _WORD_RE = re.compile(r"[^\W\d_]+", flags=re.UNICODE)
+_DEGENERATION_RE = re.compile(r"(.)\1{12,}|(.{2,12}?)\2{8,}", flags=re.DOTALL)
+_LEAKED_CONTROL_RE = re.compile(r"<\|channel|<channel\|>|<\|turn>|<turn\|>")
 
 
 @dataclass(frozen=True, slots=True)
@@ -385,6 +387,10 @@ def faithfulness_report(
     if (length < limit("min_length_ratio", 0.25)
             or coverage < limit("min_source_coverage", 0.45)):
         reasons.append("text is too abbreviated")
+    if _DEGENERATION_RE.search(edited):
+        reasons.append("repetition/degeneration loop detected")
+    if _LEAKED_CONTROL_RE.search(edited):
+        reasons.append("leaked model control tokens detected")
     return {
         "novel_word_ratio": round(novel, 4),
         "length_ratio": round(length, 4),
