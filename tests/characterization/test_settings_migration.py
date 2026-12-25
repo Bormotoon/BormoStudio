@@ -122,3 +122,20 @@ def test_forge_subtitle_styles_migrate_to_caption_settings() -> None:
     explicit = migrate(forge={"subtitles": {"preset": "hormozi", "highlight": "pop",
                                             "karaoke": True}}).settings["reels"]
     assert (explicit["caption_preset"], explicit["caption_highlight"]) == ("hormozi", "pop")
+
+
+def test_migrate_cache_max_age_days_and_youtube_date_and_update_keys() -> None:
+    ws_data = {"cache_max_age_days": 14}
+    forge_data = {
+        "youtube": {
+            "since": "2026-01-01",
+            "until": "2026-12-31",
+            "self_update_days": 7,
+        }
+    }
+    result = migrate(ws_data, forge_data)
+    assert result.settings["transcribe"]["cache_max_age_days"] == 14.0
+    assert result.settings["fetch"]["since"] == "2026-01-01"
+    assert result.settings["fetch"]["until"] == "2026-12-31"
+    assert result.settings["fetch"]["self_update_days"] == 7
+    assert result.unmapped == []

@@ -87,6 +87,7 @@ WHISPERSYNC_RULES = (
     Rule("quality_beam_size", "transcribe.quality_beam_size"),
     Rule("initial_prompt", "transcribe.initial_prompt"),
     Rule("use_cache", "transcribe.use_cache"),
+    Rule("cache_max_age_days", "transcribe.cache_max_age_days", float),
     Rule("default_strategy", "sync.strategy"),
     Rule("recorder_mode", "sync.recorder_mode"),
     Rule("boundary_flex", "sync.boundary_flex"),
@@ -127,7 +128,7 @@ WHISPERSYNC_RULES = (
 
 # Planned section from table 6.3 for WhisperSync keys without a Studio field yet.
 _WHISPERSYNC_PLANNED = {
-    "transcribe": ("vad_filter", "cache_dir", "cache_max_age_days"),
+    "transcribe": ("vad_filter", "cache_dir"),
     "sync": ("timebase_source", "crossfade_enabled", "output_audio_format",
              "min_anchors",
              "anchor_min_confidence", "match_window_margin", "seed_max_occurrences",
@@ -147,7 +148,6 @@ _FIXED = "fixed at WhisperSync's calibrated default (PROJECT_DECISIONS.md, 2026-
 _WHISPERSYNC_REPLACED = {
     "vad_filter": "Studio always finds speech with Silero VAD before Whisper",
     "cache_dir": "Studio caches transcripts in its user cache folder",
-    "cache_max_age_days": "Studio keeps cached transcripts until their source changes",
     "timebase_source": "Studio places every camera and recorder on one timeline itself",
     "output_audio_format": "WhisperSync allowed only auto; Studio keeps the recorder's format",
     "crossfade_enabled": "folded into sync.master_crossfade_ms (0 when it was false)",
@@ -331,6 +331,9 @@ FORGE_RULES = (
     Rule("youtube.max_duration", "fetch.max_duration_s", float),
     Rule("youtube.skip_live", "fetch.skip_live", bool),
     Rule("youtube.exclude", "fetch.exclude", lambda value: [str(item) for item in value or []]),
+    Rule("youtube.since", "fetch.since", _text),
+    Rule("youtube.until", "fetch.until", _text),
+    Rule("youtube.self_update_days", "fetch.self_update_days", int),
     Rule("autonomy.notify.when", "batch.notify_when"),
     Rule("autonomy.notify.webhook", "batch.notify_webhook", _text),
     Rule("autonomy.min_free_disk_gb", "batch.min_free_disk_gb", float),
@@ -364,10 +367,7 @@ _FORGE_REPLACED = {
     "youtube.filename_template": "Studio names downloads source.<ext> per project",
     "youtube.api_key_env": "Studio lists channels through yt-dlp without an API key",
     "youtube.self_update": "reinstall the youtube module to update yt-dlp",
-    "youtube.self_update_days": "reinstall the youtube module to update yt-dlp",
     "youtube.ydl_options": "arbitrary yt-dlp options are not passed through",
-    "youtube.since": "date filters are not supported by flat channel listing",
-    "youtube.until": "date filters are not supported by flat channel listing",
     "autonomy.lock_file": "Studio locks each project and channel folder itself",
     "autonomy.scheduling": "Studio runs stages in dependency order per project",
     "autonomy.log_dir": "logs and report.json live in each project work folder",
