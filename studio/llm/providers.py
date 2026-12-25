@@ -243,7 +243,7 @@ class LlamaProvider:
             or os.environ.get("http_proxy")
             or os.environ.get("https_proxy")
         )
-        if urlopen is not _DEFAULT_URLOPEN or has_proxy:
+        if urlopen is not _DEFAULT_URLOPEN or has_proxy or body.get("stream"):
             request = Request(
                 url,
                 data=data,

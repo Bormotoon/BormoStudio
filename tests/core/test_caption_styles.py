@@ -132,3 +132,34 @@ def test_wrap_avoids_dangling_prepositions_and_supports_3_4_lines() -> None:
     assert measurer.width("Hello") > 0
     real = TextMeasurer(font_path="assets/fonts/OswaldBold.ttf", font_size=48)
     assert real.width("WWW") > real.width("iii")
+
+
+def test_cue_events_uses_text_measurer_for_font_width() -> None:
+    from dataclasses import replace
+
+    from studio.core.caption_styles import (
+        CaptionCue,
+        CaptionOptions,
+        TextMeasurer,
+        TimedWord,
+        cue_events,
+    )
+
+    words = tuple(
+        TimedWord(text, i * 0.5, (i + 1) * 0.5)
+        for i, text in enumerate(["Широкий", "шрифт", "переносит", "раньше"])
+    )
+    cues = [CaptionCue(0.0, 2.0, words)]
+    base = CaptionOptions.from_settings({"caption_max_chars": 26, "caption_max_lines": 2})
+    narrow = replace(
+        base, look={**base.look, "fontPath": "assets/fonts/OswaldBold.ttf", "fontSizePx": 72}
+    )
+    wide = replace(
+        base, look={**base.look, "fontPath": "assets/fonts/UnboundedBlack.ttf", "fontSizePx": 72}
+    )
+    narrow_meas = TextMeasurer("assets/fonts/OswaldBold.ttf", 72.0)
+    wide_meas = TextMeasurer("assets/fonts/UnboundedBlack.ttf", 72.0)
+    assert wide_meas.width("Широкий шрифт") > narrow_meas.width("Широкий шрифт")
+    ev_narrow = cue_events(cues, narrow)
+    ev_wide = cue_events(cues, wide)
+    assert ev_wide[0].count("\\N") >= ev_narrow[0].count("\\N")

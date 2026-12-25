@@ -159,14 +159,27 @@ def _stereo(project: Project, left: Asset, placement: SourcePlacement,
             right: Asset, right_placement: SourcePlacement, target: Path) -> None:
     """Left track in the left channel, the right one beside it, sample for sample."""
     # Seconds of the right file before the left one starts (negative: after).
+    left_path = _audio(project, left)
+    right_path = _audio(project, right)
     lead = (placement.offset_s - right_placement.offset_s) / right_placement.k
     shift = (f"atrim=start={lead:.6f},asetpts=PTS-STARTPTS" if lead > 0
              else f"adelay=delays={-lead * 1000:.3f}:all=1")
     duration = placement.duration_s
-    _ffmpeg(["-i", str(_audio(project, left)), "-i", str(_audio(project, right)),
+    peaks = [p for p in (_detect_peak_db(left_path), _detect_peak_db(right_path)) if p is not None]
+    peak_db = max(peaks) if peaks else None
+    post = ""
+    if peak_db is not None and peak_db > 0.0:
+        gain_db = _HEADROOM_DB - peak_db
+        logger.warning(
+            "Stereo recorder pair (%s, %s) peaks at +%.2f dBFS; applying %.2f dB gain before "
+            "24-bit export to prevent clipping",
+            left_path.name, right_path.name, peak_db, gain_db,
+        )
+        post = f",volume={gain_db:.3f}dB"
+    _ffmpeg(["-i", str(left_path), "-i", str(right_path),
              "-filter_complex",
              f"[0:a]{_mono(left)}[l];[1:a]{_mono(right)},{shift},apad[r];"
-             "[l][r]join=inputs=2:channel_layout=stereo:map=0.0-FL|1.0-FR[a]",
+             f"[l][r]join=inputs=2:channel_layout=stereo:map=0.0-FL|1.0-FR{post}[a]",
              "-map", "[a]", "-t", f"{duration:.6f}"], target)
 
 

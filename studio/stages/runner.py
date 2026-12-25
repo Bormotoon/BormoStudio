@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
 import os
 import shutil
 import subprocess
@@ -99,6 +100,7 @@ _STAGE_ARBITER_PROFILES = {
     "sync": "whisper-large-v3",
     "speakers": "forge-diarize",
     "program": "studio-render",
+    "program_subtitles": "studio-render",
     "reel_render": "studio-render",
 }
 
@@ -119,7 +121,7 @@ def _stage_arbiter_profile(stage_id: str, settings: dict[str, Any]) -> str | Non
         gpu = stage_gpu(stage, settings)
         if gpu is GpuUse.NONE:
             return None
-        if stage_id in {"sync", "speakers", "reel_render"}:
+        if stage_id in {"sync", "speakers", "program_subtitles", "reel_render"}:
             return profile
     if stage_id == "transcribe":
         tr = settings.get("transcribe") or {}
@@ -234,6 +236,7 @@ def _run_stage_process(
     )
     if models_override:
         stage_env["BSTUDIO_WHISPER_DIR"] = str(Path(models_override).expanduser())
+    logging.getLogger(__name__).info("Starting stage %s (project=%s)", stage_id, project.source_dir)
     process = subprocess.Popen(
         command,
         stdout=subprocess.PIPE,
@@ -298,8 +301,12 @@ def _run_stage_process(
                 continue
         readers[1].join()
         if process.returncode != 0:
+            diag = "".join(diagnostics).strip()
+            logging.getLogger(__name__).error(
+                "Stage %s failed with exit code %s: %s", stage_id, process.returncode, diag
+            )
             raise StageProcessError(
-                f"stage {stage_id} exited {process.returncode}: {''.join(diagnostics).strip()}"
+                f"stage {stage_id} exited {process.returncode}: {diag}"
             )
         _parse_events("\n".join(event.to_json() for event in events), stage_id)
     except BaseException:
@@ -386,6 +393,9 @@ def _run_stage_process(
     for artifact in artifacts:
         with contextlib.suppress(OSError):
             remember_digest(project.work_dir / artifact.path, artifact.sha256, project.work_dir)
+    logging.getLogger(__name__).info(
+        "Completed stage %s (%d artifacts)", stage_id, len(artifacts)
+    )
     return RunResult(tuple(events), manifest)
 
 

@@ -25,14 +25,14 @@ class AudioInfo:
 
 def probe(path: Path) -> AudioInfo:
     info = public_probe(path)
-    result = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a:0",
-                             "-show_streams", "-of", "json", str(path)],
-                            capture_output=True, text=True, check=True)
-    stream = json.loads(result.stdout)["streams"][0]
-    bits = int(stream.get("bits_per_raw_sample") or stream.get("bits_per_sample") or 0)
-    sample_fmt = stream.get("sample_fmt") or info.audio_sample_fmt
-    return AudioInfo(info.duration_s, info.audio_sample_rate, info.audio_channels,
-                     info.audio_codec, bits or None, sample_fmt)
+    return AudioInfo(
+        info.duration_s,
+        info.audio_sample_rate,
+        info.audio_channels,
+        info.audio_codec,
+        info.audio_bits_per_sample,
+        info.audio_sample_fmt,
+    )
 
 
 def pcm_codec_for(info: AudioInfo) -> str:

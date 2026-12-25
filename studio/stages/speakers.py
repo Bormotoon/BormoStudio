@@ -185,22 +185,24 @@ class SpeakersStage:
             n_channels = int(asset.manual.get("media_info", {}).get("audio_channels") or 1)
             warp = recorder_warp(context.project, asset_id)
             warped_assets.update([asset_id] if warp else [])
-            if not match_files:
-                for track in asset_tracks:
-                    ch_idx = int(track.rsplit(":", 1)[1])
-                    pan = f"pan=mono|c0=c{ch_idx}" if n_channels > 1 else None
-                    lane_envelopes[track] = timeline_envelope_stream(
-                        audio_path, placements[asset_id], transcript.duration,
-                        step_s=step, pan=pan, warp=warp,
-                    )
-                continue
-            decoded = decode_channels(audio_path, n_channels)
             for track in asset_tracks:
-                samples = decoded[:, int(track.rsplit(":", 1)[1])]
-                signatures[track] = voice_signature(samples)
-                lane_envelopes[track] = timeline_envelope(
-                    samples, placements[asset_id], transcript.duration, step_s=step, warp=warp)
-            del decoded
+                ch_idx = int(track.rsplit(":", 1)[1])
+                pan = f"pan=mono|c0=c{ch_idx}" if n_channels > 1 else None
+                lane_envelopes[track] = timeline_envelope_stream(
+                    audio_path, placements[asset_id], transcript.duration,
+                    step_s=step, pan=pan, warp=warp,
+                )
+                if match_files:
+                    from studio.core.media import decode_audio_f32
+
+                    sig_samples = decode_audio_f32(
+                        audio_path,
+                        sample_rate=16000,
+                        channels=1,
+                        pan=pan,
+                        duration_s=120.0,
+                    )
+                    signatures[track] = voice_signature(sig_samples)
         identities: dict[str, object] | None = None
         if match_files:
             tracks, identities = match_microphone_lanes(

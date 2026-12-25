@@ -186,3 +186,30 @@ def test_staging_uses_work_dir_and_rewrites_json_staging_paths(
     assert ".staging" not in data["source_audio"]
     expected_audio = (project.parent / "stages" / "sync" / "rendered.wav").resolve()
     assert data["source_audio"] == str(expected_audio)
+
+    # Manifest must remain reusable right after staging path rewrite.
+    from studio.core.project import StageManifest
+
+    result_manifest = StageManifest.load(project.parent / "manifests" / "sync.json")
+    assert result_manifest.reusable(project.parent, "fp") is True
+
+
+def test_stage_arbiter_profile_covers_speakers_and_program_subtitles() -> None:
+    from studio.stages.runner import _stage_arbiter_profile
+
+    # roughcut uses the shared LLM session lease, not a per-stage arbiter lease.
+    assert _stage_arbiter_profile("roughcut", {"roughcut": {"llm": True}}) is None
+    assert (
+        _stage_arbiter_profile(
+            "speakers", {"speakers": {"method": "cascade", "cascade_llm": True}}
+        )
+        == "forge-diarize"
+    )
+    assert _stage_arbiter_profile(
+        "program_subtitles",
+        {"program": {"burn_subtitles": True, "encoder": "nvenc"}},
+    ) == "studio-render"
+    assert _stage_arbiter_profile(
+        "program_subtitles",
+        {"program": {"burn_subtitles": True, "encoder": "libx264"}},
+    ) is None

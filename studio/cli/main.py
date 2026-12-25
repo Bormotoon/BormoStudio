@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
+import logging
 import shutil
 import signal
 import subprocess
@@ -1175,6 +1176,7 @@ def _main(argv: Sequence[str] | None = None) -> int:
         return 0
     if getattr(args, "rehash", False):
         set_rehash(True)
+    logging.getLogger(__name__).info("CLI command=%s source=%s", args.command, args.source)
     project = (
         _run_pipeline(
             args.source,

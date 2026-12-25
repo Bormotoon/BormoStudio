@@ -113,3 +113,53 @@ def test_piecewise_warp_maps_mic_energy_where_a_linear_fit_would_drift() -> None
     project.audio_warp_maps = [warp]
     assert recorder_warp(project, "rec") == (warp, camera)
     assert recorder_warp(project, "other") is None
+
+
+def test_speakers_stage_match_files_streams_envelopes_with_bounded_signature_decode(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from studio.core.project import Asset, AssetKind, AssetRole
+    from studio.core.transcript import Transcript
+    from studio.stages.base import StageContext
+    from studio.stages.speakers import SpeakersStage
+
+    source = tmp_path / "source"
+    work = tmp_path / "work"
+    source.mkdir()
+    work.mkdir()
+    (source / "rec.wav").write_bytes(b"fake")
+    tx = Transcript(source / "rec.wav", "ru", 10.0, [])
+    tx_path = work / "program" / "timeline.json"
+    tx.save(tx_path)
+
+    asset = Asset(
+        "rec", Path("rec.wav"), AssetKind.AUDIO, AssetRole.RECORDER,
+        manual={"media_info": {"audio_channels": 1, "duration_s": 10.0}},
+    )
+    project = Project(
+        source, work, assets=[asset],
+        placements=[SourcePlacement("rec", 0.0, 0.0, 10.0)],
+        transcripts={"timeline": tx_path},
+    )
+
+    seen_durations: list[float | None] = []
+    monkeypatch.setattr(
+        "studio.stages.speakers.decode_channels",
+        lambda *a, **kw: (_ for _ in ()).throw(
+            AssertionError("must stream instead of decode_channels")
+        ),
+    )
+    monkeypatch.setattr(
+        "studio.stages.speakers.timeline_envelope_stream",
+        lambda *a, **kw: np.zeros(200, dtype=np.float32),
+    )
+
+    def _fake_decode_f32(*a: object, **kw: object) -> np.ndarray:
+        seen_durations.append(kw.get("duration_s"))  # type: ignore[arg-type]
+        return np.zeros(16000, dtype=np.float32)
+
+    monkeypatch.setattr("studio.core.media.decode_audio_f32", _fake_decode_f32)
+    SpeakersStage().run(
+        StageContext(project, {"speakers": {"method": "mics", "match_files": True}}, work)
+    )
+    assert seen_durations == [120.0]

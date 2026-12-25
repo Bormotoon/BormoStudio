@@ -258,32 +258,57 @@ NO_LINE_END: frozenset[str] = frozenset({
 })
 
 
+@lru_cache(maxsize=32)
+def _load_pil_font(path: str, ass_size: float) -> Any:
+    """Load a PIL font sized the way libass scales ``Fontsize`` (OS/2 winAscent+winDescent)."""
+    from PIL import ImageFont  # type: ignore[import-not-found]
+
+    em_size = max(8, round(ass_size))
+    try:
+        from fontTools.ttLib import TTFont  # type: ignore[import-not-found]
+
+        face = TTFont(path, lazy=True)
+        upm = int(face["head"].unitsPerEm)
+        os2 = face["OS/2"] if "OS/2" in face else None
+        span = (int(os2.usWinAscent) + int(os2.usWinDescent)) if os2 is not None else 0
+        if span <= 0:
+            hhea = face["hhea"]
+            span = int(hhea.ascent) - int(hhea.descent)
+        if span > 0:
+            em_size = max(1, round(ass_size * upm / span))
+    except Exception:
+        pass
+    return ImageFont.truetype(path, size=em_size)
+
+
 class TextMeasurer:
-    """Measures pixel width of caption text using Pillow/fontTools when available."""
+    """Measures pixel width of caption text using fontTools/Pillow with libass metrics."""
 
     def __init__(self, font_path: str | None = None, font_size: float = REFERENCE_FONT_SIZE):
         self.font_size = float(font_size)
+        self._font_scale = (
+            FONTS.get(font_path, ("", 0.55))[1] / 0.55 if font_path else 1.0
+        )
         self._font: Any = None
         if font_path:
             try:
-                from PIL import ImageFont  # type: ignore[import-not-found]
-
                 res_rel = font_path.removeprefix("assets/")
                 candidate = files("studio.resources").joinpath(*res_rel.split("/"))
                 if candidate.is_file():
-                    self._font = ImageFont.truetype(
-                        str(candidate), size=max(8, round(self.font_size))
-                    )
+                    self._font = _load_pil_font(str(candidate), self.font_size)
             except Exception:
                 self._font = None
 
     def width(self, text: str) -> float:
         if self._font is not None:
             try:
-                box = self._font.getbbox(text)
-                return float(box[2] - box[0])
+                return float(self._font.getlength(text))
             except Exception:
-                pass
+                try:
+                    box = self._font.getbbox(text)
+                    return float(box[2] - box[0])
+                except Exception:
+                    pass
         # Proportional glyph heuristic when Pillow/font file is unavailable.
         total = 0.0
         for ch in text:
@@ -295,7 +320,7 @@ class TextMeasurer:
                 total += 0.65
             else:
                 total += 0.55
-        return total * self.font_size
+        return total * self.font_size * self._font_scale
 
 
 def _line_break_penalty(left_word: str) -> float:
@@ -509,6 +534,8 @@ def cue_events(cues: list[CaptionCue], options: CaptionOptions) -> list[str]:
     anchor, margin_v = _position(options)
     colours = speaker_colours(cues, options)
     per_line = chars_per_line(options)
+    font_size_px = float(look.get("fontSizePx", REFERENCE_FONT_SIZE)) * options.scale
+    measurer = TextMeasurer(str(look.get("fontPath") or "") or None, font_size_px)
     blur = f"\\blur{options.blur:g}" if options.blur > 0 else ""
     has_highlight_style = bool(look.get("hlEnabled"))
     if has_highlight_style:
@@ -532,7 +559,7 @@ def cue_events(cues: list[CaptionCue], options: CaptionOptions) -> list[str]:
         colour = colours.get(cue.words[0].speaker, "") if cue.words else ""
         inactive = base_inactive + (_override(colour) if colour else "")
         texts = [_escape(word.text) for word in cue.words]
-        breaks = wrap(texts, per_line, options.max_lines)
+        breaks = wrap(texts, per_line, options.max_lines, measurer=measurer)
         fade_in, fade_out = _fades(cues, index, options)
         fade = f"\\fad({fade_in},{fade_out})" if fade_in or fade_out else ""
         mode = options.highlight

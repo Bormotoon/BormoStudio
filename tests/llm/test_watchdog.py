@@ -86,3 +86,47 @@ def test_role_options_reach_the_provider(tmp_path: Path) -> None:
     assert (LlamaProvider("http://x", "local", tmp_path)._cache_path("p", None)
             == LlamaProvider("http://x", "local", tmp_path,
                              options=RequestOptions(watchdog=True))._cache_path("p", None))
+
+
+def test_watchdog_stream_bypasses_keep_alive_and_catches_stall() -> None:
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    class _SlowSSEHandler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def do_POST(self) -> None:
+            length = int(self.headers.get("Content-Length", "0"))
+            self.rfile.read(length)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            chunk = b'data: {"choices":[{"delta":{"content":"hel"}}]}\n\n'
+            self.wfile.write(chunk)
+            self.wfile.flush()
+            time.sleep(1.5)
+
+        def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _SlowSSEHandler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        provider = LlamaProvider(
+            f"http://127.0.0.1:{port}",
+            "local",
+            options=RequestOptions(
+                watchdog=True,
+                first_token_timeout_s=1.0,
+                stall_timeout_s=0.25,
+                max_retries=0,
+            ),
+        )
+        with pytest.raises(WatchdogTimeout, match="stalled"):
+            provider.complete("hello")
+    finally:
+        server.shutdown()
+        server.server_close()

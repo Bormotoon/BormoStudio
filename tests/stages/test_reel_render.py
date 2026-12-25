@@ -304,3 +304,64 @@ def test_reel_render_parallel_preserves_order(
     assert [row["video"] for row in report["reels"]] == [
         "reel-001.mp4", "reel-002.mp4", "reel-003.mp4"
     ]
+
+
+def test_title_layout_batch_tracking_subtracts_title_band(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from studio.stages.reel_layout import title_band_height
+
+    source = tmp_path / "program.mp4"
+    _make_test_program(source, duration_s=4.0)
+    transcript_path = tmp_path / "edited.json"
+    Transcript(
+        source, "en", 4.0,
+        [
+            Segment(0.2, 1.2, (Word("one", 0.2, 1.2),)),
+            Segment(1.6, 2.6, (Word("two", 1.6, 2.6),)),
+        ],
+        time_domain=TimeDomain.EDITED,
+    ).save(transcript_path)
+    moments = tmp_path / "moments.json"
+    moments.write_text(json.dumps([
+        {"start": 0.2, "end": 1.2, "candidate_id": "first", "title": "First"},
+        {"start": 1.6, "end": 2.6, "candidate_id": "second", "title": "Second"},
+    ]))
+    project = Project(
+        tmp_path, tmp_path / "work",
+        transcripts={"edited": transcript_path},
+        outputs={"program": [source], "reels": [moments]},
+    )
+    seen_heights: list[int] = []
+
+    def _fake_worker(request: dict[str, object], timeout: float = 3600) -> dict[str, object]:
+        assert request["mode"] == "track_batch"
+        items = request["items"]
+        assert isinstance(items, list)
+        seen_heights.extend(item["height"] for item in items)
+        return {
+            "items": {
+                item["id"]: {"filter": None, "face_rate": 0.9, "plan": "crop"}
+                for item in items
+            }
+        }
+
+    monkeypatch.setattr("studio.stages.reel_render.run_vision_worker", _fake_worker)
+    settings: dict[str, dict[str, object]] = {
+        "reels": {
+            "render": True,
+            "tracking": True,
+            "framing": "crop",
+            "layout": "title",
+            "width": 180,
+            "height": 320,
+            "loudness_lufs": 0,
+            "covers": False,
+            "preview_reel": False,
+            "min_score": 0,
+            "min_duration_s": 0,
+        }
+    }
+    ReelRenderStage().run(StageContext(project, settings, project.work_dir))
+    expected_h = 320 - title_band_height(settings["reels"])
+    assert seen_heights == [expected_h, expected_h]

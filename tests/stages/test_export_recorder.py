@@ -115,3 +115,23 @@ def test_float32_above_zero_dbfs_is_preserved_in_sync_and_attenuated_in_export(
     peak = float(np.max(np.abs(audio)))
     # Should land near -0.5 dBFS (~0.944), never clipped at 1.0.
     assert 0.90 < peak < 0.98
+
+
+def test_stereo_pair_attenuates_hot_float_recorder(tmp_path: Path) -> None:
+    from studio.stages.export_recorder import _stereo
+
+    t = np.linspace(0, 1.0, 48000, endpoint=False)
+    hot = (2.0 * np.sin(2 * np.pi * 440 * t)).astype(np.float32)
+    _float_wav(tmp_path / "left.wav", hot)
+    _float_wav(tmp_path / "right.wav", hot)
+    left, p_left = _recorder(tmp_path, "left.wav", 0.0, 1.0)
+    right, p_right = _recorder(tmp_path, "right.wav", 0.0, 1.0)
+    project = Project(
+        tmp_path, tmp_path / "work", assets=[left, right], placements=[p_left, p_right]
+    )
+    out = tmp_path / "out" / "stereo.wav"
+    _stereo(project, left, p_left, right, p_right, out)
+    audio, codec = _read(out)
+    assert codec == "pcm_s24le"
+    peak = float(np.max(np.abs(audio)))
+    assert 0.90 < peak < 0.98
