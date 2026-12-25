@@ -77,7 +77,7 @@ class ScanStage:
         if conf.get("grouping", "auto") == "auto":
             group_by_camera(assets)
         warnings += ignore_short(assets, float(conf.get("min_duration_s", 3.0)))
-        assets = apply_preliminary_order(context.work_dir, assets)
+        assets = apply_preliminary_order(context.project.work_dir, assets)
         assets = apply_manual_overrides(context.project.assets, assets)
         if conf.get("channel_analysis", "auto") != "off":
             analyze_assets(context.project.source_dir, assets, progress=context.progress)
@@ -239,8 +239,26 @@ def apply_preliminary_order(work_dir: Path, scanned: list[Asset]) -> list[Asset]
         return scanned
     raw_roles = data.get("roles")
     roles = raw_roles if isinstance(raw_roles, dict) else {}
-    raw_tracks = data.get("clip_tracks")
-    clip_tracks = raw_tracks if isinstance(raw_tracks, dict) else {}
+    # Prefer canonical "tracks" mapping ("role:track" -> [rel_path, ...]) written by
+    # save_preliminary_order(); fall back to "clip_tracks" (rel_path -> track).
+    track_by_rel: dict[str, str] = {}
+    raw_clip_tracks = data.get("clip_tracks")
+    if isinstance(raw_clip_tracks, dict):
+        for rel_key, track_val in raw_clip_tracks.items():
+            if isinstance(rel_key, str) and isinstance(track_val, str) and track_val.strip():
+                track_by_rel[rel_key.replace("\\", "/")] = track_val.strip()
+    raw_tracks = data.get("tracks")
+    if isinstance(raw_tracks, dict):
+        for group_key, members in raw_tracks.items():
+            if not isinstance(group_key, str) or not isinstance(members, list):
+                continue
+            track_name = group_key.split(":", 1)[1] if ":" in group_key else group_key
+            track_name = track_name.strip()
+            if not track_name:
+                continue
+            for rel_item in members:
+                if isinstance(rel_item, str):
+                    track_by_rel[rel_item.replace("\\", "/")] = track_name
     for asset in scanned:
         rel = str(asset.path).replace("\\", "/")
         role_val = roles.get(rel)
@@ -249,9 +267,9 @@ def apply_preliminary_order(work_dir: Path, scanned: list[Asset]) -> list[Asset]
                 asset.role = AssetRole(role_val)
             except ValueError:
                 pass
-        track_val = clip_tracks.get(rel)
-        if isinstance(track_val, str) and track_val.strip():
-            asset.group_id = track_val.strip()
+        track_val = track_by_rel.get(rel)
+        if track_val:
+            asset.group_id = track_val
     return scanned
 
 

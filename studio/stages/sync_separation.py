@@ -201,8 +201,8 @@ def sep_venv_candidates(repo_root: Path) -> list[Path]:
         candidates.append(Path(explicit).expanduser())
     from studio.modules.manager import ModuleManager
 
-    candidates.append(ModuleManager().root / "separation")
     candidates.append(ModuleManager().root / "separator")
+    candidates.append(ModuleManager().root / "separation")
     candidates.append(managed_sep_venv_dir())
     candidates.append(Path(user_data_dir(APP)) / ".sep-venv")
     # Legacy fallback paths from before the BormoStudio name unification.

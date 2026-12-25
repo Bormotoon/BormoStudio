@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 from studio.core.project import Asset, AssetKind, AssetRole
 from studio.stages.scan import apply_manual_overrides, ignore_short, scan
 from tools.make_fixtures import generate
@@ -152,5 +154,61 @@ def test_preliminary_order_applies_roles_tracks_and_changes_fingerprint(tmp_path
 
     assets = [Asset("c1", Path("clip1.mp4"), AssetKind.VIDEO, AssetRole.CAMERA, group_id="auto")]
     apply_preliminary_order(work, assets)
+    assert assets[0].role is AssetRole.RECORDER
+    assert assets[0].group_id == "Host Mic"
+
+
+def test_scan_stage_applies_saved_preliminary_order_with_separate_staging_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from studio.core.media import MediaInfo
+    from studio.slint_gui.preview_timeline import PreviewClip, save_preliminary_order
+
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "clip1.mp4").write_bytes(b"video")
+    work = tmp_path / "work"
+    staging = tmp_path / ".staging" / "worker-1"
+    work.mkdir()
+    staging.mkdir(parents=True)
+
+    # Producer: save_preliminary_order writes to project.work_dir with "tracks" mapping.
+    clip = PreviewClip(
+        rel_path="clip1.mp4",
+        name="clip1.mp4",
+        role="recorder",
+        track="Host Mic",
+        sort_basis="manual",
+        order_index=0,
+        mtime_epoch=0.0,
+        duration_s=10.0,
+    )
+    save_preliminary_order(work, [clip])
+
+    fake_info = MediaInfo(
+        duration_s=10.0,
+        container_duration_s=10.0,
+        video_codec="h264",
+        audio_codec="aac",
+        audio_sample_rate=48000,
+        audio_channels=1,
+        audio_stream_index=1,
+        width=1920,
+        height=1080,
+        fps=25.0,
+        is_cfr=True,
+        tags={},
+    )
+    monkeypatch.setattr("studio.stages.scan.probe", lambda _path: fake_info)
+
+    from studio.core.project import AssetRole, Project
+    from studio.stages.base import StageContext
+    from studio.stages.scan import ScanStage
+
+    project = Project(source, work)
+    # Consumer: ScanStage runs with staging_dir != project.work_dir.
+    output = ScanStage().run(StageContext(project, {"scan": {"channel_analysis": "off"}}, staging))
+    assets = output.project_changes["assets"]
+    assert len(assets) == 1
     assert assets[0].role is AssetRole.RECORDER
     assert assets[0].group_id == "Host Mic"

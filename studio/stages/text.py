@@ -406,7 +406,7 @@ def _speaker_file(project: Project) -> Path | None:
     for item in outputs:
         if item.suffix.lower() == ".json" and item.is_file():
             return item
-    candidate = project.work_dir / "stages" / "speakers" / "speakers.json"
+    candidate = project.work_dir / "stages" / "speakers" / "diarization.json"
     return candidate if candidate.is_file() else None
 
 
@@ -419,7 +419,12 @@ def _load_speaker_turns(project: Project, transcript: Transcript) -> list[dict[s
         data = json.loads(sp_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return []
-    raw_turns = data.get("segments") or data.get("turns") or []
+    if isinstance(data, list):
+        raw_turns = data
+    elif isinstance(data, dict):
+        raw_turns = data.get("segments") or data.get("turns") or []
+    else:
+        return []
     if not isinstance(raw_turns, list) or not raw_turns:
         return []
 
@@ -467,6 +472,16 @@ def _identify_speaker_names(
             )
         except TypeError:
             payload = parse_json_response(provider.complete(prompt))
+        if isinstance(payload, dict) and isinstance(payload.get("speakers"), list):
+            result: dict[str, str] = {}
+            for item in payload["speakers"]:
+                if not isinstance(item, dict):
+                    continue
+                sid = str(item.get("id") or "").strip()
+                name = item.get("name")
+                if sid in labels and isinstance(name, str) and name.strip():
+                    result[sid] = name.strip()
+            return result
         raw_names = payload.get("names", payload) if isinstance(payload, dict) else {}
         if isinstance(raw_names, dict):
             return {

@@ -286,3 +286,45 @@ def test_sane_uses_memory_energy_probe_without_ffmpeg(
     engine.backend = _MemBackend()  # type: ignore[assignment]
     tx = Transcript(tmp_path / "a.wav", "ru", 2.0, [])
     assert engine._sane(tx, tmp_path / "a.wav").duration == 2.0
+    assert engine.backend._last_samples is None  # type: ignore[attr-defined]
+
+
+def test_transcribe_settings_allow_cpu_default_and_init_prunes_cache(
+    tmp_path: Path,
+) -> None:
+    import json
+    import os
+    import time
+
+    from studio.stages.transcribe import CACHE_SCHEMA
+
+    assert TranscribeSettings().allow_cpu is False
+    assert TranscribeSettings.from_mapping({}).allow_cpu is False
+    assert TranscribeSettings.from_mapping({"allow_cpu": True}).allow_cpu is True
+
+    cache_dir = tmp_path / "cache"
+    cache_dir.mkdir()
+    expired = cache_dir / ("a" * 64 + ".json")
+    expired.write_text(json.dumps({"cache_schema": CACHE_SCHEMA, "transcript": {}}))
+    old_ts = time.time() - 10 * 86400
+    os.utime(expired, (old_ts, old_ts))
+
+    class _DummyBackend:
+        device = "cpu"
+        compute_type = "int8"
+
+    WhisperEngine(
+        TranscribeSettings(device="cpu", compute_type="int8", cache_max_age_days=1.0),
+        backend=_DummyBackend(),
+        cache_dir=cache_dir,
+    )
+    assert not expired.exists()
+
+
+def test_faster_whisper_unload_clears_last_samples() -> None:
+    import numpy as np
+
+    backend = FasterWhisperBackend(TranscribeSettings(device="cpu", compute_type="int8"))
+    backend._last_samples = np.zeros(100, dtype=np.float32)  # type: ignore[attr-defined]
+    backend.unload()
+    assert backend._last_samples is None  # type: ignore[attr-defined]

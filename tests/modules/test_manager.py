@@ -86,3 +86,30 @@ def test_resolve_sep_python_rejects_python_313(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(sys, "version_info", (3, 13, 0, "final", 0))
     with pytest.raises(RuntimeError, match="3.10–3.12"):
         sync_separation.resolve_sep_python()
+
+
+def test_module_manager_separator_path_first_for_separation_and_enhance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from studio.stages import sync_enhance, sync_separation
+
+    monkeypatch.delenv("BSTUDIO_SEP_VENV", raising=False)
+    monkeypatch.delenv("UVF_SEP_VENV", raising=False)
+    mgr = ModuleManager(tmp_path / "modules")
+    interp = mgr.interpreter("separator")
+    interp.parent.mkdir(parents=True, exist_ok=True)
+    interp.write_text("#!/bin/sh\n", encoding="utf-8")
+    interp.chmod(0o755)
+    sep_cli = interp.parent / "audio-separator"
+    sep_cli.write_text("#!/bin/sh\n", encoding="utf-8")
+    sep_cli.chmod(0o755)
+
+    class _FakeMM:
+        def __init__(self, root: Path | None = None) -> None:
+            self.root = mgr.root
+
+    monkeypatch.setattr("studio.modules.manager.ModuleManager", _FakeMM)
+    candidates = sync_separation.sep_venv_candidates(tmp_path / "repo")
+    assert candidates[0] == mgr.root / "separator"
+    assert sync_separation.is_available(tmp_path / "repo") is True
+    assert sync_enhance.is_available("denoise", tmp_path / "repo") is True

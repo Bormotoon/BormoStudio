@@ -185,16 +185,11 @@ PROOFREAD_SEGMENTS_SCHEMA: dict[str, Any] = _flat_list_schema(
     ["id", "text"],
 )
 
-SPEAKER_NAMES_SCHEMA: dict[str, Any] = {
-    "type": "object",
-    "properties": {
-        "names": {
-            "type": "object",
-            "additionalProperties": {"type": "string"},
-        },
-    },
-    "required": ["names"],
-}
+SPEAKER_NAMES_SCHEMA: dict[str, Any] = _flat_list_schema(
+    "speakers",
+    {"id": "string", "name": "string"},
+    ["id", "name"],
+)
 
 ROUGHCUT_CHUNK_SCHEMA: dict[str, Any] = {
     "type": "object",

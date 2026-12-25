@@ -116,3 +116,90 @@ def test_parallel_proofread_and_article_preserve_order(tmp_path: Path) -> None:
         parallel=3,
     )
     assert [s.title for s in sections] == ["Section 0", "Section 1", "Section 2"]
+
+
+def test_text_stage_reads_real_diarization_and_speaker_names_schema(tmp_path: Path) -> None:
+    from studio.core.project import Project
+    from studio.core.transcript import Segment, Transcript, Word
+    from studio.stages.base import StageContext
+    from studio.stages.speakers import SpeakerTurn, save_turns
+    from studio.stages.text import TextStage
+
+    source = tmp_path / "source"
+    work = tmp_path / "work"
+    source.mkdir()
+    work.mkdir()
+
+    tx = Transcript(
+        source / "ep.wav",
+        "en",
+        10.0,
+        [
+            Segment(0.0, 5.0, (Word("Hi", 0.0, 1.0, 0.9), Word("Alice", 1.0, 2.0, 0.9)),
+                    text_override="Hi Alice, welcome to the podcast today."),
+            Segment(5.0, 10.0, (Word("Thanks", 5.0, 6.0, 0.9), Word("Bob", 6.0, 7.0, 0.9)),
+                    text_override="Thanks Bob, glad to be here discussing audio."),
+        ],
+    )
+    tx_path = work / "program" / "timeline.json"
+    tx.save(tx_path)
+
+    # Producer: save_turns writes real list-format diarization.json.
+    diar_path = work / "stages" / "speakers" / "diarization.json"
+    save_turns(
+        diar_path,
+        [
+            SpeakerTurn(0.0, 5.0, "SPEAKER_00", "test"),
+            SpeakerTurn(5.0, 10.0, "SPEAKER_01", "test"),
+        ],
+    )
+
+    seen_prompts: list[str] = []
+
+    class _SpeakerAwareProvider:
+        base_url = "http://127.0.0.1:8080"
+        model = "fake"
+        cache_dir = None
+
+        def complete(self, prompt: str, *, grammar: object = None, refresh: bool = False,
+                     schemas: tuple[object, ...] = ()) -> str:
+            seen_prompts.append(prompt)
+            if '{"speakers":' in prompt or "technical speaker labels" in prompt:
+                return (
+                    '{"speakers": [{"id": "SPEAKER_00", "name": "Bob"}, '
+                    '{"id": "SPEAKER_01", "name": "Alice"}]}'
+                )
+            return (
+                "## Conversation\n\n"
+                "Bob: Hi Alice, welcome to the podcast today.\n\n"
+                "Alice: Thanks Bob, glad to be here discussing audio."
+            )
+
+    import studio.stages.text as text_mod
+
+    orig_role = text_mod.role_provider
+    text_mod.role_provider = lambda *a, **kw: _SpeakerAwareProvider()  # type: ignore[assignment]
+    try:
+        project = Project(source, work, transcripts={"timeline": tx_path})
+        output = TextStage().run(
+            StageContext(
+                project,
+                {
+                    "text": {
+                        "proofread": False,
+                        "article": True,
+                        "prompt_language": "en",
+                        "model": "fake",
+                    }
+                },
+                work,
+            )
+        )
+    finally:
+        text_mod.role_provider = orig_role
+
+    article_md = next(p for p in output.artifacts if p.name == "article.md")
+    content = article_md.read_text(encoding="utf-8")
+    assert "Bob" in content
+    assert "Alice" in content
+    assert any("Bob" in p and "Alice" in p for p in seen_prompts)

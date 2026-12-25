@@ -75,7 +75,7 @@ class TranscribeSettings:
     vad_merge_gap_s: float = 1.5
     max_word_gap_s: float = 2.0
     cache_max_age_days: float = 0.0
-    allow_cpu: bool = True
+    allow_cpu: bool = False
     # Candidates sampled at a fallback temperature, beam patience, and whether
     # each window sees the previous text (None: on in quality mode only).
     best_of: int = 5
@@ -107,7 +107,7 @@ class TranscribeSettings:
             vad_merge_gap_s=float(values.get("vad_merge_gap_s", 1.5)),
             max_word_gap_s=float(values.get("max_word_gap_s", 2.0)),
             cache_max_age_days=float(values.get("cache_max_age_days", 0.0)),
-            allow_cpu=bool(values.get("allow_cpu", True)),
+            allow_cpu=bool(values.get("allow_cpu", False)),
             best_of=int(values.get("best_of", 5)),
             patience=float(values.get("patience", 1.0)),
             condition_on_previous_text=(
@@ -338,6 +338,7 @@ class FasterWhisperBackend:
 
     def unload(self) -> None:
         self._model = None
+        self._last_samples = None
         gc.collect()
         with contextlib.suppress(ImportError, RuntimeError):
             import torch  # type: ignore[import-not-found]
@@ -450,6 +451,8 @@ class WhisperEngine:
         self.cache_dir = cache_dir or user_cache_path("studio") / "transcripts"
         self.digest_cache = digest_cache
         self.progress: Callable[[float], None] | None = None
+        if self.settings.cache_max_age_days > 0:
+            self.prune_cache(self.cache_dir, self.settings.cache_max_age_days)
 
     def _recognize(self, audio: Path, done: float = 0.0, share: float = 1.0) -> Transcript:
         """Backend recognition reporting ``done + share * fraction`` of the file."""
@@ -553,15 +556,19 @@ class WhisperEngine:
 
     def _sane(self, transcript: Transcript, audio: Path) -> Transcript:
         """Repair words torn from their phrase (any backend); see ``transcript_sanity``."""
-        last_samples = getattr(self.backend, "_last_samples", None)
-        if last_samples is not None:
-            from studio.core.transcript_sanity import memory_energy_probe
+        try:
+            last_samples = getattr(self.backend, "_last_samples", None)
+            if last_samples is not None:
+                from studio.core.transcript_sanity import memory_energy_probe
 
-            probe = memory_energy_probe(last_samples, sample_rate=16000)
-        else:
-            probe = energy_probe(audio)
-        return repair_detached_words(transcript, probe,
-                                     max_word_gap_s=self.settings.max_word_gap_s)
+                probe = memory_energy_probe(last_samples, sample_rate=16000)
+            else:
+                probe = energy_probe(audio)
+            return repair_detached_words(transcript, probe,
+                                         max_word_gap_s=self.settings.max_word_gap_s)
+        finally:
+            if hasattr(self.backend, "_last_samples"):
+                self.backend._last_samples = None
 
     def _key(self, path: Path, stream_index: int | None, audio_filter: str | None = None) -> str:
         identity = _sha256(path, self.digest_cache)
@@ -689,7 +696,15 @@ class TranscribeStage:
         requirements_path = context.project.work_dir / "stages" / "prepare" / "requirements.json"
         requirements = json.loads(requirements_path.read_text(encoding="utf-8"))
         asset_by_id = {asset.id: asset for asset in context.project.assets}
-        settings = TranscribeSettings.from_mapping(context.settings.get("transcribe", {}))
+        tr_conf = dict(context.settings.get("transcribe", {}) or {})
+        if "allow_cpu" not in tr_conf:
+            compute_conf = context.settings.get("compute", {})
+            tr_conf["allow_cpu"] = (
+                bool(compute_conf.get("allow_cpu", False))
+                if isinstance(compute_conf, dict)
+                else False
+            )
+        settings = TranscribeSettings.from_mapping(tr_conf)
         base = WhisperEngine(settings, digest_cache=context.project.work_dir)
         # One loaded model serves every mode: camera transcripts that only place
         # a camera may use a faster mode than the content (prepare decides).
