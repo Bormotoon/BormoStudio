@@ -16,6 +16,7 @@ subprocess. The model runs on the GPU.
 from __future__ import annotations
 
 import contextlib
+import json
 import logging
 import os
 import re
@@ -27,12 +28,15 @@ from pathlib import Path
 
 from platformdirs import user_data_dir
 
+from studio.core.names import APP, env
 from studio.core.proc import run_logged
 from studio.stages.sync_media import pcm_codec_for, probe
 from studio.stages.sync_render import conform_wav_to
 
 logger = logging.getLogger(__name__)
-APP_NAME = "studio"
+AUDIO_SEPARATOR_PIN = "0.44.2"
+SEP_PYTHON_ENV_VAR = "BSTUDIO_SEP_PYTHON"
+_OLD_DIR_NAME = "studio"
 
 # audio-separator names its output "<input-stem>_(<Stem>)_<model-stem>.wav".
 _STEM = "Instrumental"
@@ -81,7 +85,75 @@ def _venv_bin_names(name: str) -> tuple[str, ...]:
 
 def managed_sep_venv_dir() -> Path:
     """Canonical per-user directory for the standalone voice-enhancement venv."""
-    return Path(user_data_dir(APP_NAME)) / "venvs" / "sep"
+    return Path(user_data_dir(APP)) / "venvs" / "sep"
+
+
+def _has_cuda() -> bool:
+    """Return True when an NVIDIA CUDA runtime appears available."""
+    nvsmi = shutil.which("nvidia-smi")
+    if not nvsmi:
+        return False
+    try:
+        res = subprocess.run([nvsmi, "-L"], capture_output=True, text=True, timeout=5)
+        return res.returncode == 0 and bool(res.stdout.strip())
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def _python_version_tuple(executable: str) -> tuple[int, int] | None:
+    try:
+        res = subprocess.run(
+            [executable, "-c", "import sys; print(f'{sys.version_info[0]}.{sys.version_info[1]}')"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        if res.returncode != 0:
+            return None
+        major, minor = res.stdout.strip().split(".", 1)
+        return int(major), int(minor)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def resolve_sep_python(explicit: str | None = None) -> str:
+    """Find a Python <= 3.12 interpreter compatible with audio-separator."""
+    candidates: list[str] = []
+    if explicit:
+        candidates.append(explicit)
+    env_py = env("SEP_PYTHON")
+    if env_py:
+        candidates.append(env_py)
+    if sys.version_info < (3, 13):
+        candidates.append(sys.executable)
+    for name in ("python3.12", "python3.11", "python3.10"):
+        found = shutil.which(name)
+        if found:
+            candidates.append(found)
+    for candidate in candidates:
+        ver = _python_version_tuple(candidate)
+        if ver is not None and (3, 10) <= ver < (3, 13):
+            return candidate
+    raise RuntimeError(
+        "audio-separator requires Python 3.10–3.12, but no compatible interpreter was found. "
+        f"Install Python 3.12 or set {SEP_PYTHON_ENV_VAR}."
+    )
+
+
+def build_sep_install_packages(
+    *, include_resemble: bool = True, cuda: bool | None = None
+) -> list[str]:
+    """Return pinned pip requirements for the separation/enhance venv."""
+    use_cuda = _has_cuda() if cuda is None else cuda
+    spec = (
+        f"audio-separator[gpu]=={AUDIO_SEPARATOR_PIN}"
+        if use_cuda
+        else f"audio-separator=={AUDIO_SEPARATOR_PIN}"
+    )
+    packages = ["soundfile", spec]
+    if include_resemble:
+        packages.append("resemble-enhance")
+    return packages
 
 
 def install_sep_venv(
@@ -89,10 +161,11 @@ def install_sep_venv(
     *,
     include_resemble: bool = True,
     python_executable: str | None = None,
+    cuda: bool | None = None,
 ) -> Path:
     """Create a standalone voice-enhancement venv in ``target_dir`` (no sibling repo needed)."""
     venv_dir = (target_dir or managed_sep_venv_dir()).expanduser()
-    py = python_executable or sys.executable
+    py = resolve_sep_python(python_executable)
     if not (venv_dir / _venv_bin_names("python")[0]).is_file():
         subprocess.run([py, "-m", "venv", str(venv_dir)], check=True)
     pip_bin = next(
@@ -101,10 +174,22 @@ def install_sep_venv(
     )
     if pip_bin is None:
         raise RuntimeError(f"pip not found inside {venv_dir}")
-    packages = ["soundfile", "audio-separator"]
-    if include_resemble:
-        packages.append("resemble-enhance")
+    packages = build_sep_install_packages(include_resemble=include_resemble, cuda=cuda)
     subprocess.run([str(pip_bin), "install", "--upgrade", *packages], check=True)
+    marker = venv_dir / "module.json"
+    marker.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "name": "separator",
+                "requirements": packages,
+                "python": py,
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
     return venv_dir
 
 
@@ -117,8 +202,12 @@ def sep_venv_candidates(repo_root: Path) -> list[Path]:
     from studio.modules.manager import ModuleManager
 
     candidates.append(ModuleManager().root / "separation")
+    candidates.append(ModuleManager().root / "separator")
     candidates.append(managed_sep_venv_dir())
-    candidates.append(Path(user_data_dir(APP_NAME)) / ".sep-venv")
+    candidates.append(Path(user_data_dir(APP)) / ".sep-venv")
+    # Legacy fallback paths from before the BormoStudio name unification.
+    candidates.append(Path(user_data_dir(_OLD_DIR_NAME)) / "venvs" / "sep")
+    candidates.append(Path(user_data_dir(_OLD_DIR_NAME)) / ".sep-venv")
     candidates.append(repo_root / ".sep-venv")
     # Legacy fallback: reuse a sibling WhisperSync checkout's `.sep-venv` when present.
     candidates.append(repo_root.parent / "WhisperSync" / ".sep-venv")

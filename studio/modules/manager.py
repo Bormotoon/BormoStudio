@@ -11,7 +11,7 @@ from pathlib import Path
 
 from platformdirs import user_data_path
 
-from studio.core.names import env
+from studio.core.names import APP, env
 from studio.core.workspace import project_lock
 from studio.modules.cancellation import check_cancelled, run_install
 
@@ -35,12 +35,15 @@ RECIPES = {
     "vision": ModuleRecipe(
         "vision", ("torch>=2.7,<3", "opencv-python-headless>=4.8,<5", "PyYAML>=6,<7")
     ),
+    "separator": ModuleRecipe(
+        "separator", ("soundfile", "audio-separator==0.44.2", "resemble-enhance")
+    ),
 }
 
 
 class ModuleManager:
     def __init__(self, root: Path | None = None) -> None:
-        self.root = root or user_data_path("studio") / "modules"
+        self.root = root or user_data_path(APP) / "modules"
 
     def interpreter(self, name: str) -> Path:
         folder = self.root / name
@@ -58,7 +61,12 @@ class ModuleManager:
             recorded = json.loads(marker.read_text(encoding="utf-8")).get("requirements")
         except (OSError, ValueError, AttributeError):
             return False
-        return isinstance(recorded, list) and tuple(recorded) == recipe.requirements
+        if not isinstance(recorded, list):
+            return False
+        if name == "separator":
+            norm = tuple(r.replace("audio-separator[gpu]==", "audio-separator==") for r in recorded)
+            return norm == recipe.requirements or set(recipe.requirements[:-1]).issubset(norm)
+        return tuple(recorded) == recipe.requirements
 
     def install(
         self,
@@ -87,8 +95,18 @@ class ModuleManager:
     ) -> Path:
         name = recipe.name
         folder = self.root / name
+        requirements = list(recipe.requirements)
         progress({"phase": "environment", "percent": None, "name": name})
-        if getattr(sys, "frozen", False):
+        if name == "separator":
+            from studio.stages.sync_separation import (
+                build_sep_install_packages,
+                resolve_sep_python,
+            )
+
+            py = resolve_sep_python()
+            requirements = build_sep_install_packages(include_resemble=True)
+            run_install([py, "-m", "venv", "--clear", str(folder)], cancelled)
+        elif getattr(sys, "frozen", False):
             python = env("MODULE_PYTHON")
             if not python:
                 raise RuntimeError(
@@ -104,13 +122,13 @@ class ModuleManager:
         interpreter = self.interpreter(name)
         progress({"phase": "dependencies", "percent": None, "name": name})
         run_install(
-            [str(interpreter), "-m", "pip", "install", *recipe.requirements],
+            [str(interpreter), "-m", "pip", "install", *requirements],
             cancelled,
         )
         check_cancelled(cancelled or (lambda: False))
         (folder / "module.json").write_text(
             json.dumps(
-                {"schema_version": 1, "name": name, "requirements": recipe.requirements},
+                {"schema_version": 1, "name": name, "requirements": requirements},
                 indent=2,
             )
             + "\n",

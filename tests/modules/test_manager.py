@@ -34,3 +34,55 @@ def test_module_built_from_an_older_recipe_is_installed_again(tmp_path: Path) ->
 def test_unknown_module_is_rejected(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="unknown"):
         ModuleManager(tmp_path).install("missing")
+
+
+def test_separator_module_recipe_and_packages(tmp_path: Path) -> None:
+    from studio.stages import sync_separation
+
+    assert "separator" in module_names()
+    cpu_pkgs = sync_separation.build_sep_install_packages(include_resemble=False, cuda=False)
+    assert f"audio-separator=={sync_separation.AUDIO_SEPARATOR_PIN}" in cpu_pkgs
+    assert "resemble-enhance" not in cpu_pkgs
+
+    gpu_pkgs = sync_separation.build_sep_install_packages(include_resemble=True, cuda=True)
+    assert f"audio-separator[gpu]=={sync_separation.AUDIO_SEPARATOR_PIN}" in gpu_pkgs
+    assert "resemble-enhance" in gpu_pkgs
+
+    manager = ModuleManager(tmp_path)
+    interp = manager.interpreter("separator")
+    interp.parent.mkdir(parents=True)
+    interp.write_text("", encoding="utf-8")
+    (tmp_path / "separator" / "module.json").write_text(
+        json.dumps({"requirements": gpu_pkgs}),
+        encoding="utf-8",
+    )
+    assert manager.installed("separator")
+
+
+def test_sep_venv_candidates_include_unified_and_legacy(tmp_path: Path) -> None:
+    from platformdirs import user_data_dir
+
+    from studio.core.names import APP
+    from studio.stages.sync_separation import sep_venv_candidates
+
+    candidates = sep_venv_candidates(tmp_path)
+    assert Path(user_data_dir(APP)) / "venvs" / "sep" in candidates
+    assert Path(user_data_dir("studio")) / ".sep-venv" in candidates
+    # Unified canonical directory comes before legacy fallback.
+    idx_new = candidates.index(Path(user_data_dir(APP)) / "venvs" / "sep")
+    idx_old = candidates.index(Path(user_data_dir("studio")) / ".sep-venv")
+    assert idx_new < idx_old
+
+
+def test_resolve_sep_python_rejects_python_313(monkeypatch: pytest.MonkeyPatch) -> None:
+    import sys
+
+    from studio.stages import sync_separation
+
+    monkeypatch.setattr(sync_separation, "_python_version_tuple", lambda _exe: (3, 13))
+    monkeypatch.setattr(sync_separation.shutil, "which", lambda _name: None)
+    monkeypatch.delenv("BSTUDIO_SEP_PYTHON", raising=False)
+    monkeypatch.delenv("UVF_SEP_PYTHON", raising=False)
+    monkeypatch.setattr(sys, "version_info", (3, 13, 0, "final", 0))
+    with pytest.raises(RuntimeError, match="3.10–3.12"):
+        sync_separation.resolve_sep_python()
