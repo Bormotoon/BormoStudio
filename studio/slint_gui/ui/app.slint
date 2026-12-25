@@ -42,15 +42,47 @@ export struct ModelRow {
     installed: bool,
 }
 
+export struct ModuleRow {
+    name: string,
+    title: string,
+    description: string,
+    installed: bool,
+    busy: bool,
+}
+
+export struct CutRow {
+    cut-id: string,
+    span-label: string,
+    reason: string,
+    confidence-label: string,
+    note: string,
+    accepted: bool,
+}
+
+export struct TrackRow {
+    asset-id: string,
+    channels-label: string,
+    speaker: string,
+    enabled: bool,
+}
+
+export struct SpeakerCamRow {
+    speaker: string,
+    camera: string,
+}
+
 export struct SettingRow {
     key: string,
     section: string,
     group: string,
     label: string,
     help: string,
-    kind: string,        // "bool" | "text"
+    kind: string,        // "bool" | "choice" | "number" | "text"
     bool-val: bool,
     text-val: string,
+    choices: [string],
+    range-hint: string,
+    error-msg: string,
     dirty: bool,
 }
 
@@ -108,6 +140,7 @@ export component StudioWindow inherits Window {
     // Workflow & batch queue state
     in-out property <string> mode: "clips";     // "clips" | "multicam"
     in-out property <string> manual-path-input: "";
+    in-out property <string> youtube-url-input: "";
     in-out property <[QueueItem]> queue-items: [];
     in-out property <string> source-display: "";
     in-out property <string> source-meta: "";
@@ -136,6 +169,7 @@ export component StudioWindow inherits Window {
     in-out property <bool> enhance-resemble-ok: false;
     in-out property <string> enhance-status-msg: "";
     in-out property <bool> sync-pause-duck: false;
+    in-out property <bool> sync-ambience: false;
     in-out property <bool> sync-roughcut: true;
     in-out property <bool> sync-roughcut-llm: false;
     in-out property <string> sync-speakers: "auto";
@@ -162,8 +196,15 @@ export component StudioWindow inherits Window {
     in-out property <string> hardware-profile-line: "";
     in-out property <string> batch-progress-label: "";
     in-out property <string> work-log: "";
+    in-out property <bool> log-newest-first: false;
     in-out property <string> result-text: "";
     in-out property <bool> has-result: false;
+    in-out property <[CutRow]> cuts: [];
+    in-out property <[TrackRow]> recorder-tracks: [];
+    in-out property <[SpeakerCamRow]> speaker-cameras: [];
+    in-out property <string> tuning-summary: "";
+    in-out property <bool> has-tuning-result: false;
+    in-out property <string> doctor-summary: "";
 
     // LLM & Models state
     in-out property <string> llm-active-summary: "";
@@ -175,6 +216,7 @@ export component StudioWindow inherits Window {
     in-out property <string> custom-gguf-path: "";
     in-out property <string> llm-status-msg: "";
     in-out property <[ModelRow]> models: [];
+    in-out property <[ModuleRow]> modules: [];
 
     // Full Settings Editor state
     in-out property <[string]> settings-sections: [];
@@ -191,11 +233,13 @@ export component StudioWindow inherits Window {
     callback choose-video-files();
     callback choose-folder();
     callback apply-manual-path(string);
+    callback fetch-youtube(string);
     callback remove-queue-item(int);
     callback clear-queue();
     callback refresh-summary();
     callback start-processing();
     callback cancel-processing();
+    callback toggle-log-newest-first(bool);
     callback reset-to-wizard();
     callback open-export-folder();
     callback rescan-llm();
@@ -203,8 +247,10 @@ export component StudioWindow inherits Window {
     callback select-gguf(string);
     callback save-custom-llm();
     callback install-model(string);
+    callback install-module(string);
     callback filter-settings(string, string);
     callback update-setting-bool(string, bool);
+    callback update-setting-choice(string, string);
     callback update-setting-text(string, string);
     callback save-all-settings();
     callback reset-all-settings();
@@ -214,6 +260,16 @@ export component StudioWindow inherits Window {
     callback preview-add-track(string);
     callback preview-rename-track(string, string, string);
     callback preview-reset-order();
+    callback toggle-cut-accepted(string, bool);
+    callback preview-cut-audio(string);
+    callback build-proxy-preview();
+    callback update-track(string, string, string, bool);
+    callback update-speaker-camera(string, string);
+    callback auto-bind-cameras();
+    callback run-autotune();
+    callback apply-tuning();
+    callback open-subtitle-editor();
+    callback run-doctor();
 
     // =========================================================================
     // MAIN SHELL
@@ -677,6 +733,28 @@ export component StudioWindow inherits Window {
                                             clicked => { root.apply-manual-path(root.manual-path-input); }
                                         }
                                     }
+
+                                    HorizontalLayout {
+                                        spacing: 8px * Theme.scale;
+                                        Text {
+                                            text: I18n.yt-url-label;
+                                            font-size: Theme.font-sm;
+                                            color: Theme.text-secondary;
+                                            vertical-alignment: center;
+                                        }
+                                        LineEdit {
+                                            horizontal-stretch: 1;
+                                            text <=> root.youtube-url-input;
+                                            placeholder-text: I18n.yt-url-placeholder;
+                                            accepted(url) => { root.fetch-youtube(url); }
+                                        }
+                                        StudioButton {
+                                            text: I18n.btn-yt-fetch;
+                                            variant: "default";
+                                            enabled: !root.is-running;
+                                            clicked => { root.fetch-youtube(root.youtube-url-input); }
+                                        }
+                                    }
                                 }
                             }
 
@@ -914,6 +992,11 @@ export component StudioWindow inherits Window {
                                                             accepted(txt) => {
                                                                 root.preview-rename-track(track.role, track.label, txt);
                                                             }
+                                                            changed has-focus => {
+                                                                if (!self.has-focus && self.text != track.label) {
+                                                                    root.preview-rename-track(track.role, track.label, self.text);
+                                                                }
+                                                            }
                                                         }
                                                         if track.duration-label != "": Text {
                                                             text: track.duration-label;
@@ -1047,6 +1130,11 @@ export component StudioWindow inherits Window {
                                                             font-size: Theme.font-xs;
                                                             accepted(txt) => {
                                                                 root.preview-rename-track(track.role, track.label, txt);
+                                                            }
+                                                            changed has-focus => {
+                                                                if (!self.has-focus && self.text != track.label) {
+                                                                    root.preview-rename-track(track.role, track.label, self.text);
+                                                                }
                                                             }
                                                         }
                                                         if track.duration-label != "": Text {
@@ -1225,13 +1313,6 @@ export component StudioWindow inherits Window {
                                                 OptionChip { text: I18n.voice-resemble; selected: root.sync-enhance == "resemble"; enabled: root.enhance-resemble-ok; clicked => { root.sync-enhance = "resemble"; } }
                                                 Rectangle { horizontal-stretch: 1; }
                                             }
-                                            HorizontalLayout {
-                                                spacing: 8px * Theme.scale;
-                                                OptionChip { text: I18n.voice-sgmse-denoise; selected: root.sync-enhance == "sgmse_denoise"; enabled: false; }
-                                                OptionChip { text: I18n.voice-sgmse-dereverb; selected: root.sync-enhance == "sgmse_dereverb"; enabled: false; }
-                                                OptionChip { text: I18n.voice-reuse; selected: root.sync-enhance == "reuse"; enabled: false; }
-                                                Rectangle { horizontal-stretch: 1; }
-                                            }
                                             Text {
                                                 text: root.enhance-status-msg != "" ? root.enhance-status-msg : I18n.voice-hint-sep;
                                                 font-size: Theme.font-xs;
@@ -1240,6 +1321,7 @@ export component StudioWindow inherits Window {
                                             }
                                         }
                                         StudioSwitch { label: I18n.sw-duck; checked <=> root.sync-pause-duck; }
+                                        StudioSwitch { label: I18n.sw-ambience; checked <=> root.sync-ambience; }
                                     }
                                 }
 
@@ -1460,14 +1542,32 @@ export component StudioWindow inherits Window {
 
                 BentoCard {
                     vertical-stretch: 1;
-                    ScrollView {
-                        VerticalLayout {
-                            padding: 14px * Theme.scale;
-                            Text {
-                                text: root.work-log == "" ? I18n.work-log-empty : root.work-log;
-                                font-size: Theme.font-sm;
-                                color: Theme.text-secondary;
-                                wrap: word-wrap;
+                    VerticalLayout {
+                        padding: 10px * Theme.scale;
+                        spacing: 6px * Theme.scale;
+
+                        HorizontalLayout {
+                            alignment: end;
+                            StudioSwitch {
+                                label: I18n.log-newest-first;
+                                checked <=> root.log-newest-first;
+                                toggled(v) => { root.toggle-log-newest-first(v); }
+                            }
+                        }
+
+                        work-log-scroll := ScrollView {
+                            vertical-stretch: 1;
+                            content-y: !root.log-newest-first && work-log-scroll.content-height > work-log-scroll.visible-height
+                                ? -(work-log-scroll.content-height - work-log-scroll.visible-height)
+                                : 0px;
+                            VerticalLayout {
+                                padding: 4px * Theme.scale;
+                                Text {
+                                    text: root.work-log == "" ? I18n.work-log-empty : root.work-log;
+                                    font-size: Theme.font-sm;
+                                    color: Theme.text-secondary;
+                                    wrap: word-wrap;
+                                }
                             }
                         }
                     }
@@ -1500,17 +1600,134 @@ export component StudioWindow inherits Window {
 
                 Text { text: I18n.result-title; font-size: Theme.font-hero; font-weight: 700; color: Theme.text-primary; }
 
-                BentoCard {
-                    highlighted: root.has-result;
+                ScrollView {
                     vertical-stretch: 1;
-                    ScrollView {
-                        VerticalLayout {
-                            padding: Theme.space-lg;
-                            Text {
-                                text: root.result-text == "" ? I18n.result-empty : root.result-text;
-                                font-size: Theme.font-body;
-                                color: Theme.text-primary;
-                                wrap: word-wrap;
+                    VerticalLayout {
+                        padding-right: 6px;
+                        spacing: 14px * Theme.scale;
+
+                        BentoCard {
+                            highlighted: root.has-result;
+                            VerticalLayout {
+                                padding: Theme.space-lg;
+                                Text {
+                                    text: root.result-text == "" ? I18n.result-empty : root.result-text;
+                                    font-size: Theme.font-body;
+                                    color: Theme.text-primary;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+
+                        // Rough-cut Review
+                        BentoCard {
+                            VerticalLayout {
+                                padding: Theme.space-lg;
+                                spacing: 10px * Theme.scale;
+
+                                HorizontalLayout {
+                                    alignment: space-between;
+                                    Text { text: I18n.roughcut-review-title; font-size: Theme.font-section; font-weight: 700; color: Theme.text-primary; vertical-alignment: center; }
+                                    StudioButton {
+                                        text: I18n.btn-proxy-preview;
+                                        variant: "default";
+                                        enabled: root.has-source && !root.is-running;
+                                        clicked => { root.build-proxy-preview(); }
+                                    }
+                                }
+
+                                if root.cuts.length == 0: Text {
+                                    text: I18n.roughcut-review-empty;
+                                    font-size: Theme.font-sm;
+                                    color: Theme.text-muted;
+                                    wrap: word-wrap;
+                                }
+
+                                for cut in root.cuts: Rectangle {
+                                    border-radius: Theme.radius-md;
+                                    background: Theme.surface-subtle;
+                                    border-width: 1px;
+                                    border-color: cut.accepted ? Theme.primary-border : Theme.border;
+                                    HorizontalLayout {
+                                        padding: 10px * Theme.scale;
+                                        spacing: 10px * Theme.scale;
+                                        alignment: space-between;
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            spacing: 2px;
+                                            Text { text: cut.span-label + "  ·  " + cut.reason + (cut.confidence-label != "" ? "  (" + cut.confidence-label + ")" : ""); font-size: Theme.font-body; font-weight: 600; color: Theme.text-primary; }
+                                            if cut.note != "": Text { text: cut.note; font-size: Theme.font-xs; color: Theme.text-muted; wrap: word-wrap; }
+                                        }
+                                        StudioButton {
+                                            text: I18n.btn-preview-cut;
+                                            variant: "chip";
+                                            clicked => { root.preview-cut-audio(cut.cut-id); }
+                                        }
+                                        StudioSwitch {
+                                            label: "";
+                                            checked: cut.accepted;
+                                            toggled(v) => { root.toggle-cut-accepted(cut.cut-id, v); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Recorder Tracks & Speaker Cameras
+                        BentoCard {
+                            VerticalLayout {
+                                padding: Theme.space-lg;
+                                spacing: 10px * Theme.scale;
+
+                                HorizontalLayout {
+                                    alignment: space-between;
+                                    Text { text: I18n.tracks-title; font-size: Theme.font-section; font-weight: 700; color: Theme.text-primary; vertical-alignment: center; }
+                                    StudioButton {
+                                        text: I18n.btn-auto-bind-cameras;
+                                        variant: "default";
+                                        enabled: root.has-source && !root.is-running;
+                                        clicked => { root.auto-bind-cameras(); }
+                                    }
+                                }
+
+                                if root.recorder-tracks.length == 0: Text {
+                                    text: I18n.tracks-empty;
+                                    font-size: Theme.font-sm;
+                                    color: Theme.text-muted;
+                                }
+
+                                for trk in root.recorder-tracks: HorizontalLayout {
+                                    spacing: 10px * Theme.scale;
+                                    Text { text: trk.asset-id + " [" + trk.channels-label + "]"; font-size: Theme.font-sm; font-weight: 600; color: Theme.text-primary; width: 200px * Theme.scale; vertical-alignment: center; }
+                                    LineEdit {
+                                        horizontal-stretch: 1;
+                                        text: trk.speaker;
+                                        placeholder-text: I18n.tracks-speaker-placeholder;
+                                        accepted(txt) => { root.update-track(trk.asset-id, trk.channels-label, txt, trk.enabled); }
+                                    }
+                                    StudioSwitch {
+                                        label: "";
+                                        checked: trk.enabled;
+                                        toggled(v) => { root.update-track(trk.asset-id, trk.channels-label, trk.speaker, v); }
+                                    }
+                                }
+
+                                Text { text: I18n.cameras-title; font-size: Theme.font-section; font-weight: 700; color: Theme.text-primary; }
+                                if root.speaker-cameras.length == 0: Text {
+                                    text: I18n.cameras-empty;
+                                    font-size: Theme.font-sm;
+                                    color: Theme.text-muted;
+                                }
+                                for sc in root.speaker-cameras: HorizontalLayout {
+                                    spacing: 10px * Theme.scale;
+                                    Text { text: sc.speaker; font-size: Theme.font-sm; font-weight: 600; color: Theme.text-primary; width: 200px * Theme.scale; vertical-alignment: center; }
+                                    LineEdit {
+                                        horizontal-stretch: 1;
+                                        text: sc.camera;
+                                        placeholder-text: I18n.cameras-cam-placeholder;
+                                        accepted(txt) => { root.update-speaker-camera(sc.speaker, txt); }
+                                    }
+                                }
                             }
                         }
                     }
@@ -1677,6 +1894,42 @@ export component StudioWindow inherits Window {
                             }
                         }
 
+                        // Optional Modules (vision, diarization, youtube, separator)
+                        BentoCard {
+                            VerticalLayout {
+                                padding: Theme.space-lg;
+                                spacing: 10px * Theme.scale;
+                                Text { text: I18n.modules-title; font-size: Theme.font-section; font-weight: 700; color: Theme.text-primary; }
+                                Text { text: I18n.modules-sub; font-size: Theme.font-sm; color: Theme.text-muted; wrap: word-wrap; }
+
+                                for mod in root.modules: Rectangle {
+                                    border-radius: Theme.radius-md;
+                                    background: Theme.surface-subtle;
+                                    border-width: 1px;
+                                    border-color: mod.installed ? Theme.primary-border : Theme.border;
+                                    HorizontalLayout {
+                                        padding: 10px * Theme.scale;
+                                        spacing: 10px * Theme.scale;
+                                        alignment: space-between;
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            spacing: 2px;
+                                            Text { text: mod.title; font-size: Theme.font-body; font-weight: 600; color: Theme.text-primary; }
+                                            Text { text: mod.description; font-size: Theme.font-xs; color: Theme.text-muted; wrap: word-wrap; }
+                                        }
+                                        if mod.installed: PillBadge { text: I18n.modules-installed; variant: "green"; }
+                                        if !mod.installed && mod.busy: PillBadge { text: I18n.modules-installing; variant: "purple"; }
+                                        if !mod.installed && !mod.busy: StudioButton {
+                                            text: I18n.modules-install;
+                                            variant: "primary";
+                                            enabled: !root.is-running;
+                                            clicked => { root.install-module(mod.name); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         // Whisper & Vision models catalog
                         BentoCard {
                             VerticalLayout {
@@ -1778,7 +2031,7 @@ export component StudioWindow inherits Window {
                         spacing: 8px * Theme.scale;
 
                         for row in root.settings-rows: BentoCard {
-                            highlighted: row.dirty;
+                            highlighted: row.dirty || row.error-msg != "";
                             VerticalLayout {
                                 padding: 12px * Theme.scale;
                                 spacing: 6px * Theme.scale;
@@ -1789,20 +2042,50 @@ export component StudioWindow inherits Window {
                                     toggled(v) => { root.update-setting-bool(row.key, v); }
                                 }
 
-                                if row.kind != "bool": HorizontalLayout {
+                                if row.kind == "choice": VerticalLayout {
+                                    spacing: 6px * Theme.scale;
+                                    VerticalLayout {
+                                        spacing: 2px;
+                                        Text { text: row.label; font-size: Theme.font-body; font-weight: 600; color: Theme.text-primary; }
+                                        Text { text: row.key; font-size: Theme.font-xs; color: Theme.primary; }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 6px * Theme.scale;
+                                        for opt in row.choices: OptionChip {
+                                            text: opt == "" ? "auto/empty" : opt;
+                                            selected: row.text-val == opt;
+                                            clicked => { root.update-setting-choice(row.key, opt); }
+                                        }
+                                        Rectangle { horizontal-stretch: 1; }
+                                    }
+                                }
+
+                                if row.kind == "number" || row.kind == "text": HorizontalLayout {
                                     spacing: 12px * Theme.scale;
                                     alignment: space-between;
                                     VerticalLayout {
                                         horizontal-stretch: 1;
                                         spacing: 2px;
                                         Text { text: row.label; font-size: Theme.font-body; font-weight: 600; color: Theme.text-primary; }
-                                        Text { text: row.key; font-size: Theme.font-xs; color: Theme.primary; }
+                                        HorizontalLayout {
+                                            spacing: 8px * Theme.scale;
+                                            Text { text: row.key; font-size: Theme.font-xs; color: Theme.primary; }
+                                            if row.range-hint != "": Text { text: row.range-hint; font-size: Theme.font-xs; color: Theme.text-muted; }
+                                        }
                                     }
                                     LineEdit {
                                         width: 240px * Theme.scale;
                                         text: row.text-val;
                                         edited(v) => { root.update-setting-text(row.key, v); }
                                     }
+                                }
+
+                                if row.error-msg != "": Text {
+                                    text: row.error-msg;
+                                    font-size: Theme.font-xs;
+                                    font-weight: 600;
+                                    color: Theme.danger;
+                                    wrap: word-wrap;
                                 }
 
                                 if row.help != "": Text {
@@ -1840,6 +2123,54 @@ export component StudioWindow inherits Window {
                     VerticalLayout {
                         padding-right: 6px;
                         spacing: 14px * Theme.scale;
+
+                        BentoCard {
+                            VerticalLayout {
+                                padding: Theme.space-lg;
+                                spacing: 10px * Theme.scale;
+                                Text { text: I18n.tools-title; font-size: Theme.font-section; font-weight: 700; color: Theme.text-primary; }
+
+                                HorizontalLayout {
+                                    spacing: 8px * Theme.scale;
+                                    StudioButton {
+                                        text: I18n.btn-autotune;
+                                        variant: "default";
+                                        enabled: root.has-source && !root.is-running;
+                                        clicked => { root.run-autotune(); }
+                                    }
+                                    if root.has-tuning-result: StudioButton {
+                                        text: I18n.btn-apply-tuning;
+                                        variant: "primary";
+                                        clicked => { root.apply-tuning(); }
+                                    }
+                                    StudioButton {
+                                        text: I18n.btn-subtitle-editor;
+                                        variant: "default";
+                                        clicked => { root.open-subtitle-editor(); }
+                                    }
+                                    StudioButton {
+                                        text: I18n.btn-run-doctor;
+                                        variant: "default";
+                                        enabled: !root.is-running;
+                                        clicked => { root.run-doctor(); }
+                                    }
+                                    Rectangle { horizontal-stretch: 1; }
+                                }
+
+                                if root.tuning-summary != "": Text {
+                                    text: root.tuning-summary;
+                                    font-size: Theme.font-xs;
+                                    color: Theme.text-secondary;
+                                    wrap: word-wrap;
+                                }
+                                if root.doctor-summary != "": Text {
+                                    text: root.doctor-summary;
+                                    font-size: Theme.font-xs;
+                                    color: Theme.text-secondary;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
 
                         BentoCard {
                             VerticalLayout {

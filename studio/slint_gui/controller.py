@@ -11,6 +11,7 @@ import subprocess
 import threading
 import time
 import uuid
+from collections import deque
 from dataclasses import dataclass, fields
 from datetime import timedelta
 from pathlib import Path
@@ -31,8 +32,8 @@ from studio.core.proc import (
     terminate_process_tree,
 )
 from studio.core.project import Project
-from studio.core.settings import Settings, load_settings
-from studio.core.settings_schema import SECTIONS
+from studio.core.settings import CHOICES, Settings, SettingsError, load_settings
+from studio.core.settings_schema import LIST_CHOICES, RANGES, SECTIONS
 from studio.core.settings_store import save_settings
 from studio.llm.discovery import DiscoveryReport, discover_environment
 from studio.slint_gui.i18n import get_strings, load_ui_prefs, save_ui_prefs
@@ -108,7 +109,61 @@ def count_media(folder: Path) -> tuple[int, int]:
 
 
 def _pick_native_paths(*, select_folder: bool, multiple: bool = False) -> list[str]:
-    """Run a native Linux file/folder dialog via zenity or kdialog."""
+    """Run a native file/folder dialog on Linux, macOS, or Windows (tkinter fallback)."""
+    import sys
+
+    if sys.platform == "darwin":
+        osascript = shutil.which("osascript")
+        if osascript:
+            if select_folder:
+                script = 'POSIX path of (choose folder with prompt "Select folder")'
+            elif multiple:
+                script = (
+                    'set f to choose file with prompt "Select video / audio files" '
+                    'with multiple selections allowed\n'
+                    'set out to ""\n'
+                    'repeat with p in f\n'
+                    '  set out to out & POSIX path of p & linefeed\n'
+                    'end repeat\n'
+                    'return out'
+                )
+            else:
+                script = 'POSIX path of (choose file with prompt "Select video / audio file")'
+            res = subprocess.run(
+                [osascript, "-e", script], capture_output=True, text=True, check=False
+            )
+            if res.returncode == 0 and res.stdout.strip():
+                return [line.strip() for line in res.stdout.splitlines() if line.strip()]
+            return []
+
+    if sys.platform == "win32":
+        powershell = shutil.which("powershell") or shutil.which("pwsh")
+        if powershell:
+            if select_folder:
+                ps = (
+                    "Add-Type -AssemblyName System.Windows.Forms;"
+                    "$d = New-Object System.Windows.Forms.FolderBrowserDialog;"
+                    "if ($d.ShowDialog() -eq 'OK') { Write-Output $d.SelectedPath }"
+                )
+            else:
+                multi_flag = "$true" if multiple else "$false"
+                ps = (
+                    "Add-Type -AssemblyName System.Windows.Forms;"
+                    "$d = New-Object System.Windows.Forms.OpenFileDialog;"
+                    f"$d.Multiselect = {multi_flag};"
+                    "$d.Filter = 'Media|*.mp4;*.mov;*.mkv;*.webm;*.m4v;*.avi;*.mts;"
+                    "*.wav;*.mp3;*.m4a;*.flac|All|*.*';"
+                    "if ($d.ShowDialog() -eq 'OK') "
+                    "{ $d.FileNames | ForEach-Object { Write-Output $_ } }"
+                )
+            res = subprocess.run(
+                [powershell, "-NoProfile", "-Command", ps],
+                capture_output=True, text=True, check=False,
+            )
+            if res.returncode == 0 and res.stdout.strip():
+                return [line.strip() for line in res.stdout.splitlines() if line.strip()]
+            return []
+
     zenity = shutil.which("zenity")
     if zenity:
         cmd = [zenity, "--file-selection"]
@@ -140,7 +195,27 @@ def _pick_native_paths(*, select_folder: bool, multiple: bool = False) -> list[s
         res = subprocess.run(cmd, capture_output=True, text=True, check=False)
         if res.returncode == 0 and res.stdout.strip():
             return [line.strip() for line in res.stdout.splitlines() if line.strip()]
-    return []
+        return []
+
+    try:
+        import tkinter as tk
+        from tkinter import filedialog
+
+        root = tk.Tk()
+        root.withdraw()
+        try:
+            if select_folder:
+                picked = filedialog.askdirectory(title="Select folder")
+                return [picked] if picked else []
+            if multiple:
+                picked_list = filedialog.askopenfilenames(title="Select video / audio files")
+                return list(picked_list) if picked_list else []
+            picked = filedialog.askopenfilename(title="Select video / audio file")
+            return [picked] if picked else []
+        finally:
+            root.destroy()
+    except Exception:
+        return []
 
 
 def _format_setting_value(value: Any) -> str:
@@ -153,8 +228,11 @@ def _format_setting_value(value: Any) -> str:
 
 def _parse_setting_value(raw: str, current: Any) -> Any:
     text = raw.strip()
-    if current is None and text == "":
-        return None
+    if current is None:
+        if text == "" or text.lower() in {"none", "null"}:
+            return None
+        parsed = yaml.safe_load(text)
+        return parsed
     if isinstance(current, bool):
         return text.lower() in {"1", "true", "yes", "on", "да"}
     if isinstance(current, int):
@@ -164,9 +242,11 @@ def _parse_setting_value(raw: str, current: Any) -> Any:
     if isinstance(current, (list, dict)):
         if not text:
             return [] if isinstance(current, list) else {}
-        return yaml.safe_load(text)
-    if text == "" and current is None:
-        return None
+        parsed = yaml.safe_load(text)
+        expected = list if isinstance(current, list) else dict
+        if not isinstance(parsed, expected):
+            raise ValueError(f"expected {expected.__name__}")
+        return parsed
     return text
 
 
@@ -179,6 +259,9 @@ class StudioController:
         window: Any,
         prefs_path: Path | None = None,
     ) -> None:
+        from studio.core.logging_setup import configure_file_logging
+
+        configure_file_logging()
         self.ui = ui_module
         self.window = window
         self._prefs_path = prefs_path
@@ -188,6 +271,7 @@ class StudioController:
         self._repo_root = Path(__file__).resolve().parents[2]
         self._pending_jobs = 0
         self._stage_started_at: float | None = None
+        self._log_buffer: deque[str] = deque(maxlen=500)
         self._last_error_lines: list[str] = []
 
         # Active project / batch queue state
@@ -207,6 +291,9 @@ class StudioController:
         self._all_settings_defaults = Settings()
         self._project_settings = Settings()
         self._edited_settings: dict[str, Any] = {}
+        self._setting_errors: dict[str, str] = {}
+        self._busy_module: str | None = None
+        self._fetch_dest: Path | None = None
         self._discovery: DiscoveryReport | None = None
 
         # Apply persisted UI preferences
@@ -229,11 +316,13 @@ class StudioController:
         )
         self.window.choose_folder = lambda: self._open_dialog(select_folder=True, multiple=False)
         self.window.apply_manual_path = self._apply_manual_path
+        self.window.fetch_youtube = self._fetch_youtube
         self.window.remove_queue_item = self._remove_queue_item
         self.window.clear_queue = self._clear_queue
         self.window.refresh_summary = self._update_summary
         self.window.start_processing = self._start_processing
         self.window.cancel_processing = self._cancel_processing
+        self.window.toggle_log_newest_first = self._toggle_log_newest_first
         self.window.reset_to_wizard = self._reset_to_wizard
         self.window.open_export_folder = self._open_export_folder
         self.window.rescan_llm = self._rescan_llm_async
@@ -241,8 +330,10 @@ class StudioController:
         self.window.select_gguf = self._select_gguf
         self.window.save_custom_llm = self._save_custom_llm
         self.window.install_model = self._install_model
+        self.window.install_module = self._install_module
         self.window.filter_settings = self._filter_settings
         self.window.update_setting_bool = self._update_setting_bool
+        self.window.update_setting_choice = self._update_setting_choice
         self.window.update_setting_text = self._update_setting_text
         self.window.save_all_settings = self._save_all_settings
         self.window.reset_all_settings = self._reset_all_settings
@@ -252,6 +343,16 @@ class StudioController:
         self.window.preview_add_track = self._preview_add_track
         self.window.preview_rename_track = self._preview_rename_track
         self.window.preview_reset_order = self._preview_reset_order
+        self.window.toggle_cut_accepted = self._toggle_cut_accepted
+        self.window.preview_cut_audio = self._preview_cut_audio
+        self.window.build_proxy_preview = self._build_proxy_preview
+        self.window.update_track = self._update_track
+        self.window.update_speaker_camera = self._update_speaker_camera
+        self.window.auto_bind_cameras = self._auto_bind_cameras
+        self.window.run_autotune = self._run_autotune
+        self.window.apply_tuning = self._apply_tuning
+        self.window.open_subtitle_editor = self._open_subtitle_editor
+        self.window.run_doctor = self._run_doctor
 
         # Initial lightweight discovery in background so startup stays instant
         atexit.register(self.cleanup)
@@ -275,6 +376,7 @@ class StudioController:
                 setattr(i18n, key, value)
         self._sync_queue_model()
         self._refresh_enhance_availability()
+        self._refresh_modules_panel()
         self._render_preview_timeline()
         self._update_summary()
 
@@ -350,8 +452,9 @@ class StudioController:
             elif kind == "discovery":
                 self._apply_discovery_report(payload)
             elif kind == "log":
-                cur = str(self.window.work_log)
-                self.window.work_log = (cur + payload)[-16000:]
+                for line in str(payload).splitlines():
+                    self._log_buffer.append(line)
+                self._sync_work_log()
                 for line in str(payload).splitlines():
                     stripped = line.strip()
                     if stripped:
@@ -491,6 +594,7 @@ class StudioController:
         self.source = None
         self._sync_queue_model()
         self._refresh_enhance_availability()
+        self._refresh_modules_panel()
         self._render_preview_timeline()
         self._update_summary()
 
@@ -593,6 +697,7 @@ class StudioController:
         ]
         self.window.system_checks = slint.ListModel(checks)
         self._refresh_llm_summary_label()
+        self._refresh_modules_panel()
         self._refresh_models_catalog()
 
     def _select_endpoint(self, base_url: str, model_name: str) -> None:
@@ -664,6 +769,88 @@ class StudioController:
             return {"llm": llm_patch}
         return {}
 
+    def _refresh_modules_panel(self) -> None:
+        from studio.modules.manager import ModuleManager, module_names
+        from studio.stages import sync_separation
+
+        manager = ModuleManager()
+        i18n = self.window.I18n
+        meta = {
+            "vision": (str(i18n.mod_vision_title), str(i18n.mod_vision_desc)),
+            "diarization": (str(i18n.mod_diarization_title), str(i18n.mod_diarization_desc)),
+            "youtube": (str(i18n.mod_youtube_title), str(i18n.mod_youtube_desc)),
+            "separator": (str(i18n.mod_separator_title), str(i18n.mod_separator_desc)),
+        }
+        rows = []
+        for name in module_names():
+            title, desc = meta.get(name, (name, ""))
+            is_inst = manager.installed(name)
+            if name == "separator" and not is_inst:
+                is_inst = sync_separation.is_available(self._repo_root)
+            rows.append(
+                self.ui.ModuleRow(
+                    name=name,
+                    title=title,
+                    description=desc,
+                    installed=is_inst,
+                    busy=(self._busy_module == name),
+                )
+            )
+        self.window.modules = slint.ListModel(rows)
+
+    def _install_module(self, module_name: str) -> None:
+        if self._proc is not None:
+            return
+        self._busy_module = module_name
+        self._refresh_modules_panel()
+        self._log_buffer.clear()
+        self.window.work_log = ""
+        self.window.progress = 0.0
+        self.window.progress_label = f"Installing module {module_name}…"
+        self.window.is_running = True
+        self.window.active_nav = 1
+        cmd = python_command("studio.cli.main", ["modules", "install", module_name, "--events"])
+        self._launch_subprocess(cmd, kind="module")
+
+    def _toggle_log_newest_first(self, newest_first: bool) -> None:
+        self.window.log_newest_first = bool(newest_first)
+        self._sync_work_log()
+
+    def _sync_work_log(self) -> None:
+        lines = (
+            list(reversed(self._log_buffer))
+            if bool(self.window.log_newest_first)
+            else list(self._log_buffer)
+        )
+        self.window.work_log = "\n".join(lines)
+
+    def _fetch_youtube(self, raw_url: str) -> None:
+        url = raw_url.strip()
+        is_en = self.prefs.get("lang") == "en"
+        if not (url.startswith("http://") or url.startswith("https://")):
+            self.window.status_hint = (
+                "Enter a valid http(s) YouTube URL."
+                if is_en
+                else "Укажите корректный http(s) URL YouTube."
+            )
+            return
+        if self._proc is not None:
+            return
+        self.window.status_hint = ""
+        dest = (
+            Path.home() / "Videos" / "BormoStudio" / f"yt-{uuid.uuid4().hex[:8]}"
+        )
+        dest.mkdir(parents=True, exist_ok=True)
+        self._fetch_dest = dest
+        self._log_buffer.clear()
+        self._sync_work_log()
+        self.window.progress = 0.0
+        self.window.progress_label = f"Fetching {url}…"
+        self.window.is_running = True
+        self.window.active_nav = 1
+        cmd = python_command("studio.cli.main", ["fetch", url, str(dest), "--json"])
+        self._launch_subprocess(cmd, kind="fetch")
+
     def _refresh_models_catalog(self) -> None:
         from studio.modules.catalog import CATALOG
         from studio.modules.models import ModelManager
@@ -714,6 +901,7 @@ class StudioController:
             enhance_mode = "off"
         self.window.sync_enhance = enhance_mode
         self.window.sync_pause_duck = bool(s.sync.pause_duck_enabled)
+        self.window.sync_ambience = bool(s.sync.ambience)
         self.window.sync_roughcut = bool(s.roughcut.enabled)
         self.window.sync_roughcut_llm = bool(s.roughcut.llm)
         self.window.sync_speakers = str(s.speakers.method or "auto")
@@ -725,6 +913,8 @@ class StudioController:
         self.window.sync_review = bool(s.program.enabled)
         height = int(s.program.max_height or 720)
         self.window.sync_review_height = height if height in {360, 540, 720, 1080} else 720
+        self._load_review_cuts(work_dir)
+        self._load_tracks_and_cameras(work_dir)
 
     def _get_setting_value(self, dotted_key: str) -> Any:
         if dotted_key in self._edited_settings:
@@ -755,8 +945,24 @@ class StudioController:
                         or q in sec.title.lower()
                     ):
                         continue
+                    default_val = getattr(sec_obj, item.key)
                     val = self._get_setting_value(dotted)
-                    is_bool = isinstance(getattr(sec_obj, item.key), bool)
+                    choices: list[str] = []
+                    range_hint = ""
+                    if isinstance(default_val, bool):
+                        kind = "bool"
+                    elif dotted in CHOICES:
+                        kind = "choice"
+                        choices = list(CHOICES[dotted])
+                    elif isinstance(default_val, (int, float)):
+                        kind = "number"
+                        if dotted in RANGES:
+                            lo, hi = RANGES[dotted]
+                            range_hint = f"[{lo} .. {hi}]"
+                    else:
+                        kind = "text"
+                        if dotted in LIST_CHOICES:
+                            range_hint = ", ".join(LIST_CHOICES[dotted])
                     rows.append(
                         self.ui.SettingRow(
                             key=dotted,
@@ -764,9 +970,12 @@ class StudioController:
                             group=grp.title,
                             label=item.label,
                             help=item.help,
-                            kind="bool" if is_bool else "text",
-                            bool_val=bool(val) if is_bool else False,
-                            text_val="" if is_bool else _format_setting_value(val),
+                            kind=kind,
+                            bool_val=bool(val) if kind == "bool" else False,
+                            text_val="" if kind == "bool" else _format_setting_value(val),
+                            choices=slint.ListModel(choices),
+                            range_hint=range_hint,
+                            error_msg=self._setting_errors.get(dotted, ""),
                             dirty=(dotted in self._edited_settings),
                         )
                     )
@@ -774,16 +983,36 @@ class StudioController:
 
     def _update_setting_bool(self, key: str, value: bool) -> None:
         self._edited_settings[key] = bool(value)
+        self._setting_errors.pop(key, None)
         self.window.settings_status = f"Modified: {len(self._edited_settings)}"
+
+    def _update_setting_choice(self, key: str, value: str) -> None:
+        self._edited_settings[key] = str(value)
+        self._setting_errors.pop(key, None)
+        self.window.settings_status = f"Modified: {len(self._edited_settings)}"
+        self._filter_settings(
+            str(self.window.active_settings_section), str(self.window.settings_filter)
+        )
 
     def _update_setting_text(self, key: str, raw: str) -> None:
         sec_name, field_name = key.split(".", 1)
         current = getattr(getattr(self._project_settings, sec_name), field_name)
         try:
-            self._edited_settings[key] = _parse_setting_value(raw, current)
+            parsed = _parse_setting_value(raw, current)
+            if key in RANGES and isinstance(parsed, (int, float)):
+                lo, hi = RANGES[key]
+                if not (lo <= float(parsed) <= hi):
+                    raise ValueError(f"must be in [{lo}, {hi}]")
+            self._edited_settings[key] = parsed
+            self._setting_errors.pop(key, None)
             self.window.settings_status = f"Modified: {len(self._edited_settings)}"
         except (ValueError, yaml.YAMLError) as exc:
-            self.window.settings_status = f"{key}: {exc}"
+            msg = f"{key}: {exc}"
+            self._setting_errors[key] = msg
+            self.window.settings_status = msg
+        self._filter_settings(
+            str(self.window.active_settings_section), str(self.window.settings_filter)
+        )
 
     def _save_all_settings(self) -> None:
         if not self._edited_settings:
@@ -798,9 +1027,17 @@ class StudioController:
             overlay.setdefault(sec_name, {})[field_name] = value
         try:
             save_settings(self.source / "_studio", overlay)
-        except (ValueError, OSError) as exc:
-            self.window.settings_status = str(exc)
+        except (SettingsError, ValueError, OSError) as exc:
+            msg = str(exc)
+            for dotted in self._edited_settings:
+                if dotted in msg:
+                    self._setting_errors[dotted] = msg
+            self.window.settings_status = msg
+            self._filter_settings(
+                str(self.window.active_settings_section), str(self.window.settings_filter)
+            )
             return
+        self._setting_errors.clear()
         self._load_project_settings(self.source / "_studio")
         self._filter_settings(
             str(self.window.active_settings_section), str(self.window.settings_filter)
@@ -809,6 +1046,7 @@ class StudioController:
 
     def _reset_all_settings(self) -> None:
         self._edited_settings.clear()
+        self._setting_errors.clear()
         self._filter_settings(
             str(self.window.active_settings_section), str(self.window.settings_filter)
         )
@@ -864,6 +1102,7 @@ class StudioController:
                     "mode": str(self.window.sync_mode),
                     "voice_enhance": str(self.window.sync_enhance),
                     "pause_duck_enabled": bool(self.window.sync_pause_duck),
+                    "ambience": bool(self.window.sync_ambience),
                 },
                 "roughcut": {
                     "enabled": bool(self.window.sync_roughcut),
@@ -912,12 +1151,14 @@ class StudioController:
             self.window.summary_text = (
                 f"Folder: {src}\n"
                 f"Language: {self.window.language}\n"
-                f"Sync: {self.window.sync_mode} · Voice: {self.window.sync_enhance}\n"
+                f"Sync: {self.window.sync_mode} · Voice: {self.window.sync_enhance}"
+                f"{' · Ambience' if bool(self.window.sync_ambience) else ''}\n"
                 f"Speakers: {self.window.sync_speakers}"
                 if is_en
                 else f"Папка: {src}\n"
                 f"Язык речи: {self.window.language}\n"
-                f"Синхронизация: {self.window.sync_mode} · Звук: {self.window.sync_enhance}\n"
+                f"Синхронизация: {self.window.sync_mode} · Звук: {self.window.sync_enhance}"
+                f"{' · Эмбиент' if bool(self.window.sync_ambience) else ''}\n"
                 f"Спикеры: {self.window.sync_speakers}"
             )
 
@@ -945,6 +1186,7 @@ class StudioController:
         self._batch_results.clear()
         self._active_batch_idx = 0
         self.window.status_hint = ""
+        self._log_buffer.clear()
         self.window.work_log = ""
         self.window.progress = 0.0
         try:
@@ -1024,6 +1266,7 @@ class StudioController:
     def _install_model(self, model_name: str) -> None:
         if self._proc is not None:
             return
+        self._log_buffer.clear()
         self.window.work_log = ""
         self.window.progress = 0.0
         self.window.progress_label = f"Downloading {model_name}…"
@@ -1403,6 +1646,56 @@ class StudioController:
             if code == 0:
                 self.window.active_nav = 3
             return
+        if kind == "module":
+            self.window.is_running = False
+            self.window.progress = 1.0 if code == 0 else 0.0
+            self._busy_module = None
+            self._refresh_modules_panel()
+            self._refresh_enhance_availability()
+            if code == 0:
+                self.window.active_nav = 3
+            return
+        if kind == "fetch":
+            self.window.is_running = False
+            self.window.progress = 1.0 if code == 0 else 0.0
+            dest = self._fetch_dest
+            self._fetch_dest = None
+            if code == 0 and dest is not None and dest.exists():
+                self.window.youtube_url_input = ""
+                self._apply_manual_path(str(dest))
+                self.window.active_nav = 0
+                self.window.wizard_step = 1
+            elif code != 0:
+                self.window.status_hint = f"YouTube download failed (exit {code})"
+            return
+        if kind == "preview":
+            self.window.is_running = False
+            self.window.progress = 1.0 if code == 0 else 0.0
+            if code == 0 and self.source is not None:
+                preview_dir = self.source / "_studio" / "preview"
+                mp4s = sorted(preview_dir.glob("*.mp4")) if preview_dir.is_dir() else []
+                if mp4s:
+                    self._open_path_cross_platform(mp4s[-1])
+            return
+        if kind == "cameras":
+            self.window.is_running = False
+            self.window.progress = 1.0 if code == 0 else 0.0
+            if code == 0 and self.source is not None:
+                self._load_tracks_and_cameras(self.source / "_studio")
+            return
+        if kind == "tune":
+            self.window.is_running = False
+            self.window.progress = 1.0 if code == 0 else 0.0
+            if code == 0 and self.source is not None:
+                self._load_tuning_summary(self.source / "_studio")
+            self.window.active_nav = 5
+            return
+        if kind == "doctor":
+            self.window.is_running = False
+            self.window.progress = 1.0 if code == 0 else 0.0
+            self.window.doctor_summary = "\n".join(self._log_buffer)
+            self.window.active_nav = 5
+            return
 
         if 0 <= self._active_batch_idx < len(self.batch_queue):
             entry = self.batch_queue[self._active_batch_idx]
@@ -1421,7 +1714,241 @@ class StudioController:
         self.window.progress = 1.0
         self.window.result_text = "\n\n".join(self._batch_results) or "Done."
         self.window.has_result = True
+        if self.source is not None:
+            self._load_review_cuts(self.source / "_studio")
+            self._load_tracks_and_cameras(self.source / "_studio")
         self.window.active_nav = 2
+
+    # ------------------------------------------------------------------
+    # Rough-cut Review, Recorder Tracks, Speaker Cameras & Quick Tools
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _open_path_cross_platform(target: Path) -> None:
+        import sys
+
+        if sys.platform == "win32":
+            os.startfile(str(target))  # type: ignore[attr-defined]
+            return
+        opener = shutil.which("open") if sys.platform == "darwin" else shutil.which("xdg-open")
+        if opener:
+            subprocess.Popen([opener, str(target)])
+
+    def _load_review_cuts(self, studio_dir: Path) -> None:
+        edit_file = studio_dir / "stages" / "roughcut" / "edit.json"
+        if not edit_file.is_file():
+            self.window.cuts = slint.ListModel([])
+            return
+        try:
+            data = json.loads(edit_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            self.window.cuts = slint.ListModel([])
+            return
+        rows = []
+        for item in data.get("cuts") or []:
+            if not isinstance(item, dict):
+                continue
+            start = float(item.get("start", 0.0))
+            end = float(item.get("end", 0.0))
+            conf = item.get("confidence")
+            conf_label = f"{float(conf):.2f}" if isinstance(conf, (int, float)) else ""
+            rows.append(
+                self.ui.CutRow(
+                    cut_id=str(item.get("id", "")),
+                    span_label=(
+                        f"{format_duration_short(start) or '0:00'}–"
+                        f"{format_duration_short(end) or '0:00'}"
+                    ),
+                    reason=str(item.get("reason", "")),
+                    confidence_label=conf_label,
+                    note=str(item.get("note") or ""),
+                    accepted=bool(item.get("accepted", False)),
+                )
+            )
+        self.window.cuts = slint.ListModel(rows)
+
+    def _toggle_cut_accepted(self, cut_id: str, accepted: bool) -> None:
+        from studio.stages.roughcut import review_cut
+
+        if self.source is None:
+            return
+        project_path = self.source / "_studio" / "project.json"
+        if not project_path.is_file():
+            return
+        project = Project.load(project_path)
+        review_cut(project, str(cut_id), accepted=bool(accepted))
+        self._load_review_cuts(self.source / "_studio")
+
+    def _preview_cut_audio(self, cut_id: str) -> None:
+        from studio.core.preview import render_preview
+
+        if self.source is None:
+            return
+        studio_dir = self.source / "_studio"
+        project_path = studio_dir / "project.json"
+        edit_file = studio_dir / "stages" / "roughcut" / "edit.json"
+        if not project_path.is_file() or not edit_file.is_file():
+            return
+        data = json.loads(edit_file.read_text(encoding="utf-8"))
+        cut = next((c for c in data.get("cuts", []) if str(c.get("id")) == str(cut_id)), None)
+        if cut is None:
+            return
+        start, end = float(cut["start"]), float(cut["end"])
+        ranges = [(max(0.0, start - 1.5), start), (end, end + 1.5)]
+        ranges = [(a, b) for a, b in ranges if b > a] or [(start, end)]
+        out_dir = studio_dir / "preview"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        out_wav = out_dir / f"cut-{cut_id}.wav"
+        project = Project.load(project_path)
+        wav_path, _kind = render_preview(project, ranges, out_wav)
+        self._open_path_cross_platform(wav_path)
+
+    def _build_proxy_preview(self) -> None:
+        if self.source is None or self._proc is not None:
+            return
+        self._log_buffer.clear()
+        self._sync_work_log()
+        self.window.progress = 0.0
+        self.window.progress_label = "Building proxy preview…"
+        self.window.is_running = True
+        self.window.active_nav = 1
+        cmd = python_command("studio.cli.main", ["preview", str(self.source)])
+        self._launch_subprocess(cmd, kind="preview")
+
+    def _load_tracks_and_cameras(self, studio_dir: Path) -> None:
+        project_path = studio_dir / "project.json"
+        if not project_path.is_file():
+            self.window.recorder_tracks = slint.ListModel([])
+            self.window.speaker_cameras = slint.ListModel([])
+            return
+        try:
+            project = Project.load(project_path)
+        except (OSError, ValueError):
+            self.window.recorder_tracks = slint.ListModel([])
+            self.window.speaker_cameras = slint.ListModel([])
+            return
+        track_rows = [
+            self.ui.TrackRow(
+                asset_id=t.asset_id,
+                channels_label=",".join(str(ch) for ch in t.channels),
+                speaker=str(t.speaker or ""),
+                enabled=bool(t.enabled),
+            )
+            for t in project.recorder_tracks
+        ]
+        cam_rows = [
+            self.ui.SpeakerCamRow(speaker=str(sp), camera=str(cam))
+            for sp, cam in sorted(project.speaker_cameras.items())
+        ]
+        self.window.recorder_tracks = slint.ListModel(track_rows)
+        self.window.speaker_cameras = slint.ListModel(cam_rows)
+
+    def _update_track(
+        self, asset_id: str, channels_label: str, speaker: str, enabled: bool
+    ) -> None:
+        from studio.core.recorder_tracks import set_track
+
+        if self.source is None:
+            return
+        project_path = self.source / "_studio" / "project.json"
+        if not project_path.is_file():
+            return
+        channels = tuple(int(part.strip()) for part in channels_label.split(",") if part.strip())
+        project = Project.load(project_path)
+        set_track(project, str(asset_id), channels, speaker=str(speaker), enabled=bool(enabled))
+        project.save(project_path)
+        self._load_tracks_and_cameras(self.source / "_studio")
+
+    def _update_speaker_camera(self, speaker: str, camera: str) -> None:
+        if self.source is None:
+            return
+        project_path = self.source / "_studio" / "project.json"
+        if not project_path.is_file():
+            return
+        project = Project.load(project_path)
+        cam = camera.strip()
+        if cam:
+            project.speaker_cameras[str(speaker)] = cam
+        else:
+            project.speaker_cameras.pop(str(speaker), None)
+        project.save(project_path)
+        self._load_tracks_and_cameras(self.source / "_studio")
+
+    def _auto_bind_cameras(self) -> None:
+        if self.source is None or self._proc is not None:
+            return
+        self._log_buffer.clear()
+        self._sync_work_log()
+        self.window.progress = 0.0
+        self.window.progress_label = "Auto-binding speaker cameras…"
+        self.window.is_running = True
+        self.window.active_nav = 1
+        cmd = python_command("studio.cli.main", ["cameras", str(self.source), "--auto"])
+        self._launch_subprocess(cmd, kind="cameras")
+
+    def _run_autotune(self) -> None:
+        if self.source is None or self._proc is not None:
+            return
+        self._log_buffer.clear()
+        self._sync_work_log()
+        self.window.progress = 0.0
+        self.window.progress_label = "Running auto-tune…"
+        self.window.is_running = True
+        self.window.active_nav = 1
+        cmd = python_command("studio.cli.main", ["tune", str(self.source)])
+        self._launch_subprocess(cmd, kind="tune")
+
+    def _load_tuning_summary(self, studio_dir: Path) -> None:
+        tuning_path = studio_dir / "tuning.json"
+        if not tuning_path.is_file():
+            self.window.has_tuning_result = False
+            self.window.tuning_summary = ""
+            return
+        try:
+            data = json.loads(tuning_path.read_text(encoding="utf-8"))
+            self.window.tuning_summary = json.dumps(data, ensure_ascii=False, indent=2)
+            self.window.has_tuning_result = True
+        except (OSError, ValueError):
+            self.window.has_tuning_result = False
+
+    def _apply_tuning(self) -> None:
+        if self.source is None:
+            return
+        studio_dir = self.source / "_studio"
+        tuning_path = studio_dir / "tuning.json"
+        if not tuning_path.is_file():
+            return
+        data = json.loads(tuning_path.read_text(encoding="utf-8"))
+        overlay = data.get("settings") or data.get("recommended") or {}
+        if isinstance(overlay, dict) and overlay:
+            save_settings(studio_dir, overlay)
+            self._load_project_settings(studio_dir)
+            self.window.tuning_summary = "✓ Applied tuning to _studio/settings.yaml"
+
+    def _open_subtitle_editor(self) -> None:
+        import sys
+        import webbrowser
+
+        editor = self._repo_root / "studio" / "resources" / "subtitle_editor" / "subtitles.html"
+        if not editor.is_file() and getattr(sys, "frozen", False):
+            meipass = getattr(sys, "_MEIPASS", None)
+            if meipass:
+                editor = (
+                    Path(meipass) / "studio" / "resources" / "subtitle_editor" / "subtitles.html"
+                )
+        if editor.is_file():
+            webbrowser.open(editor.as_uri())
+
+    def _run_doctor(self) -> None:
+        if self._proc is not None:
+            return
+        self._log_buffer.clear()
+        self._sync_work_log()
+        self.window.progress = 0.0
+        self.window.progress_label = "Running diagnostics…"
+        self.window.is_running = True
+        cmd = python_command("studio.cli.main", ["doctor"])
+        self._launch_subprocess(cmd, kind="doctor")
 
     def _summarize_project(self, workspace: Path, code: int) -> str:
         if code != 0:
@@ -1430,11 +1957,75 @@ class StudioController:
                 lines.append("")
                 lines.extend(self._last_error_lines[-8:])
             return "\n".join(lines)
-        path = workspace / "_studio" / "project.json"
+        studio_dir = workspace / "_studio"
+        path = studio_dir / "project.json"
         if not path.is_file():
             return f"✓ {workspace}"
         project = Project.load(path)
-        lines = [f"✓ {project.source_dir}"]
+        issues: list[str] = []
+
+        report_path = studio_dir / "report.json"
+        if report_path.is_file():
+            try:
+                report = json.loads(report_path.read_text(encoding="utf-8"))
+                if isinstance(report, dict):
+                    for item in report.get("review") or []:
+                        if isinstance(item, dict):
+                            name = (
+                                item.get("camera")
+                                or item.get("asset")
+                                or item.get("name")
+                                or "?"
+                            )
+                            status = item.get("status") or item.get("reason") or "review"
+                            issues.append(f"  • {name}: {status}")
+                        elif item:
+                            issues.append(f"  • {item}")
+                    for key in ("blocked", "failures", "warnings"):
+                        val = report.get(key)
+                        if isinstance(val, list):
+                            for item in val:
+                                issues.append(f"  • [{key}] {item}")
+                        elif val:
+                            issues.append(f"  • [{key}] {val}")
+            except (OSError, ValueError):
+                pass
+
+        verify_path = studio_dir / "stages" / "sync" / "verify.json"
+        if verify_path.is_file():
+            try:
+                verify = json.loads(verify_path.read_text(encoding="utf-8"))
+                clips = (
+                    verify
+                    if isinstance(verify, list)
+                    else (verify.get("clips") or verify.get("cameras") or [])
+                )
+                if isinstance(clips, list):
+                    for clip in clips:
+                        if not isinstance(clip, dict):
+                            continue
+                        status = str(clip.get("status") or "").lower()
+                        if status in {"fail", "failed", "inconclusive", "error", "warning", "warn"}:
+                            name = (
+                                clip.get("name")
+                                or clip.get("camera")
+                                or clip.get("asset_id")
+                                or "?"
+                            )
+                            shift_ms = clip.get("shift_ms")
+                            if shift_ms is None and clip.get("residual_s") is not None:
+                                shift_ms = float(clip["residual_s"]) * 1000.0
+                            shift_txt = (
+                                f" ({shift_ms:+.1f} ms)"
+                                if isinstance(shift_ms, (int, float))
+                                else ""
+                            )
+                            issues.append(f"  • {name}: {status}{shift_txt}")
+            except (OSError, ValueError):
+                pass
+
+        icon = "⚠" if issues else "✓"
+        lines = [f"{icon} {project.source_dir}"]
         names = {
             ".fcpxml": "Final Cut Pro",
             ".xml": "Premiere Pro / DaVinci Resolve",
@@ -1446,21 +2037,44 @@ class StudioController:
         reels = [p for p in project.outputs.get("reel_render", []) if p.suffix == ".mp4"]
         if reels:
             lines.append(f"  Clips: {len(reels)} in {reels[0].parent}")
+        if issues:
+            lines.append("  Review / Sync warnings:")
+            lines.extend(issues)
         return "\n".join(lines)
 
     def _open_export_folder(self) -> None:
+        import sys
+
         if self.source is None:
             return
-        folder = self.source / "_studio" / "export"
-        target = folder if folder.exists() else self.source
-        opener = shutil.which("xdg-open")
+        studio_dir = self.source / "_studio"
+        if getattr(self, "workflow", "") == "clips":
+            reels_dir = studio_dir / "stages" / "reel_render"
+            fallback = studio_dir if studio_dir.exists() else self.source
+            target = reels_dir if reels_dir.exists() else fallback
+        else:
+            export_dir = studio_dir / "export"
+            target = export_dir if export_dir.exists() else self.source
+        if sys.platform == "win32":
+            os.startfile(str(target))  # type: ignore[attr-defined]
+            return
+        if sys.platform == "darwin":
+            opener = shutil.which("open")
+        else:
+            opener = shutil.which("xdg-open")
         if opener:
             subprocess.Popen([opener, str(target)])
 
 
 def load_slint_ui() -> tuple[Any, Any]:
     """Compile and instantiate the Slint StudioWindow without running the event loop."""
+    import sys
+
     ui_path = Path(__file__).resolve().parent / "ui" / "app.slint"
+    if not ui_path.is_file() and getattr(sys, "frozen", False):
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            ui_path = Path(meipass) / "studio" / "slint_gui" / "ui" / "app.slint"
     ui_module = slint.load_file(ui_path)
     window = ui_module.StudioWindow()
     return ui_module, window

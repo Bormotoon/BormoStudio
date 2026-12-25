@@ -9,7 +9,11 @@ from typing import Any
 
 from platformdirs import user_config_dir
 
-PREFS_PATH = Path(user_config_dir("BormoStudio")) / "ui_prefs.json"
+from studio.core.names import APP
+
+PREFS_PATH = Path(user_config_dir(APP)) / "ui_prefs.json"
+_LEGACY_PREFS_APP = "BormoStudio"
+LEGACY_PREFS_PATH = Path(user_config_dir(_LEGACY_PREFS_APP)) / "ui_prefs.json"
 
 DEFAULT_PREFS: dict[str, Any] = {
     "lang": "ru",
@@ -25,14 +29,23 @@ DEFAULT_PREFS: dict[str, Any] = {
 }
 
 
-def load_ui_prefs(path: Path | None = None) -> dict[str, Any]:
+def load_ui_prefs(path: Path | None = None, *, legacy_path: Path | None = None) -> dict[str, Any]:
     target = path or PREFS_PATH
+    fallback = legacy_path if legacy_path is not None else (LEGACY_PREFS_PATH if path is None else None)
     data = dict(DEFAULT_PREFS)
     if target.is_file():
         try:
             raw = json.loads(target.read_text(encoding="utf-8"))
             if isinstance(raw, dict):
                 data.update(raw)
+        except (OSError, ValueError):
+            pass
+    elif fallback is not None and fallback.is_file():
+        try:
+            raw = json.loads(fallback.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                data.update(raw)
+                save_ui_prefs(data, target)
         except (OSError, ValueError):
             pass
     return data
@@ -218,6 +231,40 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "help_c2_body": "Переключитесь в «Продвинутый» режим → «Модели и LLM». Приложение само найдёт ваш llama-server, модели в /opt/llamacpp/models (например Gemma 4) и запущенные API-серверы. Выберите нужную модель в один клик — она автоматически пропишется для нарезки, вычитки и чернового монтажа.",
         "help_c3_title": "Базовый vs Продвинутый режим",
         "help_c3_body": "В Базовом режиме скрыто всё лишнее — только чистый 4-шаговый мастер.\nВ Продвинутом режиме открывается боковое меню с полным доступом ко всем 100+ параметрам движка, управлению моделями и диагностике.",
+        "sw_ambience": "Извлечь чистый эмбиент камеры",
+        "yt_url_label": "Или скачать с YouTube (URL):",
+        "yt_url_placeholder": "https://www.youtube.com/watch?v=…",
+        "btn_yt_fetch": "Скачать",
+        "log_newest_first": "Свежие сверху",
+        "modules_title": "Опциональные модули",
+        "modules_sub": "Изолированные окружения для трекинга лиц, диаризации, YouTube и улучшения голоса.",
+        "modules_install": "Установить",
+        "modules_installing": "Установка…",
+        "modules_installed": "Установлен",
+        "mod_vision_title": "Vision (трекинг лиц)",
+        "mod_vision_desc": "YuNet + Light-ASD для умного кадрирования 9:16 и активного спикера.",
+        "mod_diarization_title": "Diarization (Pyannote AI)",
+        "mod_diarization_desc": "Разделение спикеров по голосам и каскадная атрибуция.",
+        "mod_youtube_title": "YouTube (yt-dlp)",
+        "mod_youtube_desc": "Скачивание видео, аудио и метаданных по URL.",
+        "mod_separator_title": "Audio Separator (.sep-venv)",
+        "mod_separator_desc": "Mel-Roformer шумоподавление, де-реверберация, эмбиент и Resemble Enhance.",
+        "roughcut_review_title": "Ревью чернового монтажа",
+        "roughcut_review_empty": "Вырезок пока нет. Запустите мультикам-обработку с черновым монтажом.",
+        "btn_preview_cut": "▶ До / После",
+        "btn_proxy_preview": "Прокси-превью",
+        "tracks_title": "Дорожки рекордера",
+        "tracks_empty": "Дорожки рекордера не найдены.",
+        "tracks_speaker_placeholder": "Имя спикера…",
+        "cameras_title": "Камеры спикеров",
+        "cameras_empty": "Привязки камер не заданы.",
+        "cameras_cam_placeholder": "Камера (напр. cam_a / @wide)…",
+        "btn_auto_bind_cameras": "Автопривязка камер",
+        "tools_title": "Инструменты и диагностика",
+        "btn_autotune": "Автоподбор железа (Auto-tune)",
+        "btn_apply_tuning": "Применить рекомендации",
+        "btn_subtitle_editor": "Открыть редактор субтитров",
+        "btn_run_doctor": "Диагностика системы (Doctor)",
     },
     "en": {
         "app_subtitle": "MEDIA STUDIO",
@@ -389,6 +436,40 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "help_c2_body": "Switch to Advanced mode → Models & LLM. BormoStudio detects your llama-server binary, local GGUF models (e.g. /opt/llamacpp/models/gemma4*), and running OpenAI-compatible APIs. Click Use on any model or server to wire it across clip selection, proofreading, and rough cut.",
         "help_c3_title": "Basic vs Advanced Mode",
         "help_c3_body": "Basic mode removes all clutter — no sidebar, just a clean 4-step wizard.\nAdvanced mode unlocks the sidebar with full access to every engine parameter, LLM discovery, and diagnostics.",
+        "sw_ambience": "Extract clean camera ambience",
+        "yt_url_label": "Or download from YouTube (URL):",
+        "yt_url_placeholder": "https://www.youtube.com/watch?v=…",
+        "btn_yt_fetch": "Download",
+        "log_newest_first": "Newest first",
+        "modules_title": "Optional Modules",
+        "modules_sub": "Isolated environments for face tracking, diarization, YouTube downloads, and voice enhancement.",
+        "modules_install": "Install",
+        "modules_installing": "Installing…",
+        "modules_installed": "Installed",
+        "mod_vision_title": "Vision (face tracking)",
+        "mod_vision_desc": "YuNet + Light-ASD for smart 9:16 framing and active speaker tracking.",
+        "mod_diarization_title": "Diarization (Pyannote AI)",
+        "mod_diarization_desc": "Voice-based speaker separation and cascade attribution.",
+        "mod_youtube_title": "YouTube (yt-dlp)",
+        "mod_youtube_desc": "Download video, audio, and metadata from a URL.",
+        "mod_separator_title": "Audio Separator (.sep-venv)",
+        "mod_separator_desc": "Mel-Roformer denoise, de-reverb, room ambience, and Resemble Enhance.",
+        "roughcut_review_title": "Rough-Cut Review",
+        "roughcut_review_empty": "No cuts yet. Run multicam processing with rough cut enabled.",
+        "btn_preview_cut": "▶ Before / After",
+        "btn_proxy_preview": "Proxy Preview",
+        "tracks_title": "Recorder Tracks",
+        "tracks_empty": "No recorder tracks found.",
+        "tracks_speaker_placeholder": "Speaker name…",
+        "cameras_title": "Speaker Cameras",
+        "cameras_empty": "No speaker-camera bindings yet.",
+        "cameras_cam_placeholder": "Camera (e.g. cam_a / @wide)…",
+        "btn_auto_bind_cameras": "Auto-bind Cameras",
+        "tools_title": "Tools & Diagnostics",
+        "btn_autotune": "Auto-tune Hardware",
+        "btn_apply_tuning": "Apply Tuning",
+        "btn_subtitle_editor": "Open Subtitle Editor",
+        "btn_run_doctor": "System Diagnostics (Doctor)",
     },
 }
 
