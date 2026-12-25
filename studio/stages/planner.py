@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -166,6 +166,222 @@ def preflight_requirements(
         ]
         if required:
             issues[stage.id] = required
+    return issues
+
+
+@dataclass(frozen=True, slots=True)
+class ResourceIssue:
+    """One host resource problem detected before starting heavy stages."""
+
+    code: str
+    severity: str  # "error" or "warning"
+    stage_id: str
+    message: str
+    hint: str
+    fallback_patch: dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "code": self.code,
+            "severity": self.severity,
+            "stage_id": self.stage_id,
+            "message": self.message,
+            "hint": self.hint,
+            "has_fallback": bool(self.fallback_patch),
+        }
+
+
+def _deep_merge(base: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
+    merged = dict(base)
+    for key, value in patch.items():
+        if isinstance(value, dict) and isinstance(merged.get(key), dict):
+            merged[key] = _deep_merge(merged[key], value)
+        else:
+            merged[key] = value
+    return merged
+
+
+def apply_resource_fallbacks(
+    settings: dict[str, Any],
+    issues: Iterable[ResourceIssue],
+) -> tuple[dict[str, Any], list[str]]:
+    """Apply every ``fallback_patch`` from error ``issues``; return ``(new_settings, notes)``."""
+    updated = dict(settings)
+    notes: list[str] = []
+    for issue in issues:
+        if issue.severity != "error" or not issue.fallback_patch:
+            continue
+        updated = _deep_merge(updated, issue.fallback_patch)
+        notes.append(f"{issue.stage_id}: {issue.hint}")
+    return updated, notes
+
+
+def _stage_already_cached(stage: Stage, project: Project, settings: dict[str, Any]) -> bool:
+    manifest = _load_manifest(_manifest_path(project, stage.id))
+    if manifest is None or manifest.status != "ok":
+        return False
+    return all(
+        Path(path).exists() for path in project.outputs.get(stage.id, ())
+    )
+
+
+def preflight_resources(
+    stages: Iterable[Stage],
+    project: Project,
+    settings: dict[str, Any],
+    *,
+    budget: Any = None,
+    only: set[str] | None = None,
+    skip: set[str] | None = None,
+) -> list[ResourceIssue]:
+    """Check RAM, disk, GPU VRAM availability, and host arbiter health before running."""
+    from studio.core.arbiter import arbiter_active, read_arbiter_status
+    from studio.core.budget import current_budget
+
+    only = only or set()
+    skip = skip or set()
+    active_budget = budget or current_budget(disk_path=project.work_dir)
+    profile = active_budget.profile
+    issues: list[ResourceIssue] = []
+
+    if profile.available_ram_mb < 2048:
+        issues.append(
+            ResourceIssue(
+                code="ram_critical",
+                severity="error",
+                stage_id="system",
+                message=(
+                    f"Only {profile.available_ram_mb} MiB RAM available "
+                    f"(out of {profile.total_ram_mb} MiB)."
+                ),
+                hint="Close memory-heavy applications before starting processing.",
+            )
+        )
+    elif profile.available_ram_mb < 4096:
+        issues.append(
+            ResourceIssue(
+                code="ram_low",
+                severity="warning",
+                stage_id="system",
+                message=(
+                    f"Low available RAM: {profile.available_ram_mb / 1024:.1f} GiB free. "
+                    "Worker concurrency will be throttled to "
+                    f"{active_budget.workers_for('audio_decode')}."
+                ),
+                hint="Close unused apps for faster processing.",
+            )
+        )
+
+    if profile.disk_free_mb is not None and profile.disk_free_mb < 2048:
+        issues.append(
+            ResourceIssue(
+                code="disk_low",
+                severity="error",
+                stage_id="system",
+                message=f"Only {profile.disk_free_mb} MiB free disk space on {profile.disk_path}.",
+                hint="Free at least 2 GiB of disk space on the project drive.",
+            )
+        )
+
+    # Determine which GPU-needing stages will actually run (not skipped / not cached).
+    pending_gpu_needs: list[tuple[str, int, dict[str, Any], str]] = []
+    tr_cfg = settings.get("transcribe") or {}
+    sync_cfg = settings.get("sync") or {}
+    for stage in _topological_order(stages):
+        if stage.id in skip or (only and stage.id not in only):
+            continue
+        decision = stage.decide(project, settings)
+        # Before `scan` runs, project.assets is empty so downstream stages like
+        # `sync` may report SKIP even though they will run once files are scanned.
+        if decision.kind is DecisionKind.SKIP and (
+            project.assets
+            or stage.id != "sync"
+            or str(sync_cfg.get("mode", "auto")).lower() == "off"
+        ):
+            continue
+        if _stage_already_cached(stage, project, settings):
+            continue
+        if stage.id == "transcribe":
+            dev = str(tr_cfg.get("device", "auto")).lower()
+            if dev in {"auto", "cuda"}:
+                model_name = str(tr_cfg.get("model", "large-v3")).lower()
+                needed = 3500 if "large" in model_name else 2000
+                pending_gpu_needs.append(
+                    (
+                        "transcribe",
+                        needed,
+                        {"transcribe": {"device": "cpu", "compute_type": "int8", "batch_size": 1}},
+                        "Switch transcribe to CPU (--auto-fallback) or free GPU VRAM.",
+                    )
+                )
+        elif stage.id == "sync":
+            enhance_mode = str(sync_cfg.get("voice_enhance", "off")).lower()
+            if enhance_mode == "resemble":
+                pending_gpu_needs.append(
+                    (
+                        "sync",
+                        3000,
+                        {"sync": {"voice_enhance": "denoise_dereverb"}},
+                        "Switch voice_enhance to denoise_dereverb (--auto-fallback) "
+                        "or free GPU VRAM.",
+                    )
+                )
+            elif enhance_mode in {"denoise", "denoise_dereverb"}:
+                pending_gpu_needs.append(
+                    (
+                        "sync",
+                        2000,
+                        {"sync": {"voice_enhance": "off"}},
+                        "Disable voice_enhance (--auto-fallback) or free GPU VRAM.",
+                    )
+                )
+
+    if not pending_gpu_needs:
+        return issues
+
+    # Check optional host GPU arbiter first.
+    if arbiter_active():
+        status = read_arbiter_status()
+        if status and str(status.get("phase", "")).upper() == "ECO_BLOCKED":
+            reason = str(status.get("blocked_reason") or "ECO_BLOCKED")
+            issues.append(
+                ResourceIssue(
+                    code="arbiter_blocked",
+                    severity="error",
+                    stage_id=pending_gpu_needs[0][0],
+                    message=f"Host GPU arbiter is blocked ({reason}).",
+                    hint=(
+                        "Resolve the arbiter block or stop the service holding the GPU and "
+                        "run with BORMOFACTORY_ARBITER_ENABLED=0."
+                    ),
+                )
+            )
+            return issues
+        # Arbiter is active and ready: it will clear the GPU on lease acquisition.
+        return issues
+
+    gpu = active_budget.selected_gpu
+    if gpu is not None and gpu.vendor == "nvidia":
+        busy_procs = ", ".join(
+            f"{p.name} ({p.used_vram_mb} MiB)"
+            for p in sorted(gpu.processes, key=lambda x: -x.used_vram_mb)[:3]
+        )
+        busy_suffix = f"; occupied by: {busy_procs}" if busy_procs else ""
+        for stage_id, needed_mb, patch, hint in pending_gpu_needs:
+            if gpu.free_vram_mb < needed_mb:
+                issues.append(
+                    ResourceIssue(
+                        code="vram_busy",
+                        severity="error",
+                        stage_id=stage_id,
+                        message=(
+                            f"GPU{gpu.index} {gpu.name} has only {gpu.free_vram_mb} MiB free "
+                            f"(needs ~{needed_mb} MiB for {stage_id}){busy_suffix}."
+                        ),
+                        hint=hint,
+                        fallback_patch=patch,
+                    )
+                )
     return issues
 
 

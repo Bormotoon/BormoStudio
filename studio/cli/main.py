@@ -27,7 +27,13 @@ from studio.modules.manager import ModuleManager, module_names
 from studio.stages.base import stage_uses_llm
 from studio.stages.events import EventType, StageEvent
 from studio.stages.fetch import fetch_to_directory
-from studio.stages.planner import build_plan, fingerprint_parts, preflight_requirements
+from studio.stages.planner import (
+    apply_resource_fallbacks,
+    build_plan,
+    fingerprint_parts,
+    preflight_requirements,
+    preflight_resources,
+)
 from studio.stages.runner import StageProcessError, run_stage_process
 from studio.stages.worker import stage_registry
 
@@ -100,6 +106,7 @@ def _run_pipeline(
     stream: bool = False,
     cancel_file: Path | None = None,
     batch_session: BatchLlamaSession | None = None,
+    auto_fallback: bool = False,
 ) -> Project:
     project, project_path, settings_path = _project(source)
     settings = _settings(settings_path, overrides)
@@ -175,6 +182,61 @@ def _run_pipeline(
             raise StageProcessError(
                 f"preflight failed: {', '.join(preflight_failures)}; see report.json"
             )
+
+        resource_issues = preflight_resources(
+            registry.values(), project, settings, only=only, skip=skip
+        )
+        for res_issue in resource_issues:
+            if res_issue.severity == "warning":
+                warnings.setdefault(res_issue.stage_id, []).append(res_issue.message)
+                with contextlib.suppress(BrokenPipeError):
+                    print(f"{res_issue.stage_id}: {res_issue.message}", file=sys.stderr)
+                if stream:
+                    forward(StageEvent(EventType.WARNING, res_issue.stage_id, {
+                        "message": res_issue.message,
+                        "code": res_issue.code,
+                    }))
+        resource_errors = [item for item in resource_issues if item.severity == "error"]
+        if resource_errors:
+            if auto_fallback and all(item.fallback_patch for item in resource_errors):
+                settings, notes = apply_resource_fallbacks(settings, resource_errors)
+                for note in notes:
+                    with contextlib.suppress(BrokenPipeError):
+                        print(f"auto-fallback: {note}", file=sys.stderr)
+                    if stream:
+                        forward(StageEvent(EventType.WARNING, "preflight", {
+                            "message": f"auto-fallback: {note}",
+                        }))
+            else:
+                res_failures = {
+                    item.stage_id: f"{item.message} {item.hint}".strip()
+                    for item in resource_errors
+                }
+                for stage_id, message in res_failures.items():
+                    with contextlib.suppress(BrokenPipeError):
+                        print(f"{stage_id}: {message}", file=sys.stderr)
+                    if stream:
+                        forward(StageEvent(EventType.WARNING, stage_id, {
+                            "message": message,
+                            "resources": [item.to_dict() for item in resource_errors],
+                        }))
+                report = {
+                    "schema_version": 1,
+                    "status": "failed",
+                    "failures": res_failures,
+                    "blocked": {},
+                    "review": {},
+                    "warnings": warnings,
+                    "stages": [],
+                    "stale_reasons": {},
+                }
+                (project.work_dir / "report.json").write_text(
+                    json.dumps(report, indent=2) + "\n",
+                    encoding="utf-8",
+                )
+                raise StageProcessError(
+                    f"resource preflight failed: {', '.join(res_failures)}; see report.json"
+                )
 
         if batch_session is None:
             # A queue frees VM memory once for all its projects (_run_batch).
@@ -664,6 +726,10 @@ def build_parser() -> argparse.ArgumentParser:
                 "--rehash", action="store_true",
                 help="recompute source and artifact digests instead of using the cache",
             )
+            command.add_argument(
+                "--auto-fallback", action="store_true",
+                help="automatically degrade GPU/enhance settings when free VRAM is insufficient",
+            )
         command.add_argument("--cancel-file", type=Path)
     commands.add_parser("doctor")
     compute = commands.add_parser("compute")
@@ -1076,6 +1142,7 @@ def _main(argv: Sequence[str] | None = None) -> int:
             skip=set(args.skip or []),
             stream=args.events,
             cancel_file=args.cancel_file,
+            auto_fallback=bool(getattr(args, "auto_fallback", False)),
         )
         if args.command == "run"
         else _run_discovery(

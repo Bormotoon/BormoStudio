@@ -15,7 +15,7 @@ from typing import Any
 
 import yaml
 
-from studio.core.arbiter import arbiter_active
+from studio.core.arbiter import ArbiterBlockedError, arbiter_active
 from studio.core.digest import remember_digest
 from studio.core.launch import python_command
 from studio.core.proc import (
@@ -143,6 +143,41 @@ def _stage_arbiter_profile(stage_id: str, settings: dict[str, Any]) -> str | Non
     return profile
 
 
+class _ArbiterLeaseWrapper:
+    """Wrap ``gpu5060_lease`` to surface blocked arbiter refusals as ``ArbiterBlockedError``."""
+
+    def __init__(self, cm: Any) -> None:
+        self._cm = cm
+
+    def __enter__(self) -> Any:
+        try:
+            return self._cm.__enter__()
+        except Exception as exc:
+            msg = str(exc)
+            low = msg.lower()
+            if any(
+                token in low
+                for token in (
+                    "eco_blocked",
+                    "model_not_loaded",
+                    "insufficient_ram",
+                    "blocked",
+                    "denied",
+                )
+            ):
+                raise ArbiterBlockedError(
+                    msg,
+                    hint=(
+                        "Free the conflicting host resource or run with "
+                        "BORMOFACTORY_ARBITER_ENABLED=0 after stopping the service using the GPU."
+                    ),
+                ) from exc
+            raise
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> Any:
+        return self._cm.__exit__(exc_type, exc, tb)
+
+
 def _stage_lease_context(
     stage_id: str,
     settings: dict[str, Any] | None = None,
@@ -152,7 +187,9 @@ def _stage_lease_context(
         return contextlib.nullcontext()
     from bormofactory.resources.lease import gpu5060_lease
 
-    return gpu5060_lease(project="bormostudio", profile=profile, mode="exclusive")  # type: ignore[no-any-return]
+    return _ArbiterLeaseWrapper(
+        gpu5060_lease(project="bormostudio", profile=profile, mode="exclusive")
+    )
 
 
 def _run_stage_process(

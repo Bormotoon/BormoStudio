@@ -953,7 +953,7 @@ class StudioController:
     def _run_preflight_check(self, workspace: Path) -> str | None:
         """Fast (<1s) check that all required tools/packages for enabled stages are installed."""
         from studio.llm.session import effective_llm_settings
-        from studio.stages.planner import preflight_requirements
+        from studio.stages.planner import preflight_requirements, preflight_resources
         from studio.stages.worker import stage_registry
 
         work_dir = workspace / "_studio"
@@ -966,19 +966,29 @@ class StudioController:
                 if project_path.is_file()
                 else Project(workspace, work_dir)
             )
-            issues = preflight_requirements(stage_registry().values(), project, settings)
+            stages = list(stage_registry().values())
+            issues = preflight_requirements(stages, project, settings)
+            res_issues = [
+                item
+                for item in preflight_resources(stages, project, settings)
+                if item.severity == "error"
+            ]
         except Exception:
             return None
-        if not issues:
-            return None
-        parts = [
-            f"{stage_id}: "
-            + ", ".join(f"{item.value} ({item.hint})" for item in items)
-            for stage_id, items in issues.items()
-        ]
         is_en = self.prefs.get("lang") == "en"
-        prefix = "Missing dependencies — " if is_en else "Не хватает компонентов — "
-        return prefix + "; ".join(parts)
+        if issues:
+            parts = [
+                f"{stage_id}: "
+                + ", ".join(f"{item.value} ({item.hint})" for item in items)
+                for stage_id, items in issues.items()
+            ]
+            prefix = "Missing dependencies — " if is_en else "Не хватает компонентов — "
+            return prefix + "; ".join(parts)
+        if res_issues:
+            parts = [f"{item.message} {item.hint}".strip() for item in res_issues]
+            prefix = "Resource check failed — " if is_en else "Недостаточно ресурсов — "
+            return prefix + " | ".join(parts)
+        return None
 
     def _run_next_batch_item(self) -> None:
         if self._active_batch_idx >= len(self.batch_queue):
@@ -1023,7 +1033,6 @@ class StudioController:
         launch_cmd = (
             cpu_quota_command(
                 low_io_priority_command(cmd),
-                fraction=0.50,
                 unit_name=unit_name,
             )
             if kind == "run"
