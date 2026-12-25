@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import contextlib
+import json
 import os
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -19,6 +21,7 @@ from studio.core.arbiter import ArbiterBlockedError, arbiter_active
 from studio.core.digest import remember_digest
 from studio.core.launch import python_command
 from studio.core.proc import (
+    attach_windows_memory_limit,
     child_death_and_nice_preexec,
     gpu_device_env,
     terminate_process_tree,
@@ -66,7 +69,14 @@ def run_stage_process(
         llm_cfg = dict(settings.get("llm") or {})
         llm_cfg["managed"] = False
         settings["llm"] = llm_cfg
-    with tempfile.TemporaryDirectory(prefix=".settings-", dir=project.work_dir) as temporary:
+    staging_root = project.work_dir / ".staging"
+    staging_root.mkdir(parents=True, exist_ok=True)
+    for stale in staging_root.iterdir():
+        if stale.is_dir() and not stale.is_symlink():
+            shutil.rmtree(stale, ignore_errors=True)
+        else:
+            stale.unlink(missing_ok=True)
+    with tempfile.TemporaryDirectory(prefix="stage-", dir=staging_root) as temporary:
         snapshot = Path(temporary) / "settings.yaml"
         snapshot.write_text(yaml.safe_dump(settings), encoding="utf-8")
         with _stage_lease_context(stage_id, settings):
@@ -98,48 +108,27 @@ _NON_CUDA_ENCODERS = frozenset({"cpu", "libx264", "videotoolbox"})
 
 def _stage_arbiter_profile(stage_id: str, settings: dict[str, Any]) -> str | None:
     """Return the GPU arbiter profile needed by ``stage_id`` under ``settings``."""
+    from studio.stages.base import GpuUse, stage_gpu
+    from studio.stages.worker import stage_registry
+
     profile = _STAGE_ARBITER_PROFILES.get(stage_id)
     if profile is None:
         return None
+    stage = stage_registry().get(stage_id)
+    if stage is not None:
+        gpu = stage_gpu(stage, settings)
+        if gpu is GpuUse.NONE:
+            return None
+        if stage_id in {"sync", "speakers", "reel_render"}:
+            return profile
     if stage_id == "transcribe":
         tr = settings.get("transcribe") or {}
         device = str(tr.get("device", "auto")).lower()
         return None if device in _NON_CUDA_DEVICES else profile
-    if stage_id == "sync":
-        sync = settings.get("sync") or {}
-        tr = settings.get("transcribe") or {}
-        tr_device = str(tr.get("device", "auto")).lower()
-        needs_whisper = (
-            str(sync.get("self_check", "off")).lower() != "off"
-            and tr_device not in _NON_CUDA_DEVICES
-        )
-        needs_sep = (
-            str(sync.get("voice_enhance", "off")).lower() != "off"
-            or bool(sync.get("camera_ambience", False))
-        )
-        return profile if (needs_whisper or needs_sep) else None
-    if stage_id == "speakers":
-        sp = settings.get("speakers") or {}
-        method = str(sp.get("method", "auto")).lower()
-        if method not in {"pyannote", "cascade"}:
-            return None
-        device = str(sp.get("device", "auto")).lower()
-        uses_cuda_diarize = device not in _NON_CUDA_DEVICES
-        uses_cuda_vision = method == "cascade" and bool(sp.get("cascade_vision", True))
-        return profile if (uses_cuda_diarize or uses_cuda_vision) else None
     if stage_id == "program":
         prog = settings.get("program") or {}
         encoder = str(prog.get("encoder", "auto")).lower()
         return None if encoder in _NON_CUDA_ENCODERS else profile
-    if stage_id == "reel_render":
-        reels = settings.get("reels") or {}
-        encoder = str(reels.get("encoder", "auto")).lower()
-        uses_nvenc = encoder not in _NON_CUDA_ENCODERS
-        uses_vision = (
-            bool(reels.get("tracking", False))
-            and str(reels.get("tracking_device", "cuda")).lower() not in _NON_CUDA_DEVICES
-        )
-        return profile if (uses_nvenc or uses_vision) else None
     return profile
 
 
@@ -182,13 +171,26 @@ def _stage_lease_context(
     stage_id: str,
     settings: dict[str, Any] | None = None,
 ) -> contextlib.AbstractContextManager[Any]:
+    import importlib
+    import logging
+
     profile = _stage_arbiter_profile(stage_id, settings or {})
     if not arbiter_active() or profile is None or os.environ.get("BORMOFACTORY_LEASE_ID"):
         return contextlib.nullcontext()
-    from bormofactory.resources.lease import gpu5060_lease
+    lease_func_name = os.environ.get("BORMOFACTORY_LEASE_FUNC") or "gpu5060_lease"
+    try:
+        lease_mod = importlib.import_module("bormofactory.resources.lease")
+        lease_fn = getattr(lease_mod, lease_func_name)
+    except (ImportError, AttributeError) as exc:
+        logging.getLogger(__name__).warning(
+            "GPU arbiter active but bormofactory.resources.lease.%s is unavailable (%s); "
+            "continuing without arbiter lease",
+            lease_func_name, exc,
+        )
+        return contextlib.nullcontext()
 
     return _ArbiterLeaseWrapper(
-        gpu5060_lease(project="bormostudio", profile=profile, mode="exclusive")
+        lease_fn(project="bormostudio", profile=profile, mode="exclusive")
     )
 
 
@@ -243,6 +245,10 @@ def _run_stage_process(
         start_new_session=os.name != "nt",
         preexec_fn=child_death_and_nice_preexec(),
     )
+    if os.name == "nt":
+        from studio.core.budget import current_budget
+
+        attach_windows_memory_limit(process, current_budget().memory_max_mb)
     messages: Queue[str | None] = Queue()
     diagnostics: list[str] = []
 
@@ -311,21 +317,27 @@ def _run_stage_process(
     artifact_paths = [
         Path(event.payload["path"]) for event in events if event.type is EventType.ARTIFACT
     ]
-    artifacts: list[Artifact] = []
-    replacements: list[tuple[Path, Path]] = []
     path_mapping: dict[str, str] = {}
+    output_root = output_dir.resolve()
     for path in artifact_paths:
         try:
-            relative = path.resolve().relative_to(output_dir.resolve())
+            relative = path.resolve().relative_to(output_root)
         except ValueError as exc:
             raise StageProcessError(f"artifact outside worker output directory: {path}") from exc
         if not relative.parts or relative.parts[0] not in {"stages", "export", "program", "reels"}:
             raise StageProcessError(f"invalid artifact target: {relative}")
         destination = project.work_dir / relative
+        path_mapping[str(path)] = str(destination)
+        path_mapping[str(path.resolve())] = str(destination)
+    _rewrite_json_staging_paths(artifact_paths, output_dir, project.work_dir)
+    artifacts: list[Artifact] = []
+    replacements: list[tuple[Path, Path]] = []
+    for path in artifact_paths:
+        relative = path.resolve().relative_to(output_root)
+        destination = project.work_dir / relative
         artifact = describe_artifact(output_dir, output_dir / relative)
         artifacts.append(Artifact(str(relative), artifact.sha256, artifact.size))
         replacements.append((path, destination))
-        path_mapping[str(path)] = str(destination)
     if not result_project.is_file():
         raise StageProcessError("worker did not return a project result")
     candidate = Project.load(result_project)
@@ -401,6 +413,61 @@ def _parse_event(line: str, stage_id: str, events: list[StageEvent]) -> StageEve
     if events and events[-1].type is EventType.DONE:
         raise StageProcessError(f"stage {stage_id} emitted an event after done")
     return event
+
+
+def _rewrite_json_staging_paths(
+    artifact_paths: list[Path],
+    output_dir: Path,
+    work_dir: Path,
+) -> None:
+    """Replace temporary staging prefixes inside published JSON reports."""
+    prefixes = sorted(
+        {str(output_dir.resolve()), str(output_dir)},
+        key=len,
+        reverse=True,
+    )
+    target_root = str(work_dir.resolve())
+
+    def _rewrite(value: Any) -> tuple[Any, bool]:
+        if isinstance(value, str):
+            for prefix in prefixes:
+                if value == prefix:
+                    return target_root, True
+                if value.startswith(prefix + os.sep) or value.startswith(prefix + "/"):
+                    return target_root + value[len(prefix):], True
+            return value, False
+        if isinstance(value, list):
+            changed = False
+            new_list = []
+            for item in value:
+                new_item, item_changed = _rewrite(item)
+                new_list.append(new_item)
+                changed = changed or item_changed
+            return new_list, changed
+        if isinstance(value, dict):
+            changed = False
+            new_dict = {}
+            for key, item in value.items():
+                new_key, key_changed = _rewrite(key) if isinstance(key, str) else (key, False)
+                new_item, item_changed = _rewrite(item)
+                new_dict[new_key] = new_item
+                changed = changed or key_changed or item_changed
+            return new_dict, changed
+        return value, False
+
+    for path in artifact_paths:
+        if path.suffix.lower() != ".json" or not path.is_file():
+            continue
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        updated, changed = _rewrite(data)
+        if changed:
+            path.write_text(
+                json.dumps(updated, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
+            )
 
 
 def _stop_process_tree(process: subprocess.Popen[str], grace_s: float) -> None:

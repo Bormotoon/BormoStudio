@@ -250,7 +250,11 @@ def _run_pipeline(
         else:
             session = batch_session.select(settings, project.work_dir)
         recover_publications(project.work_dir)
+        import time
+
         failures: dict[str, str] = {}
+        stage_durations_s: dict[str, float] = {}
+        run_started = time.monotonic()
         stale_reasons: dict[str, str] = {}
         cancelled_run = False
         while True:
@@ -295,18 +299,24 @@ def _run_pipeline(
                     session.ensure()
                 else:
                     session.close()
-                run_stage_process(
-                    candidate.stage_id,
-                    project_path,
-                    settings_path,
-                    candidate.fingerprint,
-                    effective_settings=settings,
-                    fingerprint_parts=fingerprint_parts(
-                        registry[candidate.stage_id], project, settings
-                    ),
-                    on_event=relay,
-                    cancelled=is_cancelled,
-                )
+                stage_started = time.monotonic()
+                try:
+                    run_stage_process(
+                        candidate.stage_id,
+                        project_path,
+                        settings_path,
+                        candidate.fingerprint,
+                        effective_settings=settings,
+                        fingerprint_parts=fingerprint_parts(
+                            registry[candidate.stage_id], project, settings
+                        ),
+                        on_event=relay,
+                        cancelled=is_cancelled,
+                    )
+                finally:
+                    stage_durations_s[candidate.stage_id] = round(
+                        time.monotonic() - stage_started, 3
+                    )
             except StageProcessError as exc:
                 if is_cancelled():
                     cancelled_run = True
@@ -339,6 +349,8 @@ def _run_pipeline(
                 for item in (plan.stages if not cancelled_run else [])
             ],
             "stale_reasons": stale_reasons,
+            "stage_durations_s": stage_durations_s,
+            "total_duration_s": round(time.monotonic() - run_started, 3),
         }
         (project.work_dir / "report.json").write_text(
             json.dumps(report, indent=2) + "\n",
@@ -363,6 +375,12 @@ def _sync_review(work_dir: Path) -> dict[str, str]:
 
 
 def _doctor() -> int:
+    from studio.core.arbiter import arbiter_active, read_arbiter_status
+    from studio.core.budget import current_budget
+    from studio.core.logging_setup import configure_file_logging
+    from studio.modules.models import ModelManager
+
+    log_path = configure_file_logging()
     checks = {
         "ffmpeg": shutil.which("ffmpeg"),
         "ffprobe": shutil.which("ffprobe"),
@@ -381,6 +399,27 @@ def _doctor() -> int:
         filters = subprocess.run([checks["ffmpeg"], "-hide_banner", "-filters"],
                                  capture_output=True, text=True)
         print(f"libass: {'available' if ' subtitles ' in filters.stdout else 'unavailable'}")
+    budget = current_budget()
+    print(
+        f"budget: cpu_cap={budget.cpu_cap}, "
+        f"quota={budget.cpu_quota_fraction:.0%}, ram={budget.memory_max_mb}MB"
+    )
+    manager = ModuleManager()
+    mod_status = ", ".join(
+        f"{name}={'ok' if manager.installed(name) else 'missing'}"
+        for name in module_names()
+    )
+    print(f"modules: {mod_status}")
+    model_mgr = ModelManager()
+    installed_models = [name for name in model_mgr.names() if model_mgr.installed(name)]
+    print(f"models: {len(installed_models)}/{len(model_mgr.names())} installed")
+    active = arbiter_active()
+    status = read_arbiter_status() if active else None
+    arb_label = "inactive" if not active else (
+        f"active ({status.get('state', 'ok')})" if isinstance(status, dict) else "active"
+    )
+    print(f"arbiter: {arb_label}")
+    print(f"log: {log_path}")
     return 0 if all(checks.values()) else 1
 
 
@@ -858,7 +897,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     from studio.core.ffmpeg_select import choose_ffmpeg
+    from studio.core.logging_setup import configure_file_logging
 
+    configure_file_logging()
     choose_ffmpeg()
     try:
         return _main(argv)

@@ -45,3 +45,15 @@ def test_worker_streams_throttled_progress_events(tmp_path, monkeypatch, capsys)
     assert progress[-1].payload == {"value": 1.0, "message": "done"}
     assert events[0].type is EventType.START and events[-1].type is EventType.DONE
     assert Path(tmp_path / "result.json").is_file()
+
+
+def test_long_stages_emit_monotonic_progress_calls() -> None:
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2] / "studio" / "stages"
+    for name in (
+        "reels.py", "text.py", "reel_render.py",
+        "roughcut.py", "speakers.py", "export.py",
+    ):
+        text = (root / name).read_text(encoding="utf-8")
+        assert "context.progress(" in text, f"{name} missing context.progress() call"

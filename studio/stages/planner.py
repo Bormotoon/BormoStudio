@@ -13,8 +13,10 @@ from studio.core.project import ArtifactStatus, Project, StageManifest, stable_f
 from studio.stages.base import (
     Decision,
     DecisionKind,
+    GpuUse,
     Stage,
     select_settings,
+    stage_gpu,
     stage_settings_keys,
 )
 from studio.stages.requirements import MissingRequirement, missing_requirements
@@ -272,16 +274,41 @@ def preflight_resources(
             )
         )
 
-    if profile.disk_free_mb is not None and profile.disk_free_mb < 2048:
-        issues.append(
-            ResourceIssue(
-                code="disk_low",
-                severity="error",
-                stage_id="system",
-                message=f"Only {profile.disk_free_mb} MiB free disk space on {profile.disk_path}.",
-                hint="Free at least 2 GiB of disk space on the project drive.",
+    # Scale disk requirement with actual project media duration (PCM WAV + renders).
+    total_duration_s = sum(
+        float(asset.manual.get("media_info", {}).get("duration_s") or 0.0)
+        for asset in project.assets
+    )
+    # 48 kHz * 2 ch * 3 bytes ≈ 16.5 MiB/min; allow ~2.5× headroom for staging + renders.
+    estimated_mb = int(total_duration_s / 60.0 * 42.0)
+    required_mb = max(2048, estimated_mb)
+    if profile.disk_free_mb is not None:
+        if profile.disk_free_mb < required_mb:
+            issues.append(
+                ResourceIssue(
+                    code="disk_low",
+                    severity="error",
+                    stage_id="system",
+                    message=(
+                        f"Only {profile.disk_free_mb} MiB free disk space on {profile.disk_path} "
+                        f"(estimated need: {required_mb} MiB)."
+                    ),
+                    hint=f"Free at least {required_mb} MiB of disk space on the project drive.",
+                )
             )
-        )
+        elif estimated_mb > 0 and profile.disk_free_mb < int(required_mb * 1.5):
+            issues.append(
+                ResourceIssue(
+                    code="disk_low",
+                    severity="warning",
+                    stage_id="system",
+                    message=(
+                        f"Tight disk space: {profile.disk_free_mb} MiB free on {profile.disk_path} "
+                        f"(estimated need: {required_mb} MiB)."
+                    ),
+                    hint="Consider freeing extra space before running long renders.",
+                )
+            )
 
     # Determine which GPU-needing stages will actually run (not skipped / not cached).
     pending_gpu_needs: list[tuple[str, int, dict[str, Any], str]] = []
@@ -300,6 +327,8 @@ def preflight_resources(
         ):
             continue
         if _stage_already_cached(stage, project, settings):
+            continue
+        if stage_gpu(stage, settings) is GpuUse.NONE and stage.id != "transcribe":
             continue
         if stage.id == "transcribe":
             dev = str(tr_cfg.get("device", "auto")).lower()

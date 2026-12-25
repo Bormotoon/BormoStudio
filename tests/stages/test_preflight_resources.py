@@ -159,3 +159,30 @@ def test_stage_lease_context_wraps_arbiter_refusal_in_arbiter_blocked_error(
     with pytest.raises(ArbiterBlockedError, match="rtx3070_model_not_loaded"):
         with runner._stage_lease_context("sync", {"sync": {"voice_enhance": "resemble"}}):
             pass
+
+
+def test_disk_preflight_scales_with_project_media_duration(tmp_path: Path) -> None:
+    from studio.core.project import Asset, AssetKind, AssetRole
+
+    # 3 hours of media -> ~7560 MiB estimated need.
+    long_asset = Asset(
+        "rec1", Path("rec.wav"), AssetKind.AUDIO, AssetRole.RECORDER,
+        manual={"media_info": {"duration_s": 10800.0}},
+    )
+    project = Project(tmp_path, tmp_path / "_studio", assets=[long_asset])
+    profile = MachineProfile(
+        platform="linux",
+        arch="x86_64",
+        cpu_logical=8,
+        total_ram_mb=32768,
+        available_ram_mb=16384,
+        swap_total_mb=0,
+        gpus=(),
+        disk_free_mb=4096,
+        disk_path=str(tmp_path),
+    )
+    budget = compute_budget(profile, env={})
+    issues = preflight_resources([], project, {}, budget=budget)
+    disk_issues = [i for i in issues if i.code == "disk_low"]
+    assert disk_issues and disk_issues[0].severity == "error"
+    assert "estimated need" in disk_issues[0].message

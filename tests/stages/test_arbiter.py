@@ -91,6 +91,50 @@ def test_stage_arbiter_profiles_match_real_stage_registry() -> None:
     assert unknown == set(), f"unknown stage IDs in _STAGE_ARBITER_PROFILES: {unknown}"
 
 
+def test_stage_gpu_and_runner_arbiter_profile() -> None:
+    from studio.stages.base import GpuUse, stage_gpu
+
+    stages = stage_registry()
+    assert stage_gpu(stages["sync"], {"sync": {"voice_enhance": "off", "self_check": "off"}}) is (
+        GpuUse.NONE
+    )
+    assert stage_gpu(stages["sync"], {"sync": {"voice_enhance": "denoise"}}) is GpuUse.TORCH
+    assert (
+        stage_gpu(stages["speakers"], {"speakers": {"method": "cascade", "device": "cpu",
+                                                    "cascade_vision": False, "cascade_llm": False}})
+        is GpuUse.NONE
+    )
+    assert (
+        stage_gpu(stages["speakers"], {"speakers": {"method": "cascade", "device": "cpu",
+                                                    "cascade_vision": True}})
+        is GpuUse.TORCH
+    )
+    assert (
+        stage_gpu(stages["reel_render"], {"reels": {"encoder": "cpu", "tracking": False}})
+        is GpuUse.NONE
+    )
+    assert (
+        stage_gpu(stages["reel_render"], {"reels": {"encoder": "nvenc"}}) is GpuUse.NVENC
+    )
+    assert stage_gpu(stages["roughcut"], {"roughcut": {"llm": False}}) is GpuUse.NONE
+    assert stage_gpu(stages["roughcut"], {"roughcut": {"llm": True}}) is GpuUse.LLM
+    assert (
+        stage_gpu(stages["program_subtitles"], {"program": {"burn_subtitles": True,
+                                                            "encoder": "nvenc"}})
+        is GpuUse.NVENC
+    )
+    assert (
+        runner._stage_arbiter_profile(
+            "reel_render", {"reels": {"encoder": "cpu", "tracking": False}}
+        )
+        is None
+    )
+    assert (
+        runner._stage_arbiter_profile("reel_render", {"reels": {"encoder": "nvenc"}})
+        == "studio-render"
+    )
+
+
 @pytest.mark.parametrize(
     ("stage_id", "stage_settings", "expected_profile"),
     [
@@ -486,3 +530,20 @@ def test_stage_lease_context_does_not_mutate_caller_settings(
     runner.run_stage_process("scan", project_path, settings_path, "fp", effective_settings=original)
     assert original["llm"]["managed"] is True
     assert isinstance(runner._stage_lease_context("scan"), contextlib.nullcontext)
+
+
+def test_custom_lease_func_and_missing_bormofactory_degrades(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import importlib
+
+    monkeypatch.setenv("BORMOFACTORY_ARBITER_ENABLED", "1")
+    monkeypatch.delenv("BORMOFACTORY_LEASE_ID", raising=False)
+    monkeypatch.setenv("BORMOFACTORY_LEASE_FUNC", "custom_lease_fn")
+    monkeypatch.setattr(
+        importlib,
+        "import_module",
+        lambda _name: (_ for _ in ()).throw(ImportError("no bormofactory")),
+    )
+    ctx = runner._stage_lease_context("transcribe", {"transcribe": {"device": "cuda"}})
+    assert isinstance(ctx, contextlib.nullcontext)

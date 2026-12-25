@@ -343,3 +343,10 @@ def test_resumed_channel_downloads_get_the_channel_settings(
     assert main(["channel", "https://youtube.com/@x", str(tmp_path)]) == 0
     assert seen == ["reels:\n  enabled: true\n"]
     capsys.readouterr()
+
+
+def test_doctor_reports_hardware_budget_modules_models_and_log(capsys) -> None:  # type: ignore[no-untyped-def]
+    assert main(["doctor"]) == 0
+    out = capsys.readouterr().out
+    for key in ("ffmpeg:", "ffprobe:", "budget:", "modules:", "models:", "arbiter:", "log:"):
+        assert key in out

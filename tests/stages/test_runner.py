@@ -156,3 +156,33 @@ def test_worker_partial_output_never_overwrites_published_files(
     assert artifact.read_bytes() == b"old report"
     assert project.read_bytes() == original_project
     assert not list(project.parent.glob(".settings-*"))
+
+
+def test_staging_uses_work_dir_and_rewrites_json_staging_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project, settings = _project(tmp_path)
+    script = (
+        "import json; from pathlib import Path; "
+        "from studio.core.project import Project; "
+        "out = Path(sys.argv[2]).parent / 'output'; "
+        "assert '.staging' in str(out); "
+        "report = out / 'stages' / 'sync' / 'verify.json'; "
+        "report.parent.mkdir(parents=True, exist_ok=True); "
+        "audio = out / 'stages' / 'sync' / 'rendered.wav'; "
+        "audio.write_bytes(b'wav'); "
+        "report.write_text(json.dumps({'source_audio': str(audio)}), encoding='utf-8'); "
+        "proj = Project.load(Path(sys.argv[1])); "
+        "proj.save(Path(sys.argv[2])); "
+        "print(json.dumps({'t': 'start', 'stage': 'sync'})); "
+        "print(json.dumps({'t': 'artifact', 'stage': 'sync', 'path': str(audio)})); "
+        "print(json.dumps({'t': 'artifact', 'stage': 'sync', 'path': str(report)})); "
+        "print(json.dumps({'t': 'done', 'stage': 'sync', 'status': 'ok'}))"
+    )
+    _worker_script(monkeypatch, script)
+    run_stage_process("sync", project, settings, "fp")
+    published_report = project.parent / "stages" / "sync" / "verify.json"
+    data = json.loads(published_report.read_text(encoding="utf-8"))
+    assert ".staging" not in data["source_audio"]
+    expected_audio = (project.parent / "stages" / "sync" / "rendered.wav").resolve()
+    assert data["source_audio"] == str(expected_audio)

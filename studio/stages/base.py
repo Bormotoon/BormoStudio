@@ -83,6 +83,19 @@ class Stage(Protocol):
     def run(self, context: StageContext) -> StageOutput: ...
 
 
+def effective_gpu(stage: Stage, settings: dict[str, Any]) -> GpuUse:
+    """Return dynamic GPU usage for ``stage`` under ``settings`` (falls back to ``stage.gpu``)."""
+    hook = getattr(stage, "effective_gpu", None)
+    if callable(hook):
+        return hook(settings)  # type: ignore[no-any-return]
+    return stage.gpu
+
+
+def stage_gpu(stage: Stage, settings: dict[str, Any]) -> GpuUse:
+    """Canonical helper returning the GPU class a stage needs under ``settings``."""
+    return effective_gpu(stage, settings)
+
+
 def select_settings(settings: dict[str, Any], keys: tuple[str, ...]) -> dict[str, Any]:
     """The part of ``settings`` named by dotted ``keys`` ("sync" or "sync.mode").
 
