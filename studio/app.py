@@ -44,7 +44,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 def gui_main() -> int:
-    from studio.slint_gui import launch_slint_gui
+    from studio.slint_gui.controller import launch_slint_gui
 
     return launch_slint_gui()
 
