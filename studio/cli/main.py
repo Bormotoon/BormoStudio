@@ -149,8 +149,34 @@ def _run_pipeline(
                 prev_sigterm = signal.signal(signal.SIGTERM, _handle_sigterm)
                 cleanup.callback(signal.signal, signal.SIGTERM, prev_sigterm)
 
-        preflight_issues = preflight_requirements(
-            registry.values(), project, settings, only=only, skip=skip
+        if is_cancelled():
+            report = {
+                "schema_version": 1,
+                "status": "cancelled",
+                "failures": {},
+                "blocked": {},
+                "review": {},
+                "warnings": warnings,
+                "stages": [],
+                "stale_reasons": {},
+            }
+            (project.work_dir / "report.json").write_text(
+                json.dumps(report, indent=2) + "\n",
+                encoding="utf-8",
+            )
+            raise InstallationCancelled("cancelled")
+
+        from studio.stages.scan import _extensions, _media_paths
+
+        has_media = bool(project.assets) or bool(
+            _media_paths(project.source_dir, _extensions(settings))
+        )
+        preflight_issues = (
+            preflight_requirements(
+                registry.values(), project, settings, only=only, skip=skip
+            )
+            if has_media
+            else {}
         )
         if preflight_issues:
             preflight_failures = {
@@ -385,7 +411,7 @@ def _doctor() -> int:
     checks = {
         "ffmpeg": shutil.which("ffmpeg"),
         "ffprobe": shutil.which("ffprobe"),
-        "python": shutil.which("python3.12"),
+        "python": shutil.which("python3.12") or shutil.which("python3") or sys.executable,
     }
     for name, path in checks.items():
         print(f"{name}: {path or 'MISSING'}")
