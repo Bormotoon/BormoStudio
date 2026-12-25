@@ -503,4 +503,5 @@ def test_resemble_runner_retries_on_cuda_oom(tmp_path: Path) -> None:
     )
     assert res.returncode == 0, res.stderr
     assert "CUDA OOM, retrying with chunk=7.5s" in res.stderr
+    assert "PROGRESS 1/1 " in res.stdout
     assert (out_dir / "0000_oom.wav").exists()

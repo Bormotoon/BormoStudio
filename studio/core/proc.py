@@ -27,6 +27,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
@@ -35,6 +36,7 @@ logger = logging.getLogger(__name__)
 
 __all__ = [
     "ProcResult",
+    "attach_windows_memory_limit",
     "child_death_and_nice_preexec",
     "cpu_quota_command",
     "gpu_device_env",
@@ -219,6 +221,72 @@ def gpu_device_env(
     return env
 
 
+def attach_windows_memory_limit(
+    process: subprocess.Popen[Any],
+    memory_max_mb: int,
+) -> int | None:
+    """Attach a Win32 Job Object capping ``process`` RAM and killing descendants on close.
+
+    Returns the Job Object handle on Windows (keep it alive for the lifetime of
+    ``process``), or ``None`` on POSIX / if Win32 API calls fail.
+    """
+    if os.name != "nt" or memory_max_mb <= 0:
+        return None
+    try:
+        kernel32 = getattr(ctypes, "windll").kernel32  # noqa: B009
+        job = int(kernel32.CreateJobObjectW(None, None))
+        if not job:
+            return None
+
+        class _IoCounters(ctypes.Structure):
+            _fields_ = [(name, ctypes.c_ulonglong) for name in (
+                "ReadOperationCount", "WriteOperationCount", "OtherOperationCount",
+                "ReadTransferCount", "WriteTransferCount", "OtherTransferCount",
+            )]
+
+        class _BasicLimit(ctypes.Structure):
+            _fields_ = [
+                ("PerProcessUserTimeLimit", ctypes.c_longlong),
+                ("PerJobUserTimeLimit", ctypes.c_longlong),
+                ("LimitFlags", ctypes.c_uint32),
+                ("MinimumWorkingSetSize", ctypes.c_size_t),
+                ("MaximumWorkingSetSize", ctypes.c_size_t),
+                ("ActiveProcessLimit", ctypes.c_uint32),
+                ("Affinity", ctypes.c_size_t),
+                ("PriorityClass", ctypes.c_uint32),
+                ("SchedulingClass", ctypes.c_uint32),
+            ]
+
+        class _ExtendedLimit(ctypes.Structure):
+            _fields_ = [
+                ("BasicLimitInformation", _BasicLimit),
+                ("IoInfo", _IoCounters),
+                ("ProcessMemoryLimit", ctypes.c_size_t),
+                ("JobMemoryLimit", ctypes.c_size_t),
+                ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                ("PeakJobMemoryUsed", ctypes.c_size_t),
+            ]
+
+        info = _ExtendedLimit()
+        # JOB_OBJECT_LIMIT_JOB_MEMORY (0x800) | JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE (0x2000)
+        info.BasicLimitInformation.LimitFlags = 0x0800 | 0x2000
+        info.JobMemoryLimit = int(memory_max_mb) * 1024 * 1024
+        # JobObjectExtendedLimitInformation = 9
+        ok_set = kernel32.SetInformationJobObject(
+            ctypes.c_void_p(job), 9, ctypes.byref(info), ctypes.sizeof(info)
+        )
+        proc_handle = getattr(process, "_handle", None)
+        if ok_set and proc_handle:
+            if kernel32.AssignProcessToJobObject(
+                ctypes.c_void_p(job), ctypes.c_void_p(int(proc_handle))
+            ):
+                return job
+        kernel32.CloseHandle(ctypes.c_void_p(job))
+    except Exception:
+        return None
+    return None
+
+
 def terminate_process_tree(process: subprocess.Popen[Any], grace_s: float = 5.0) -> None:
     """Terminate ``process`` and its entire POSIX process group, escalating to SIGKILL."""
     if process.poll() is not None:
@@ -291,6 +359,7 @@ def run_logged(
     tail_bytes: int = DEFAULT_TAIL_BYTES,
     keep_logs: bool = False,
     env: dict[str, str] | None = None,
+    on_stdout_line: Callable[[str], None] | None = None,
 ) -> ProcResult:
     """Run ``cmd`` with its output streamed to disk; return a bounded tail.
 
@@ -299,8 +368,9 @@ def run_logged(
     ``RuntimeError`` so an optional stage can degrade rather than take the run
     down with it.
 
-    Logs land in ``log_dir`` (a temporary directory otherwise) and are removed
-    afterwards unless ``keep_logs`` is set.
+    When ``on_stdout_line`` is supplied, stdout is read line-by-line while still
+    mirroring every byte to the on-disk log file so callers can forward live
+    progress without buffering the full output in RAM.
     """
     workdir = log_dir or Path(tempfile.mkdtemp(prefix="ws_proclog_"))
     workdir.mkdir(parents=True, exist_ok=True)
@@ -309,16 +379,43 @@ def run_logged(
     out_path, err_path = Path(out_name), Path(err_name)
     try:
         with os.fdopen(fd_out, "wb") as out_fh, os.fdopen(fd_err, "wb") as err_fh:
-            completed = subprocess.run(  # noqa: S603 - argv list, never a shell
-                list(cmd),
-                stdout=out_fh,
-                stderr=err_fh,
-                timeout=timeout,
-                check=False,
-                env=env,
-            )
+            if on_stdout_line is None:
+                completed = subprocess.run(  # noqa: S603 - argv list, never a shell
+                    list(cmd),
+                    stdout=out_fh,
+                    stderr=err_fh,
+                    timeout=timeout,
+                    check=False,
+                    env=env,
+                )
+                returncode = completed.returncode
+            else:
+                proc = subprocess.Popen(  # noqa: S603 - argv list, never a shell
+                    list(cmd),
+                    stdout=subprocess.PIPE,
+                    stderr=err_fh,
+                    env=env,
+                    start_new_session=os.name != "nt",
+                )
+                deadline = time.monotonic() + timeout
+                assert proc.stdout is not None
+                try:
+                    for raw_line in proc.stdout:
+                        out_fh.write(raw_line)
+                        out_fh.flush()
+                        with contextlib.suppress(Exception):
+                            decoded = raw_line.decode("utf-8", errors="replace").rstrip("\r\n")
+                            on_stdout_line(decoded)
+                        if time.monotonic() > deadline:
+                            terminate_process_tree(proc, grace_s=2.0)
+                            raise subprocess.TimeoutExpired(list(cmd), timeout)
+                    remaining = max(0.1, deadline - time.monotonic())
+                    returncode = proc.wait(timeout=remaining)
+                except subprocess.TimeoutExpired:
+                    terminate_process_tree(proc, grace_s=2.0)
+                    raise
         return ProcResult(
-            completed.returncode,
+            returncode,
             _tail(out_path, tail_bytes),
             _tail(err_path, tail_bytes),
             out_path if keep_logs else None,

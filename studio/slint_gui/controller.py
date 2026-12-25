@@ -22,6 +22,7 @@ import yaml
 from studio.core.ffmpeg_select import choose_ffmpeg
 from studio.core.launch import python_command
 from studio.core.proc import (
+    attach_windows_memory_limit,
     child_death_and_nice_preexec,
     cpu_quota_command,
     gpu_device_env,
@@ -946,6 +947,14 @@ class StudioController:
         self.window.status_hint = ""
         self.window.work_log = ""
         self.window.progress = 0.0
+        try:
+            from studio.core.budget import current_budget
+
+            self.window.hardware_profile_line = current_budget(
+                disk_path=self.batch_queue[0].workspace
+            ).summary_line()
+        except Exception:
+            self.window.hardware_profile_line = ""
         self.window.is_running = True
         self.window.active_nav = 1
         self._run_next_batch_item()
@@ -1050,6 +1059,10 @@ class StudioController:
             preexec_fn=child_death_and_nice_preexec(),
         )
         self._proc = proc
+        if os.name == "nt" and kind == "run":
+            from studio.core.budget import current_budget
+
+            attach_windows_memory_limit(proc, current_budget().memory_max_mb)
 
         def reader() -> None:
             assert proc.stdout is not None

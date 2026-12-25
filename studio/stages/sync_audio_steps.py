@@ -2,6 +2,7 @@
 
 import json
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 
 from studio.stages import sync_enhance, sync_separation
@@ -13,6 +14,8 @@ from studio.stages.sync_render import conform_wav_to
 def process_audio(
     voices: dict[str, Path], cameras: dict[str, Path], directory: Path,
     conf: dict[str, object],
+    *,
+    on_progress: Callable[[float, str], None] | None = None,
 ) -> tuple[dict[str, Path], dict[str, Path], tuple[Path, ...]]:
     directory.mkdir(parents=True, exist_ok=True)
     root = Path(__file__).resolve().parents[2]
@@ -23,7 +26,9 @@ def process_audio(
     mode = str(conf.get("voice_enhance", "off"))
     if mode != "off":
         try:
-            results = sync_enhance.run_batch(mode, list(voices.values()), directory / "voice", root)
+            results = sync_enhance.run_batch(
+                mode, list(voices.values()), directory / "voice", root, on_progress=on_progress
+            )
             for asset_id, path in voices.items():
                 if path in results:
                     enhanced[asset_id] = results[path]

@@ -101,6 +101,7 @@ class ProgramStage:
             crossfade_ms=float(conf.get("crossfade_ms", 10.0)),
             max_height=max_height_raw if max_height_raw > 0 else None,
             picture_shift=picture_shifts(context.project, context.settings),
+            progress=context.progress,
         )
         transcript_ranges: list[KeepRange] = []
         for item in edit.keep:
@@ -290,6 +291,7 @@ def render_project_program(
     crossfade_ms: float = 0.0,
     max_height: int | None = None,
     picture_shift: Mapping[str, float] | None = None,
+    progress: Any = None,
 ) -> dict[str, object]:
     """Render ``edit``; ``max_height`` makes a fast low-resolution proxy;
     ``picture_shift`` is the cameras' lip-sync calibration (``picture_shifts``)."""
@@ -327,10 +329,16 @@ def render_project_program(
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".render-", dir=output.parent) as temporary:
         directory = Path(temporary)
+        total_pieces = max(1, len(pieces))
         for index, piece in enumerate(pieces):
             frames = frame_counts[index]
             if frames == 0:
                 continue
+            if progress is not None:
+                progress(
+                    0.05 + 0.85 * (index / total_pieces),
+                    f"rendering segment {index + 1}/{total_pieces}",
+                )
             rendered_duration = float(Fraction(frames) / rate)
             duration = piece.duration_s / piece.rate
             video_seek, video_in = seek_input(piece.video_in_s if piece.video else 0.0)
@@ -408,8 +416,12 @@ def render_project_program(
             ),
             encoding="utf-8",
         )
+        if progress is not None:
+            progress(0.92, "mixing program audio")
         audio_report = _mix_join_audio(pieces, frame_counts, rate, directory, crossfade_ms)
         mixed = ["-i", str(directory / "audio.wav"), "-map", "0:v", "-map", "1:a"]
+        if progress is not None:
+            progress(0.96, "muxing program.mp4")
         _run_ffmpeg(
             [
                 "ffmpeg",

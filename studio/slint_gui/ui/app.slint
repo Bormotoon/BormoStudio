@@ -159,6 +159,7 @@ export component StudioWindow inherits Window {
     in-out property <float> progress: 0.0;
     in-out property <string> progress-label: "";
     in-out property <string> progress-eta: "";
+    in-out property <string> hardware-profile-line: "";
     in-out property <string> batch-progress-label: "";
     in-out property <string> work-log: "";
     in-out property <string> result-text: "";
@@ -1427,6 +1428,13 @@ export component StudioWindow inherits Window {
                                 background: @linear-gradient(90deg, Theme.primary-soft 0%, Theme.primary 50%, Theme.purple 100%);
                                 x: (parent.width + self.width) * (Math.mod(animation-tick() / 1600ms, 1.0)) - self.width;
                             }
+                        }
+
+                        if root.hardware-profile-line != "": Text {
+                            text: root.hardware-profile-line;
+                            font-size: Theme.font-xs;
+                            color: Theme.text-muted;
+                            wrap: word-wrap;
                         }
                     }
                 }

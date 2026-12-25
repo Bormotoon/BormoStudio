@@ -27,6 +27,7 @@ import logging
 import shutil
 import subprocess
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 
 from studio.core.budget import current_budget
@@ -109,7 +110,7 @@ def _is_cuda_oom(exc):
     return "out of memory" in str(exc).lower()
 
 
-def enhance_file(src_path, dst_path):
+def enhance_file(src_path, dst_path, file_idx=1, total_files=1):
     """Stream a WAV file through Resemble Enhance with bounded VRAM, RAM, and OOM retry."""
     tmp_dst = dst_path.with_name(dst_path.name + ".tmp")
     out_fh = None
@@ -124,6 +125,7 @@ def enhance_file(src_path, dst_path):
             prev_tail = None
             fade_n = 1
             pos = 0
+            chunk_idx = 0
             while pos < total_frames:
                 chunk_n = max(1, int(cur_chunk_s * sr))
                 overlap_n = max(1, int(OVERLAP_S * sr))
@@ -206,6 +208,13 @@ def enhance_file(src_path, dst_path):
                         prev_tail = rest[-fade_n:].copy()
 
                 del piece
+                chunk_idx += 1
+                step_n = max(1, chunk_n - overlap_n)
+                est_chunks = max(chunk_idx, (total_frames + step_n - 1) // step_n)
+                print(
+                    f"PROGRESS {file_idx}/{total_files} {chunk_idx}/{est_chunks} {src_path.name}",
+                    flush=True,
+                )
                 if is_last:
                     break
                 pos = pos + to_read - overlap_n
@@ -229,9 +238,9 @@ def enhance_file(src_path, dst_path):
 out_dir.mkdir(parents=True, exist_ok=True)
 failures = 0
 paths = sorted(in_dir.glob("*.wav"))
-for path in paths:
+for idx, path in enumerate(paths, start=1):
     try:
-        enhance_file(path, out_dir / path.name)
+        enhance_file(path, out_dir / path.name, file_idx=idx, total_files=len(paths))
         print("OK " + path.name, flush=True)
     except Exception as e:  # one bad file must not cost the whole batch
         failures += 1
@@ -350,7 +359,13 @@ def _denoise_dereverb_batch(
     return {p: dereverbed[dry[p]] for p in paths if p in dry and dry[p] in dereverbed}
 
 
-def _resemble_batch(paths: list[Path], out_dir: Path, repo_root: Path) -> dict[Path, Path]:
+def _resemble_batch(
+    paths: list[Path],
+    out_dir: Path,
+    repo_root: Path,
+    *,
+    on_progress: Callable[[float, str], None] | None = None,
+) -> dict[Path, Path]:
     """Run Resemble Enhance over every path in one .sep-venv process.
 
     The runner is directory-in/directory-out (one process = one model load for
@@ -446,6 +461,23 @@ def _resemble_batch(paths: list[Path], out_dir: Path, repo_root: Path) -> dict[P
         chunk_s,
         timeout,
     )
+    def _handle_line(line: str) -> None:
+        if on_progress is None or not line.startswith("PROGRESS "):
+            return
+        parts = line.split(None, 3)
+        if len(parts) < 4:
+            return
+        try:
+            f_idx, f_tot = (int(x) for x in parts[1].split("/", 1))
+            c_idx, c_tot = (int(x) for x in parts[2].split("/", 1))
+        except ValueError:
+            return
+        if f_tot <= 0 or c_tot <= 0:
+            return
+        name = parts[3].split("_", 1)[1] if "_" in parts[3] else parts[3]
+        frac = min(1.0, max(0.0, ((f_idx - 1) + min(1.0, c_idx / c_tot)) / f_tot))
+        on_progress(frac, f"enhancing {f_idx}/{f_tot}: {name} ({c_idx}/{c_tot})")
+
     try:
         # Streamed to disk rather than buffered: a generative pass over a whole
         # shoot is a long, chatty process, and the parent has no use for more
@@ -455,6 +487,7 @@ def _resemble_batch(paths: list[Path], out_dir: Path, repo_root: Path) -> dict[P
             timeout=timeout,
             log_dir=work_root,
             env=gpu_device_env(gpu_index=gpu_idx),
+            on_stdout_line=_handle_line if on_progress is not None else None,
         )
     except subprocess.TimeoutExpired as e:
         # Normalised to RuntimeError so the pipeline's optional-stage fallback
@@ -538,6 +571,8 @@ def run_batch(
     out_dir: Path,
     repo_root: Path,
     model_dir: Path | None = None,
+    *,
+    on_progress: Callable[[float, str], None] | None = None,
 ) -> dict[Path, Path]:
     """Run the selected enhancement backend over every path in one batch.
 
@@ -559,7 +594,7 @@ def run_batch(
     elif mode == "denoise_dereverb":
         raw = _denoise_dereverb_batch(paths, out_dir, repo_root, model_dir)
     elif mode == "resemble":
-        raw = _resemble_batch(paths, out_dir, repo_root)
+        raw = _resemble_batch(paths, out_dir, repo_root, on_progress=on_progress)
     else:
         raise RuntimeError(f"Voice enhancement mode '{mode}' is not available yet in this build.")
     return _conform_to_originals(raw, paths, out_dir)

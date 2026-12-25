@@ -502,7 +502,9 @@ def _render_complex(context: StageContext,
         enhanced, ambience, processed = process_audio(
             {camera.id: outputs[f"sync:{camera.id}"][0] for camera in cameras},
             {camera.id: project.source_dir / camera.path for camera in cameras},
-            report.parent / "audio-processing", sync,
+            report.parent / "audio-processing",
+            sync,
+            on_progress=lambda frac, msg: context.progress(0.89 + 0.08 * frac, msg),
         )
         artifacts.extend(processed)
         for asset_id, path in enhanced.items():
