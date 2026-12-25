@@ -15,7 +15,7 @@ dependencies = [
     "numpy>=1.26.0,<3",
     "platformdirs>=4.0.0,<5",
     "PyYAML>=6.0.1,<7",
-    "slint>=1.10.0",
+    "slint>=1.10.0a1; python_version >= '3.12'",
 ]
 
 [project.optional-dependencies]
