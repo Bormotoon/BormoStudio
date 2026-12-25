@@ -29,6 +29,7 @@ So the recorder is repaired once, for everyone:
 from __future__ import annotations
 
 import subprocess
+import tempfile
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -596,42 +597,46 @@ def write_repaired(
          *(["-af", audio_filter] if audio_filter else []),
          "-ac", str(channels), "-ar", str(sample_rate), "-f", "f32le", "-"],
         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    encoder = subprocess.Popen(
-        ["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "f32le", "-ar", str(sample_rate),
-         "-ac", str(channels), "-i", "-", "-c:a", codec, "-rf64", "auto", str(output)],
-        stdin=subprocess.PIPE, stderr=subprocess.PIPE)
-    assert decoder.stdout is not None and encoder.stdin is not None
-    inserts = [(round(loss.rec_s * sample_rate), index, loss)
-               for index, loss in enumerate(clock.applied)]
-    position = 0
-    tail = np.zeros((0, channels), np.float32)
-    frame = 4 * channels
-    try:
-        while True:
-            raw = decoder.stdout.read(CHUNK * frame)
-            data = np.frombuffer(raw[: len(raw) - len(raw) % frame], dtype="<f4").reshape(
-                -1, channels)
-            end = position + len(data)
-            cursor = 0
-            while inserts and (inserts[0][0] < end or not raw and inserts[0][0] <= end):
-                at, index, loss = inserts.pop(0)
-                cut = max(0, at - position)
-                encoder.stdin.write(data[cursor:cut].tobytes())
-                tail = np.concatenate([tail, data[cursor:cut]])[-int(0.3 * sample_rate):]
-                cursor = cut
-                encoder.stdin.write(_fill(fills.get(index), loss, tail, sample_rate,
-                                          channels).tobytes())
-            encoder.stdin.write(data[cursor:].tobytes())
-            tail = np.concatenate([tail, data[cursor:]])[-int(0.3 * sample_rate):]
-            position = end
-            if not raw:
-                break
-    finally:
-        decoder.stdout.close()
-        decoder.wait()
-        encoder.stdin.close()
-        error = encoder.stderr.read().decode(errors="replace") if encoder.stderr else ""
-        encoder.wait()
+    with tempfile.TemporaryFile() as err_file:
+        encoder = subprocess.Popen(
+            ["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "f32le", "-ar", str(sample_rate),
+             "-ac", str(channels), "-i", "-", "-c:a", codec, "-rf64", "auto", str(output)],
+            stdin=subprocess.PIPE, stderr=err_file)
+        assert decoder.stdout is not None and encoder.stdin is not None
+        inserts = [(round(loss.rec_s * sample_rate), index, loss)
+                   for index, loss in enumerate(clock.applied)]
+        position = 0
+        tail = np.zeros((0, channels), np.float32)
+        frame = 4 * channels
+        try:
+            while True:
+                raw = decoder.stdout.read(CHUNK * frame)
+                data = np.frombuffer(raw[: len(raw) - len(raw) % frame], dtype="<f4").reshape(
+                    -1, channels)
+                end = position + len(data)
+                cursor = 0
+                while inserts and (inserts[0][0] < end or not raw and inserts[0][0] <= end):
+                    at, index, loss = inserts.pop(0)
+                    cut = max(0, at - position)
+                    encoder.stdin.write(data[cursor:cut].tobytes())
+                    tail = np.concatenate([tail, data[cursor:cut]])[-int(0.3 * sample_rate):]
+                    cursor = cut
+                    encoder.stdin.write(_fill(fills.get(index), loss, tail, sample_rate,
+                                              channels).tobytes())
+                encoder.stdin.write(data[cursor:].tobytes())
+                tail = np.concatenate([tail, data[cursor:]])[-int(0.3 * sample_rate):]
+                position = end
+                if not raw:
+                    break
+        finally:
+            decoder.stdout.close()
+            if decoder.poll() is None:
+                decoder.kill()
+            decoder.wait()
+            encoder.stdin.close()
+            encoder.wait()
+            err_file.seek(0)
+            error = err_file.read().decode(errors="replace")
     if decoder.returncode or encoder.returncode:
         raise RuntimeError(f"recorder repair failed for {source.name}: {error.strip()}")
     return output

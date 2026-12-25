@@ -11,6 +11,7 @@ measured on, and exports reference them.
 from __future__ import annotations
 
 import subprocess
+import tempfile
 from collections.abc import Generator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -65,21 +66,27 @@ def _frames(
     command: list[str], channels: int, frames: int = CHUNK_FRAMES,
 ) -> Generator[np.ndarray, None, None]:
     """Decoded ``(n, channels)`` float32 chunks of an ffmpeg ``f32le`` pipe."""
-    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    assert process.stdout is not None
-    size = 4 * channels
-    try:
-        while True:
-            raw = process.stdout.read(frames * size)
-            if not raw:
-                break
-            usable = len(raw) - len(raw) % size
-            yield np.frombuffer(raw[:usable], dtype="<f4").reshape(-1, channels)
-    finally:
-        process.stdout.close()
-        error = process.stderr.read().decode(errors="replace") if process.stderr else ""
-        process.wait()
-    if process.returncode:
+    with tempfile.TemporaryFile() as err_file:
+        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=err_file)
+        assert process.stdout is not None
+        size = 4 * channels
+        finished = False
+        try:
+            while True:
+                raw = process.stdout.read(frames * size)
+                if not raw:
+                    finished = True
+                    break
+                usable = len(raw) - len(raw) % size
+                yield np.frombuffer(raw[:usable], dtype="<f4").reshape(-1, channels)
+        finally:
+            process.stdout.close()
+            if not finished and process.poll() is None:
+                process.kill()
+            process.wait()
+            err_file.seek(0)
+            error = err_file.read().decode(errors="replace")
+    if finished and process.returncode:
         raise RuntimeError(f"audio decoding failed: {error.strip()}")
 
 
@@ -203,34 +210,41 @@ def fill_voice(voice: Path, camera: Path, output: Path, runs: Sequence[Run], *, 
     voices = _frames(["ffmpeg", "-nostdin", "-v", "error", "-i", str(voice), "-map", "0:a:0",
                       "-f", "f32le", "-"], audio.channels)
     cameras = _frames(_camera_command(camera, stream=stream, pan=pan, rate=audio.sample_rate), 1)
-    encoder = subprocess.Popen(
-        ["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "f32le", "-ar", str(audio.sample_rate),
-         "-ac", str(audio.channels), "-i", "-", "-c:a", audio.codec, "-rf64", "auto",
-         str(output)], stdin=subprocess.PIPE, stderr=subprocess.PIPE)
-    assert encoder.stdin is not None
-    pending = np.zeros(0, np.float32)
-    position = 0
-    try:
-        for chunk in voices:
-            count = len(chunk)
-            while len(pending) < count:
-                more = next(cameras, None)
-                if more is None:
-                    break
-                pending = np.concatenate([pending, more[:, 0]])
-            own = np.zeros(count, np.float32)
-            own[:min(count, len(pending))] = pending[:count]
-            pending = pending[count:]
-            weights = _envelope(runs, position, count, fade)
-            mixed = chunk + (own * weights * gain)[:, None]
-            encoder.stdin.write(np.clip(mixed, -1.0, 1.0).astype("<f4").tobytes())
-            position += count
-    finally:
-        voices.close()
-        cameras.close()
-        encoder.stdin.close()
-        error = encoder.stderr.read().decode(errors="replace") if encoder.stderr else ""
-        encoder.wait()
+    with tempfile.TemporaryFile() as err_file:
+        encoder = subprocess.Popen(
+            [
+                "ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "f32le",
+                "-ar", str(audio.sample_rate), "-ac", str(audio.channels),
+                "-i", "-", "-c:a", audio.codec, "-rf64", "auto", str(output),
+            ],
+            stdin=subprocess.PIPE,
+            stderr=err_file,
+        )
+        assert encoder.stdin is not None
+        pending = np.zeros(0, np.float32)
+        position = 0
+        try:
+            for chunk in voices:
+                count = len(chunk)
+                while len(pending) < count:
+                    more = next(cameras, None)
+                    if more is None:
+                        break
+                    pending = np.concatenate([pending, more[:, 0]])
+                own = np.zeros(count, np.float32)
+                own[:min(count, len(pending))] = pending[:count]
+                pending = pending[count:]
+                weights = _envelope(runs, position, count, fade)
+                mixed = chunk + (own * weights * gain)[:, None]
+                encoder.stdin.write(np.clip(mixed, -1.0, 1.0).astype("<f4").tobytes())
+                position += count
+        finally:
+            voices.close()
+            cameras.close()
+            encoder.stdin.close()
+            encoder.wait()
+            err_file.seek(0)
+            error = err_file.read().decode(errors="replace")
     if encoder.returncode:
         raise RuntimeError(f"writing {output.name} failed: {error.strip()}")
     return output
