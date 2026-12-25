@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
+import os
 import queue
 import re
 import threading
@@ -12,10 +14,81 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
 from studio.core.workspace import published
 from studio.llm.json_utils import extract_first_json_value
+
+_DEFAULT_URLOPEN = urlopen
+
+
+class _KeepAlivePool:
+    """Thread-local HTTP/HTTPS keep-alive connection pool (stdlib http.client)."""
+
+    def __init__(self) -> None:
+        self._local = threading.local()
+
+    def _conns(self) -> dict[tuple[str, str, int], http.client.HTTPConnection]:
+        conns = getattr(self._local, "conns", None)
+        if conns is None:
+            conns = {}
+            self._local.conns = conns
+        return conns
+
+    def post(self, url: str, data: bytes, timeout: float) -> Any:
+        parts = urlsplit(url)
+        scheme = parts.scheme.lower()
+        host = parts.hostname or "127.0.0.1"
+        port = parts.port or (443 if scheme == "https" else 80)
+        path = parts.path or "/"
+        if parts.query:
+            path = f"{path}?{parts.query}"
+        key = (scheme, host, port)
+        headers = {
+            "Content-Type": "application/json",
+            "Connection": "keep-alive",
+            "Content-Length": str(len(data)),
+        }
+        conns = self._conns()
+        for attempt in range(2):
+            conn = conns.get(key)
+            if conn is None:
+                if scheme == "https":
+                    conn = http.client.HTTPSConnection(host, port, timeout=timeout)
+                else:
+                    conn = http.client.HTTPConnection(host, port, timeout=timeout)
+                conns[key] = conn
+            else:
+                conn.timeout = timeout
+            try:
+                conn.request("POST", path, body=data, headers=headers)
+                resp = conn.getresponse()
+                if resp.status >= 400:
+                    import io
+
+                    raw = resp.read()
+                    raise HTTPError(
+                        url, resp.status, resp.reason, resp.headers, io.BytesIO(raw)
+                    )
+                return resp
+            except (
+                http.client.RemoteDisconnected,
+                http.client.BadStatusLine,
+                BrokenPipeError,
+                ConnectionResetError,
+            ):
+                conns.pop(key, None)
+                try:
+                    conn.close()
+                except OSError:
+                    pass
+                if attempt == 1:
+                    raise
+        raise RuntimeError("unreachable")
+
+
+_KEEP_ALIVE_POOL = _KeepAlivePool()
 
 
 class CompletionProvider(Protocol):
@@ -55,6 +128,24 @@ class RequestOptions:
         )
 
 
+@dataclass(slots=True)
+class _ProviderState:
+    disable_thinking_kwargs: bool = False
+
+
+def _chat_completions_url(base_url: str) -> str:
+    """Normalize base_url with or without trailing slash or /v1 suffix."""
+    cleaned = base_url.rstrip("/")
+    if cleaned.endswith("/v1"):
+        return f"{cleaned}/chat/completions"
+    return f"{cleaned}/v1/chat/completions"
+
+
+def _normalized_endpoint(base_url: str) -> str:
+    cleaned = base_url.rstrip("/")
+    return cleaned[:-3] if cleaned.endswith("/v1") else cleaned
+
+
 @dataclass(frozen=True, slots=True)
 class LlamaProvider:
     base_url: str
@@ -63,6 +154,9 @@ class LlamaProvider:
     model_identity: str = ""
     timeout_s: float = 600.0
     options: RequestOptions = field(default_factory=RequestOptions)
+    _state: _ProviderState = field(
+        default_factory=_ProviderState, compare=False, hash=False, repr=False
+    )
 
     def complete(
         self, prompt: str, *, grammar: str | None = None, refresh: bool = False,
@@ -79,11 +173,12 @@ class LlamaProvider:
             "model": self.model,
             "messages": [{"role": "user", "content": prompt}],
             "temperature": self.options.temperature,
+        }
+        if not self._state.disable_thinking_kwargs:
             # Thinking templates (gemma4, qwen3) otherwise reason first, into
             # reasoning_content, and can spend the whole n_predict before a word
             # of the answer (Forge prefilled an empty thought for the same reason).
-            "chat_template_kwargs": {"enable_thinking": False},
-        }
+            body["chat_template_kwargs"] = {"enable_thinking": False}
         if self.options.n_predict is not None:
             body["max_tokens"] = self.options.n_predict
         if grammar:
@@ -97,7 +192,16 @@ class LlamaProvider:
                 text = self._stream(body) if self.options.watchdog else self._request(body)
                 break
             except HTTPError as exc:
-                if exc.code == 400 and "response_format" in body and _blames_schema(exc):
+                err_body = _read_http_error_body(exc)
+                if (
+                    exc.code == 400
+                    and "chat_template_kwargs" in body
+                    and _blames_thinking(err_body)
+                ):
+                    self._state.disable_thinking_kwargs = True
+                    del body["chat_template_kwargs"]
+                    continue
+                if exc.code == 400 and "response_format" in body and _blames_schema(err_body):
                     # This build cannot compile the schema: a simpler one, then none.
                     if remaining:
                         body["response_format"] = _response_format(remaining.pop(0))
@@ -106,6 +210,13 @@ class LlamaProvider:
                     continue
                 # The same request fails the same way on a client error.
                 if exc.code < 500 or attempt >= self.options.max_retries:
+                    if err_body:
+                        import io
+
+                        raise HTTPError(
+                            exc.url, exc.code, f"{exc.msg}: {err_body[:500]}",
+                            exc.hdrs, io.BytesIO(err_body.encode("utf-8")),
+                        ) from exc
                     raise
             except (WatchdogTimeout, URLError, ConnectionError, TimeoutError):
                 if attempt >= self.options.max_retries:
@@ -124,13 +235,23 @@ class LlamaProvider:
         return text
 
     def _post(self, body: dict[str, Any], timeout: float) -> Any:
-        request = Request(
-            self.base_url.rstrip("/") + "/v1/chat/completions",
-            data=json.dumps(body).encode(),
-            headers={"Content-Type": "application/json"},
-            method="POST",
+        url = _chat_completions_url(self.base_url)
+        data = json.dumps(body).encode()
+        has_proxy = bool(
+            os.environ.get("HTTP_PROXY")
+            or os.environ.get("HTTPS_PROXY")
+            or os.environ.get("http_proxy")
+            or os.environ.get("https_proxy")
         )
-        return urlopen(request, timeout=timeout)  # noqa: S310
+        if urlopen is not _DEFAULT_URLOPEN or has_proxy:
+            request = Request(
+                url,
+                data=data,
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            return urlopen(request, timeout=timeout)  # noqa: S310
+        return _KEEP_ALIVE_POOL.post(url, data, timeout)
 
     def _request(self, body: dict[str, Any]) -> str:
         with self._post(body, self.timeout_s) as response:
@@ -191,7 +312,7 @@ class LlamaProvider:
         material = json.dumps(
             {
                 "version": 2,
-                "endpoint": self.base_url.rstrip("/"),
+                "endpoint": _normalized_endpoint(self.base_url),
                 "model": self.model,
                 "model_identity": self.model_identity,
                 "prompt": prompt,
@@ -225,13 +346,26 @@ def _response_format(schema: dict[str, Any]) -> dict[str, Any]:
     return {"type": "json_schema", "json_schema": {"name": "answer", "schema": schema}}
 
 
-def _blames_schema(error: HTTPError) -> bool:
-    """Whether an HTTP 400 body blames the schema or its grammar."""
+def _read_http_error_body(error: HTTPError) -> str:
     try:
-        body = error.read().decode("utf-8", "replace").lower()
+        return error.read().decode("utf-8", "replace")
     except (OSError, ValueError):
-        return False
-    return any(token in body for token in ("schema", "grammar", "gbnf", "response_format"))
+        return ""
+
+
+def _blames_schema(body: str) -> bool:
+    """Whether an HTTP 400 body blames the schema or its grammar."""
+    lower = body.lower()
+    return any(token in lower for token in ("schema", "grammar", "gbnf", "response_format"))
+
+
+def _blames_thinking(body: str) -> bool:
+    """Whether an HTTP 400 body rejects llama.cpp's chat_template_kwargs."""
+    lower = body.lower()
+    return any(
+        token in lower
+        for token in ("chat_template_kwargs", "enable_thinking", "extra_body", "unknown field")
+    )
 
 
 def _abort(response: Any) -> None:

@@ -6,6 +6,7 @@ import functools
 import json
 import os
 import signal
+import socket
 import subprocess
 import time
 from collections.abc import Callable
@@ -29,6 +30,13 @@ class LlamaServer:
     def start(self) -> int:
         if self.process and self.process.poll() is None:
             return self.process.pid
+        with socket.socket() as probe:
+            try:
+                probe.bind(("127.0.0.1", self.port))
+            except OSError as exc:
+                raise RuntimeError(
+                    f"llama-server port {self.port} is already occupied; choose another port"
+                ) from exc
         self.work_dir.mkdir(parents=True, exist_ok=True)
         command = [str(self.executable), "-m", str(self.model), "--host", "127.0.0.1",
                    "--port", str(self.port), *self.arguments]

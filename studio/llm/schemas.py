@@ -178,3 +178,68 @@ FALLBACK_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["summary"],
     },
 }
+
+PROOFREAD_SEGMENTS_SCHEMA: dict[str, Any] = _flat_list_schema(
+    "segments",
+    {"id": "integer", "text": "string"},
+    ["id", "text"],
+)
+
+SPEAKER_NAMES_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "names": {
+            "type": "object",
+            "additionalProperties": {"type": "string"},
+        },
+    },
+    "required": ["names"],
+}
+
+ROUGHCUT_CHUNK_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "start": {
+            "type": ["object", "null"],
+            "properties": {
+                "phrase": {"type": "integer"},
+                "reason": {"type": "string"},
+            },
+            "required": ["phrase"],
+        },
+        "slips": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "phrase": {"type": "integer"},
+                    "quote": {"type": "string"},
+                    "fix": {"type": "string"},
+                    "reason": {"type": "string"},
+                    "confidence": {"type": "number"},
+                },
+                "required": ["phrase", "quote", "confidence"],
+            },
+        },
+        "fillers": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "phrase": {"type": "integer"},
+                    "quote": {"type": "string"},
+                    "reason": {"type": "string"},
+                    "confidence": {"type": "number"},
+                },
+                "required": ["phrase", "quote", "confidence"],
+            },
+        },
+    },
+    "required": ["slips", "fillers"],
+}
+
+ROUGHCUT_DELIVERY_SCHEMA: dict[str, Any] = _flat_list_schema(
+    "choices",
+    {"group": "integer", "take": "integer", "reason": "string", "confidence": "number"},
+    ["group", "take", "confidence"],
+)

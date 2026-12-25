@@ -78,3 +78,75 @@ def test_timeout_retries_use_configured_timeout_without_caching_failure(tmp_path
     assert budget.retries_used == 1
     provider.complete("prompt")
     assert len(calls) == 2
+
+
+def test_base_url_normalization_with_and_without_v1(tmp_path: Path, monkeypatch) -> None:
+    urls: list[str] = []
+
+    def request(req, **kwargs):
+        urls.append(req.full_url)
+        return io.BytesIO(b'{"choices":[{"message":{"content":"ok"}}]}')
+
+    monkeypatch.setattr(providers, "urlopen", request)
+    for base in (
+        "http://localhost:8080",
+        "http://localhost:8080/",
+        "http://localhost:8080/v1",
+        "http://localhost:8080/v1/",
+    ):
+        p = providers.LlamaProvider(base, "local", None)
+        assert p.complete("hello") == "ok"
+    assert urls == ["http://localhost:8080/v1/chat/completions"] * 4
+    p_proxy = providers.LlamaProvider("http://host/api/v1", "local", None)
+    assert p_proxy.complete("hello") == "ok"
+    assert urls[-1] == "http://host/api/v1/chat/completions"
+
+
+def test_thinking_kwargs_fallback_and_http_error_body_preserved(monkeypatch) -> None:
+    from urllib.error import HTTPError
+
+    payloads: list[dict[str, object]] = []
+
+    def request(req, **kwargs):
+        data = json.loads(req.data.decode("utf-8"))
+        payloads.append(data)
+        if "chat_template_kwargs" in data:
+            raise HTTPError(
+                req.full_url, 400, "Bad Request", {},  # type: ignore[arg-type]
+                io.BytesIO(b'{"error":"unknown field chat_template_kwargs"}'),
+            )
+        return io.BytesIO(b'{"choices":[{"message":{"content":"ok"}}]}')
+
+    monkeypatch.setattr(providers, "urlopen", request)
+    provider = providers.LlamaProvider("http://localhost:8080/v1", "local", None)
+    assert provider.complete("first") == "ok"
+    assert "chat_template_kwargs" in payloads[0]
+    assert "chat_template_kwargs" not in payloads[1]
+    # Remembered for subsequent requests on this instance.
+    assert provider.complete("second") == "ok"
+    assert "chat_template_kwargs" not in payloads[2]
+
+    def fail_400(req, **kwargs):
+        raise HTTPError(
+            req.full_url, 400, "Bad Request", {},  # type: ignore[arg-type]
+            io.BytesIO(b'{"error":"model not found"}'),
+        )
+
+    monkeypatch.setattr(providers, "urlopen", fail_400)
+    with pytest.raises(HTTPError, match="model not found"):
+        provider.complete("third")
+
+
+def test_json_request_budget_is_thread_safe() -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    class _CountingProvider:
+        def complete(self, prompt: str, **_kwargs: object) -> str:
+            return '{"ok": true}'
+
+    budget = JsonRequestBudget(retries=0, remaining=100)
+    provider = _CountingProvider()
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(lambda i: budget.request(provider, f"p{i}"), range(64)))
+    assert len(results) == 64
+    assert budget.attempts == 64

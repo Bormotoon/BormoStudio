@@ -1,8 +1,9 @@
 """Bounded extra attempts shared by all JSON requests in one stage run."""
 
+import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 from urllib.error import HTTPError
 
@@ -17,6 +18,9 @@ class JsonRequestBudget:
     retries_used: int = 0
     backoff_s: float = 1.0
     backoff_total_s: float = 0.0
+    _lock: threading.Lock = field(
+        default_factory=threading.Lock, init=False, repr=False, compare=False
+    )
 
     def request(
         self,
@@ -28,7 +32,8 @@ class JsonRequestBudget:
         """``schemas`` (strictest first) constrain the answer on providers that take them."""
         extra: dict[str, Any] = {"schemas": schemas} if schemas else {}
         for attempt in range(self.retries + 1):
-            self.attempts += 1
+            with self._lock:
+                self.attempts += 1
             try:
                 text = (
                     provider.complete(prompt, refresh=True, **extra)
@@ -40,10 +45,11 @@ class JsonRequestBudget:
             except (OSError, ValueError, KeyError, IndexError, TypeError) as exc:
                 if isinstance(exc, HTTPError) and exc.code not in {408, 429, 500, 502, 503, 504}:
                     raise
-                if attempt >= self.retries or self.remaining <= 0:
-                    raise
-                self.remaining -= 1
-                self.retries_used += 1
+                with self._lock:
+                    if attempt >= self.retries or self.remaining <= 0:
+                        raise
+                    self.remaining -= 1
+                    self.retries_used += 1
                 if isinstance(exc, OSError):
                     delay = min(30.0, self.backoff_s * (2 ** min(attempt, 10)))
                     if isinstance(exc, HTTPError) and exc.headers is not None:
@@ -55,4 +61,5 @@ class JsonRequestBudget:
                             pass
                     if delay > 0:
                         time.sleep(delay)
-                        self.backoff_total_s += delay
+                        with self._lock:
+                            self.backoff_total_s += delay
