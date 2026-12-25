@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import queue
+import re
 import threading
 import time
 from dataclasses import dataclass, field
@@ -113,6 +114,9 @@ class LlamaProvider:
             attempt += 1
         if not isinstance(text, str) or not text.strip():
             raise ValueError("local LLM returned no text content")
+        text = _strip_model_control_tokens(text)
+        if not text:
+            raise ValueError("local LLM returned no text content")
         if cache:
             cache.parent.mkdir(parents=True, exist_ok=True)
             with published(cache) as temporary:
@@ -203,6 +207,18 @@ class LlamaProvider:
         )
         digest = hashlib.sha256(material.encode()).hexdigest()
         return self.cache_dir / f"{digest}.txt"
+
+
+_CONTROL_TOKEN_RE = re.compile(
+    r"<\|channel>.*?<channel\|>|<\|channel>|<channel\|>|<\|turn>[^\n]*|<turn\|>|\ufffd+",
+    flags=re.DOTALL,
+)
+
+
+def _strip_model_control_tokens(text: str) -> str:
+    """Remove leaked <think> and Gemma 4 channel/turn control tokens."""
+    cleaned = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL)
+    return _CONTROL_TOKEN_RE.sub("", cleaned).strip()
 
 
 def _response_format(schema: dict[str, Any]) -> dict[str, Any]:

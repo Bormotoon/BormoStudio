@@ -1,0 +1,2033 @@
+import { ScrollView, LineEdit } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { I18n } from "i18n.slint";
+export { I18n, Theme }
+import {
+    BentoCard,
+    ModeCard,
+    NavItem,
+    OptionChip,
+    PillBadge,
+    SegmentedToggle,
+    StepCounter,
+    StudioButton,
+    StudioSwitch,
+} from "components.slint";
+
+export struct QueueItem {
+    name: string,
+    path: string,
+    status: string,      // "pending" | "running" | "done" | "error"
+    status-label: string,
+}
+
+export struct EndpointRow {
+    label: string,
+    base-url: string,
+    model-name: string,
+    active: bool,
+}
+
+export struct GgufRow {
+    name: string,
+    path: string,
+    size-label: string,
+    active: bool,
+}
+
+export struct ModelRow {
+    name: string,
+    title: string,
+    kind: string,
+    installed: bool,
+}
+
+export struct SettingRow {
+    key: string,
+    section: string,
+    group: string,
+    label: string,
+    help: string,
+    kind: string,        // "bool" | "text"
+    bool-val: bool,
+    text-val: string,
+    dirty: bool,
+}
+
+export struct CheckRow {
+    label: string,
+    detail: string,
+    ok: bool,
+}
+
+export struct PreviewClipRow {
+    rel-path: string,
+    name: string,
+    role: string,          // "camera" | "recorder"
+    duration-label: string,
+    meta-label: string,    // timestamp / basis
+    width-frac: float,
+    accent: color,
+    tint: color,
+    is-manual: bool,
+}
+
+export struct PreviewTrackRow {
+    track-id: string,
+    label: string,
+    role: string,          // "camera" | "recorder"
+    duration-label: string,
+    trailing-frac: float,
+    accent: color,
+    tint: color,
+    clips: [PreviewClipRow],
+}
+
+export component StudioWindow inherits Window {
+    title: "BormoStudio";
+    preferred-width: 1240px;
+    preferred-height: 820px;
+    min-width: 760px;
+    min-height: 560px;
+    background: Theme.canvas;
+
+    // Global shell state
+    in-out property <bool> show-onboarding: false;
+    in-out property <int> onboarding-step: 0;   // 0..2
+    in-out property <bool> advanced-mode: false;
+    in-out property <int> active-nav: 0;        // 0=Start, 1=Work, 2=Result, 3=LLM, 4=Settings, 5=Help
+    in-out property <int> wizard-step: 0;       // 0=Mode, 1=Source, 2=Params, 3=Launch
+    in-out property <bool> dark-mode <=> Theme.dark-mode;
+    in-out property <float> ui-scale <=> Theme.scale;
+    in-out property <string> ui-lang <=> I18n.lang;
+    property <bool> compact: root.width < 880px;
+
+    // Onboarding system checks
+    in-out property <[CheckRow]> system-checks: [];
+
+    // Workflow & batch queue state
+    in-out property <string> mode: "clips";     // "clips" | "multicam"
+    in-out property <string> manual-path-input: "";
+    in-out property <[QueueItem]> queue-items: [];
+    in-out property <string> source-display: "";
+    in-out property <string> source-meta: "";
+    in-out property <bool> has-source: false;
+    in-out property <string> status-hint: "";
+
+    // Short Clips parameters
+    in-out property <string> language: "ru";
+    in-out property <int> reels-count: 5;
+    in-out property <int> stories-count: 2;
+    in-out property <int> reel-min-s: 30;
+    in-out property <int> reel-max-s: 60;
+    in-out property <string> reels-layout: "video";
+    in-out property <bool> reels-tracking: true;
+    in-out property <bool> reels-faceless-fit: true;
+    in-out property <bool> reels-loudnorm: true;
+    in-out property <bool> reels-burn-subs: true;
+    in-out property <bool> reels-proofread: false;
+    in-out property <bool> reels-article: false;
+
+    // Multicam parameters
+    in-out property <string> sync-mode: "auto";
+    in-out property <string> sync-enhance: "off";
+    in-out property <bool> enhance-denoise-ok: false;
+    in-out property <bool> enhance-dereverb-ok: false;
+    in-out property <bool> enhance-resemble-ok: false;
+    in-out property <string> enhance-status-msg: "";
+    in-out property <bool> sync-pause-duck: false;
+    in-out property <bool> sync-roughcut: true;
+    in-out property <bool> sync-roughcut-llm: false;
+    in-out property <string> sync-speakers: "auto";
+    in-out property <bool> exp-fcpxml: true;
+    in-out property <bool> exp-xmeml: true;
+    in-out property <bool> exp-otio: false;
+    in-out property <bool> sync-markers: true;
+    in-out property <bool> sync-review: false;
+    in-out property <int> sync-review-height: 720;
+
+    // Preliminary timeline preview (Source step, multicam mode)
+    in-out property <[PreviewTrackRow]> preview-camera-tracks: [];
+    in-out property <[PreviewTrackRow]> preview-recorder-tracks: [];
+    in-out property <bool> preview-has-manual: false;
+    in-out property <string> preview-duration-mid: "";
+    in-out property <string> preview-duration-end: "";
+
+    // Summary, Work & Result state
+    in-out property <string> summary-text: "";
+    in-out property <bool> is-running: false;
+    in-out property <float> progress: 0.0;
+    in-out property <string> progress-label: "";
+    in-out property <string> progress-eta: "";
+    in-out property <string> batch-progress-label: "";
+    in-out property <string> work-log: "";
+    in-out property <string> result-text: "";
+    in-out property <bool> has-result: false;
+
+    // LLM & Models state
+    in-out property <string> llm-active-summary: "";
+    in-out property <string> llama-bin-path: "";
+    in-out property <[EndpointRow]> discovered-endpoints: [];
+    in-out property <[GgufRow]> discovered-ggufs: [];
+    in-out property <string> custom-llm-url: "";
+    in-out property <string> custom-llm-model: "";
+    in-out property <string> custom-gguf-path: "";
+    in-out property <string> llm-status-msg: "";
+    in-out property <[ModelRow]> models: [];
+
+    // Full Settings Editor state
+    in-out property <[string]> settings-sections: [];
+    in-out property <string> active-settings-section: "all";
+    in-out property <string> settings-filter: "";
+    in-out property <[SettingRow]> settings-rows: [];
+    in-out property <string> settings-status: "";
+
+    // Callbacks wired to Python controller
+    callback language-changed(string);
+    callback prefs-changed();
+    callback finish-onboarding();
+    callback start-onboarding();
+    callback choose-video-files();
+    callback choose-folder();
+    callback apply-manual-path(string);
+    callback remove-queue-item(int);
+    callback clear-queue();
+    callback refresh-summary();
+    callback start-processing();
+    callback cancel-processing();
+    callback reset-to-wizard();
+    callback open-export-folder();
+    callback rescan-llm();
+    callback select-endpoint(string, string);
+    callback select-gguf(string);
+    callback save-custom-llm();
+    callback install-model(string);
+    callback filter-settings(string, string);
+    callback update-setting-bool(string, bool);
+    callback update-setting-text(string, string);
+    callback save-all-settings();
+    callback reset-all-settings();
+    pure callback pack-drag-clip(string) -> data-transfer;
+    pure callback unpack-drag-clip(data-transfer) -> string;
+    callback preview-drop-clip(string, string, string, string);
+    callback preview-add-track(string);
+    callback preview-rename-track(string, string, string);
+    callback preview-reset-order();
+
+    // =========================================================================
+    // MAIN SHELL
+    // =========================================================================
+    HorizontalLayout {
+        spacing: 0px;
+
+        // Left Sidebar — ONLY visible in Advanced mode (Basic mode = clean wizard only!)
+        Rectangle {
+            width: root.advanced-mode ? 236px * Theme.scale : 0px;
+            clip: true;
+            background: Theme.sidebar;
+            animate width { duration: 220ms; easing: cubic-bezier(0.2, 0, 0, 1); }
+            animate background { duration: 180ms; }
+
+            Rectangle {
+                x: parent.width - 1px;
+                width: 1px;
+                height: parent.height;
+                background: Theme.border;
+            }
+
+            VerticalLayout {
+                padding: 16px * Theme.scale;
+                spacing: 6px * Theme.scale;
+
+                HorizontalLayout {
+                    spacing: 10px * Theme.scale;
+                    padding-bottom: 12px * Theme.scale;
+
+                    Rectangle {
+                        width: 36px * Theme.scale;
+                        height: 36px * Theme.scale;
+                        border-radius: Theme.radius-md;
+                        background: @linear-gradient(135deg, Theme.primary 0%, Theme.purple 100%);
+                        Text {
+                            text: "BS";
+                            color: #FFFFFF;
+                            font-size: 14px * Theme.scale;
+                            font-weight: 800;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 1px;
+                        Text {
+                            text: "BormoStudio";
+                            font-size: 17px * Theme.scale;
+                            font-weight: 700;
+                            color: Theme.text-primary;
+                        }
+                        Text {
+                            text: I18n.app-subtitle;
+                            font-size: 10px * Theme.scale;
+                            font-weight: 700;
+                            color: Theme.text-muted;
+                            letter-spacing: 0.7px;
+                        }
+                    }
+                }
+
+                NavItem { icon: "✦"; label: I18n.nav-start; active: root.active-nav == 0; clicked => { root.active-nav = 0; } }
+                NavItem { icon: "⚡"; label: root.is-running ? I18n.nav-work-busy : I18n.nav-work; active: root.active-nav == 1; clicked => { root.active-nav = 1; } }
+                NavItem { icon: "✓"; label: I18n.nav-result; active: root.active-nav == 2; clicked => { root.active-nav = 2; } }
+                NavItem {
+                    icon: "◈";
+                    label: I18n.nav-llm;
+                    active: root.active-nav == 3;
+                    clicked => { root.active-nav = 3; root.rescan-llm(); }
+                }
+                NavItem {
+                    icon: "⚙";
+                    label: I18n.nav-settings;
+                    active: root.active-nav == 4;
+                    clicked => {
+                        root.active-nav = 4;
+                        root.filter-settings(root.active-settings-section, root.settings-filter);
+                    }
+                }
+                NavItem { icon: "?"; label: I18n.nav-help; active: root.active-nav == 5; clicked => { root.active-nav = 5; } }
+
+                Rectangle { vertical-stretch: 1; }
+            }
+        }
+
+        // Right Workspace (TopBar + Active Screen)
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 0px;
+
+            // Top Header Bar
+            Rectangle {
+                height: 58px * Theme.scale;
+                background: Theme.topbar;
+                animate background { duration: 180ms; }
+
+                Rectangle {
+                    y: parent.height - 1px;
+                    width: parent.width;
+                    height: 1px;
+                    background: Theme.border;
+                }
+
+                HorizontalLayout {
+                    padding-left: 18px * Theme.scale;
+                    padding-right: 18px * Theme.scale;
+                    spacing: 10px * Theme.scale;
+                    alignment: space-between;
+
+                    // Left: Brand in Basic mode, Page title in Advanced mode
+                    HorizontalLayout {
+                        spacing: 10px * Theme.scale;
+                        alignment: start;
+
+                        if !root.advanced-mode: HorizontalLayout {
+                            spacing: 9px * Theme.scale;
+                            Rectangle {
+                                width: 32px * Theme.scale;
+                                height: 32px * Theme.scale;
+                                border-radius: 9px * Theme.scale;
+                                background: @linear-gradient(135deg, Theme.primary 0%, Theme.purple 100%);
+                                Text {
+                                    text: "BS";
+                                    color: #FFFFFF;
+                                    font-size: 13px * Theme.scale;
+                                    font-weight: 800;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                Text {
+                                    text: "BormoStudio";
+                                    font-size: Theme.font-section;
+                                    font-weight: 700;
+                                    color: Theme.text-primary;
+                                }
+                            }
+                        }
+
+                        if root.advanced-mode: VerticalLayout {
+                            alignment: center;
+                            spacing: 1px;
+                            Text {
+                                text: root.active-nav == 0 ? I18n.nav-start
+                                    : root.active-nav == 1 ? I18n.nav-work
+                                    : root.active-nav == 2 ? I18n.nav-result
+                                    : root.active-nav == 3 ? I18n.nav-llm
+                                    : root.active-nav == 4 ? I18n.nav-settings
+                                    : I18n.nav-help;
+                                font-size: Theme.font-section;
+                                font-weight: 700;
+                                color: Theme.text-primary;
+                            }
+                            Text {
+                                text: root.active-nav == 0 ? I18n.hint-start
+                                    : root.active-nav == 1 ? I18n.hint-work
+                                    : root.active-nav == 2 ? I18n.hint-result
+                                    : root.active-nav == 3 ? I18n.hint-llm
+                                    : root.active-nav == 4 ? I18n.hint-settings
+                                    : I18n.hint-help;
+                                font-size: Theme.font-xs;
+                                color: Theme.text-muted;
+                            }
+                        }
+                    }
+
+                    // Right Controls: Basic/Advanced + RU/EN + Scale + Theme + Help
+                    HorizontalLayout {
+                        spacing: 8px * Theme.scale;
+                        alignment: end;
+
+                        SegmentedToggle {
+                            min-width: 176px * Theme.scale;
+                            left-label: I18n.mode-basic;
+                            right-label: I18n.mode-advanced;
+                            right-active <=> root.advanced-mode;
+                            toggled(adv) => {
+                                if (!adv && root.active-nav > 2 && root.active-nav != 5) {
+                                    root.active-nav = 0;
+                                }
+                                root.prefs-changed();
+                            }
+                        }
+
+                        SegmentedToggle {
+                            min-width: 82px * Theme.scale;
+                            left-label: "RU";
+                            right-label: "EN";
+                            right-active: root.ui-lang == "en";
+                            toggled(is-en) => {
+                                root.language-changed(is-en ? "en" : "ru");
+                            }
+                        }
+
+                        // Scale pill
+                        Rectangle {
+                            height: 34px * Theme.scale;
+                            border-radius: Theme.radius-md;
+                            background: Theme.surface-subtle;
+                            border-width: 1px;
+                            border-color: Theme.border;
+
+                            HorizontalLayout {
+                                padding-left: 4px * Theme.scale;
+                                padding-right: 4px * Theme.scale;
+                                spacing: 2px;
+
+                                Rectangle {
+                                    width: 26px * Theme.scale;
+                                    border-radius: 6px * Theme.scale;
+                                    background: zm-out.has-hover ? Theme.surface-hover : transparent;
+                                    Text { text: "−"; font-size: Theme.font-sm; font-weight: 700; color: Theme.text-secondary; horizontal-alignment: center; vertical-alignment: center; }
+                                    zm-out := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => {
+                                            if (Theme.scale > 0.81) {
+                                                Theme.scale = Math.round((Theme.scale - 0.1) * 100) / 100;
+                                                root.prefs-changed();
+                                            }
+                                        }
+                                    }
+                                }
+                                Rectangle {
+                                    min-width: 46px * Theme.scale;
+                                    border-radius: 6px * Theme.scale;
+                                    background: zm-rst.has-hover ? Theme.surface-hover : transparent;
+                                    Text { text: Math.round(Theme.scale * 100) + "%"; font-size: Theme.font-xs; font-weight: 700; color: Theme.text-primary; horizontal-alignment: center; vertical-alignment: center; }
+                                    zm-rst := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { Theme.scale = 1.0; root.prefs-changed(); }
+                                    }
+                                }
+                                Rectangle {
+                                    width: 26px * Theme.scale;
+                                    border-radius: 6px * Theme.scale;
+                                    background: zm-in.has-hover ? Theme.surface-hover : transparent;
+                                    Text { text: "+"; font-size: Theme.font-sm; font-weight: 700; color: Theme.text-secondary; horizontal-alignment: center; vertical-alignment: center; }
+                                    zm-in := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => {
+                                            if (Theme.scale < 1.49) {
+                                                Theme.scale = Math.round((Theme.scale + 0.1) * 100) / 100;
+                                                root.prefs-changed();
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        StudioButton {
+                            text: Theme.dark-mode ? I18n.theme-light : I18n.theme-dark;
+                            variant: "chip";
+                            clicked => {
+                                Theme.dark-mode = !Theme.dark-mode;
+                                root.prefs-changed();
+                            }
+                        }
+
+                        if !root.advanced-mode: StudioButton {
+                            text: root.active-nav == 5 ? "✕" : "?";
+                            variant: "chip";
+                            clicked => {
+                                root.active-nav = root.active-nav == 5 ? 0 : 5;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // =================================================================
+            // PAGE 0: WIZARD (Basic & Advanced)
+            // =================================================================
+            if root.active-nav == 0: VerticalLayout {
+                vertical-stretch: 1;
+                padding: 24px * Theme.scale;
+                spacing: 16px * Theme.scale;
+
+                // Top Stepper Bar
+                BentoCard {
+                    height: 50px * Theme.scale;
+                    HorizontalLayout {
+                        padding: 5px * Theme.scale;
+                        spacing: 6px * Theme.scale;
+
+                        for step[idx] in [I18n.step-1, I18n.step-2, I18n.step-3, I18n.step-4]: Rectangle {
+                            horizontal-stretch: 1;
+                            border-radius: Theme.radius-md;
+                            property <bool> is-active: root.wizard-step == idx;
+                            property <bool> is-done: idx < root.wizard-step;
+                            property <bool> can-click: idx <= 1 || root.has-source;
+
+                            background: is-active ? Theme.primary
+                                      : is-done ? Theme.success-soft
+                                      : step-touch.has-hover && can-click ? Theme.surface-hover
+                                      : transparent;
+                            animate background { duration: 160ms; easing: cubic-bezier(0.2, 0, 0, 1); }
+
+                            Text {
+                                text: step;
+                                font-size: Theme.font-sm;
+                                font-weight: is-active || is-done ? 700 : 600;
+                                color: is-active ? Theme.on-primary
+                                     : is-done ? Theme.success
+                                     : can-click ? Theme.text-muted
+                                     : Theme.text-disabled;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+
+                            step-touch := TouchArea {
+                                enabled: can-click;
+                                mouse-cursor: can-click ? pointer : default;
+                                clicked => {
+                                    root.wizard-step = idx;
+                                    if (idx == 3) { root.refresh-summary(); }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                ScrollView {
+                    vertical-stretch: 1;
+
+                    VerticalLayout {
+                        padding-right: 6px;
+                        padding-bottom: 12px;
+                        spacing: 16px * Theme.scale;
+
+                        // STEP 0: Workflow selection
+                        if root.wizard-step == 0: VerticalLayout {
+                            spacing: 14px * Theme.scale;
+
+                            Text { text: I18n.wizard-mode-title; font-size: Theme.font-hero; font-weight: 700; color: Theme.text-primary; }
+                            Text { text: I18n.wizard-mode-sub; font-size: Theme.font-body; color: Theme.text-muted; wrap: word-wrap; }
+
+                            if !root.compact: HorizontalLayout {
+                                spacing: 18px * Theme.scale;
+
+                                ModeCard {
+                                    horizontal-stretch: 1;
+                                    icon: "🎬";
+                                    badge: I18n.clips-badge;
+                                    accent: "purple";
+                                    title: I18n.clips-title;
+                                    subtitle: I18n.clips-sub;
+                                    bullet-1: I18n.clips-b1;
+                                    bullet-2: I18n.clips-b2;
+                                    bullet-3: I18n.clips-b3;
+                                    selected: root.mode == "clips";
+                                    clicked => { root.mode = "clips"; }
+                                    double-clicked => { root.mode = "clips"; root.wizard-step = 1; }
+                                }
+                                ModeCard {
+                                    horizontal-stretch: 1;
+                                    icon: "🎛️";
+                                    badge: I18n.multicam-badge;
+                                    accent: "blue";
+                                    title: I18n.multicam-title;
+                                    subtitle: I18n.multicam-sub;
+                                    bullet-1: I18n.multicam-b1;
+                                    bullet-2: I18n.multicam-b2;
+                                    bullet-3: I18n.multicam-b3;
+                                    selected: root.mode == "multicam";
+                                    clicked => { root.mode = "multicam"; }
+                                    double-clicked => { root.mode = "multicam"; root.wizard-step = 1; }
+                                }
+                            }
+
+                            if root.compact: VerticalLayout {
+                                spacing: 14px * Theme.scale;
+
+                                ModeCard {
+                                    icon: "🎬";
+                                    badge: I18n.clips-badge;
+                                    accent: "purple";
+                                    title: I18n.clips-title;
+                                    subtitle: I18n.clips-sub;
+                                    bullet-1: I18n.clips-b1;
+                                    bullet-2: I18n.clips-b2;
+                                    bullet-3: I18n.clips-b3;
+                                    selected: root.mode == "clips";
+                                    clicked => { root.mode = "clips"; }
+                                    double-clicked => { root.mode = "clips"; root.wizard-step = 1; }
+                                }
+                                ModeCard {
+                                    icon: "🎛️";
+                                    badge: I18n.multicam-badge;
+                                    accent: "blue";
+                                    title: I18n.multicam-title;
+                                    subtitle: I18n.multicam-sub;
+                                    bullet-1: I18n.multicam-b1;
+                                    bullet-2: I18n.multicam-b2;
+                                    bullet-3: I18n.multicam-b3;
+                                    selected: root.mode == "multicam";
+                                    clicked => { root.mode = "multicam"; }
+                                    double-clicked => { root.mode = "multicam"; root.wizard-step = 1; }
+                                }
+                            }
+                        }
+
+                        // STEP 1: Media & Multi-video Queue
+                        if root.wizard-step == 1: VerticalLayout {
+                            spacing: 14px * Theme.scale;
+
+                            Text {
+                                text: root.mode == "clips" ? I18n.source-clips-title : I18n.source-mc-title;
+                                font-size: Theme.font-hero;
+                                font-weight: 700;
+                                color: Theme.text-primary;
+                            }
+                            Text {
+                                text: root.mode == "clips" ? I18n.source-clips-sub : I18n.source-mc-sub;
+                                font-size: Theme.font-body;
+                                color: Theme.text-muted;
+                                wrap: word-wrap;
+                            }
+
+                            BentoCard {
+                                VerticalLayout {
+                                    padding: Theme.space-lg;
+                                    spacing: 12px * Theme.scale;
+
+                                    HorizontalLayout {
+                                        spacing: 10px * Theme.scale;
+                                        if root.mode == "clips": StudioButton {
+                                            text: I18n.btn-add-videos;
+                                            variant: "primary";
+                                            clicked => { root.choose-video-files(); }
+                                        }
+                                        StudioButton {
+                                            text: I18n.btn-add-folder;
+                                            variant: root.mode == "clips" ? "default" : "primary";
+                                            clicked => { root.choose-folder(); }
+                                        }
+                                        if root.has-source && root.mode == "clips": StudioButton {
+                                            text: I18n.btn-clear-queue;
+                                            variant: "ghost";
+                                            clicked => { root.clear-queue(); }
+                                        }
+                                        Rectangle { horizontal-stretch: 1; }
+                                    }
+
+                                    HorizontalLayout {
+                                        spacing: 8px * Theme.scale;
+                                        LineEdit {
+                                            horizontal-stretch: 1;
+                                            text <=> root.manual-path-input;
+                                            placeholder-text: I18n.path-placeholder;
+                                            accepted(txt) => { root.apply-manual-path(txt); }
+                                        }
+                                        StudioButton {
+                                            text: I18n.btn-apply;
+                                            variant: "default";
+                                            clicked => { root.apply-manual-path(root.manual-path-input); }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Batch Queue Card (Short Clips mode)
+                            if root.mode == "clips": BentoCard {
+                                highlighted: root.has-source;
+                                VerticalLayout {
+                                    padding: Theme.space-lg;
+                                    spacing: 10px * Theme.scale;
+
+                                    HorizontalLayout {
+                                        alignment: space-between;
+                                        Text {
+                                            text: I18n.queue-title;
+                                            font-size: Theme.font-section;
+                                            font-weight: 700;
+                                            color: Theme.text-primary;
+                                        }
+                                        if root.source-meta != "": PillBadge {
+                                            text: root.source-meta;
+                                            variant: "green";
+                                        }
+                                    }
+
+                                    if !root.has-source: Text {
+                                        text: I18n.queue-empty;
+                                        font-size: Theme.font-body;
+                                        color: Theme.text-muted;
+                                    }
+
+                                    for item[idx] in root.queue-items: Rectangle {
+                                        border-radius: Theme.radius-md;
+                                        background: Theme.surface-subtle;
+                                        border-width: 1px;
+                                        border-color: Theme.border;
+
+                                        HorizontalLayout {
+                                            padding: 10px * Theme.scale;
+                                            spacing: 10px * Theme.scale;
+                                            alignment: space-between;
+
+                                            VerticalLayout {
+                                                horizontal-stretch: 1;
+                                                spacing: 2px;
+                                                Text {
+                                                    text: (idx + 1) + ".  " + item.name;
+                                                    font-size: Theme.font-body;
+                                                    font-weight: 600;
+                                                    color: Theme.text-primary;
+                                                }
+                                                Text {
+                                                    text: item.path;
+                                                    font-size: Theme.font-xs;
+                                                    color: Theme.text-muted;
+                                                    overflow: elide;
+                                                }
+                                            }
+
+                                            StudioButton {
+                                                text: "✕";
+                                                variant: "chip";
+                                                clicked => { root.remove-queue-item(idx); }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Single Folder Card (Multicam mode)
+                            if root.mode == "multicam": VerticalLayout {
+                                spacing: 12px * Theme.scale;
+
+                                BentoCard {
+                                    highlighted: root.has-source;
+                                    VerticalLayout {
+                                        padding: Theme.space-lg;
+                                        spacing: 8px * Theme.scale;
+
+                                        Text { text: I18n.selected-source; font-size: Theme.font-section; font-weight: 700; color: Theme.text-primary; }
+                                        Text { text: root.source-display; font-size: Theme.font-body; color: Theme.text-secondary; wrap: word-wrap; }
+                                        if root.source-meta != "": HorizontalLayout {
+                                            alignment: start;
+                                            PillBadge { text: root.source-meta; variant: "green"; }
+                                        }
+                                    }
+                                }
+
+                                // Visual Preliminary Timeline Card
+                                if root.has-source: BentoCard {
+                                    VerticalLayout {
+                                        padding: Theme.space-lg;
+                                        spacing: 12px * Theme.scale;
+
+                                        HorizontalLayout {
+                                            spacing: 8px * Theme.scale;
+                                            alignment: space-between;
+
+                                            HorizontalLayout {
+                                                spacing: 8px * Theme.scale;
+                                                PillBadge { text: I18n.tl-badge; variant: "purple"; }
+                                                if root.preview-has-manual: PillBadge { text: I18n.tl-manual-badge; variant: "blue"; }
+                                                Text {
+                                                    text: I18n.tl-title;
+                                                    font-size: Theme.font-section;
+                                                    font-weight: 700;
+                                                    color: Theme.text-primary;
+                                                    vertical-alignment: center;
+                                                }
+                                            }
+
+                                            HorizontalLayout {
+                                                spacing: 6px * Theme.scale;
+                                                StudioButton {
+                                                    text: "+🎥";
+                                                    variant: "chip";
+                                                    clicked => { root.preview-add-track("camera"); }
+                                                }
+                                                StudioButton {
+                                                    text: "+🎙";
+                                                    variant: "chip";
+                                                    clicked => { root.preview-add-track("recorder"); }
+                                                }
+                                                if root.preview-has-manual: StudioButton {
+                                                    text: I18n.tl-reset;
+                                                    variant: "chip";
+                                                    clicked => { root.preview-reset-order(); }
+                                                }
+                                            }
+                                        }
+
+                                        Text {
+                                            text: I18n.tl-sub;
+                                            font-size: Theme.font-sm;
+                                            color: Theme.text-muted;
+                                            wrap: word-wrap;
+                                        }
+
+                                        if root.preview-camera-tracks.length == 0 && root.preview-recorder-tracks.length == 0: Text {
+                                            text: I18n.tl-empty;
+                                            font-size: Theme.font-body;
+                                            color: Theme.text-muted;
+                                        }
+
+                                        // Proportional timeline duration ruler
+                                        if root.preview-duration-end != "": Rectangle {
+                                            height: 20px * Theme.scale;
+                                            HorizontalLayout {
+                                                padding-left: 12px * Theme.scale;
+                                                padding-right: 8px * Theme.scale;
+                                                Text {
+                                                    text: "0:00";
+                                                    font-size: Theme.font-xs;
+                                                    color: Theme.text-muted;
+                                                    vertical-alignment: center;
+                                                }
+                                                Rectangle { horizontal-stretch: 1; }
+                                                Text {
+                                                    text: root.preview-duration-mid;
+                                                    font-size: Theme.font-xs;
+                                                    color: Theme.text-muted;
+                                                    vertical-alignment: center;
+                                                }
+                                                Rectangle { horizontal-stretch: 1; }
+                                                Text {
+                                                    text: root.preview-duration-end;
+                                                    font-size: Theme.font-xs;
+                                                    font-weight: 600;
+                                                    color: Theme.text-secondary;
+                                                    vertical-alignment: center;
+                                                }
+                                            }
+                                            Rectangle {
+                                                y: parent.height - 1px;
+                                                height: 1px;
+                                                background: Theme.border;
+                                            }
+                                        }
+
+                                        // Camera Lanes
+                                        if root.preview-camera-tracks.length > 0: VerticalLayout {
+                                            spacing: 6px * Theme.scale;
+                                            Text {
+                                                text: "🎥 " + I18n.tl-cameras;
+                                                font-size: Theme.font-sm;
+                                                font-weight: 700;
+                                                color: Theme.text-secondary;
+                                            }
+                                            for track in root.preview-camera-tracks: Rectangle {
+                                                background: lane-drop.has-drag ? track.tint : Theme.surface-subtle;
+                                                border-width: lane-drop.has-drag ? 2px : 1px;
+                                                border-color: lane-drop.has-drag ? track.accent : Theme.border;
+                                                border-radius: Theme.radius-md;
+                                                clip: true;
+
+                                                lane-drop := DropArea {
+                                                    can-drop(event) => {
+                                                        return root.unpack-drag-clip(event.data) != "" ? DragAction.move : DragAction.none;
+                                                    }
+                                                    dropped(event) => {
+                                                        root.preview-drop-clip(root.unpack-drag-clip(event.data), track.role, track.label, "");
+                                                        return DragAction.move;
+                                                    }
+                                                }
+
+                                                // Track color stripe
+                                                Rectangle {
+                                                    x: 0px;
+                                                    y: 0px;
+                                                    width: 5px * Theme.scale;
+                                                    height: parent.height;
+                                                    background: track.accent;
+                                                }
+
+                                                VerticalLayout {
+                                                    padding-left: 12px * Theme.scale;
+                                                    padding-right: 8px * Theme.scale;
+                                                    padding-top: 8px * Theme.scale;
+                                                    padding-bottom: 8px * Theme.scale;
+                                                    spacing: 6px * Theme.scale;
+
+                                                    HorizontalLayout {
+                                                        spacing: 8px * Theme.scale;
+                                                        alignment: start;
+                                                        Rectangle {
+                                                            width: 10px * Theme.scale;
+                                                            height: 10px * Theme.scale;
+                                                            border-radius: 5px * Theme.scale;
+                                                            background: track.accent;
+                                                            y: (parent.height - self.height) / 2;
+                                                        }
+                                                        LineEdit {
+                                                            text: track.label;
+                                                            width: 220px * Theme.scale;
+                                                            font-size: Theme.font-xs;
+                                                            accepted(txt) => {
+                                                                root.preview-rename-track(track.role, track.label, txt);
+                                                            }
+                                                        }
+                                                        if track.duration-label != "": Text {
+                                                            text: track.duration-label;
+                                                            font-size: Theme.font-xs;
+                                                            font-weight: 600;
+                                                            color: Theme.text-muted;
+                                                            vertical-alignment: center;
+                                                        }
+                                                    }
+
+                                                    HorizontalLayout {
+                                                        spacing: 6px * Theme.scale;
+                                                        min-height: 44px * Theme.scale;
+                                                        for clip in track.clips: Rectangle {
+                                                            horizontal-stretch: clip.width-frac;
+                                                            min-width: 68px * Theme.scale;
+                                                            border-radius: Theme.radius-sm;
+                                                            background: clip.tint;
+                                                            border-width: clip-drop.has-drag ? 2px : 1px;
+                                                            border-color: clip-drop.has-drag ? clip.accent : clip.is-manual ? clip.accent : Theme.border-strong;
+                                                            opacity: clip-drag.dragging ? 0.45 : 1.0;
+
+                                                            clip-drop := DropArea {
+                                                                can-drop(event) => {
+                                                                    return root.unpack-drag-clip(event.data) != "" ? DragAction.move : DragAction.none;
+                                                                }
+                                                                dropped(event) => {
+                                                                    root.preview-drop-clip(root.unpack-drag-clip(event.data), track.role, track.label, clip.rel-path);
+                                                                    return DragAction.move;
+                                                                }
+                                                            }
+
+                                                            clip-drag := DragArea {
+                                                                data: root.pack-drag-clip(clip.rel-path);
+                                                                allow-move: true;
+                                                                allow-copy: false;
+                                                            }
+
+                                                            Rectangle {
+                                                                x: 0px;
+                                                                y: 0px;
+                                                                width: 4px * Theme.scale;
+                                                                height: parent.height;
+                                                                background: clip.accent;
+                                                            }
+
+                                                            VerticalLayout {
+                                                                padding-left: 10px * Theme.scale;
+                                                                padding-right: 8px * Theme.scale;
+                                                                padding-top: 6px * Theme.scale;
+                                                                padding-bottom: 6px * Theme.scale;
+                                                                spacing: 2px * Theme.scale;
+                                                                Text {
+                                                                    text: clip.name;
+                                                                    font-size: Theme.font-xs;
+                                                                    font-weight: 600;
+                                                                    color: Theme.text-primary;
+                                                                    overflow: elide;
+                                                                }
+                                                                Text {
+                                                                    text: clip.duration-label != "" ? clip.duration-label + " · " + clip.meta-label : clip.meta-label;
+                                                                    font-size: Theme.font-xs;
+                                                                    color: Theme.text-muted;
+                                                                    overflow: elide;
+                                                                }
+                                                            }
+                                                        }
+                                                        if track.trailing-frac > 0.001: Rectangle {
+                                                            horizontal-stretch: track.trailing-frac;
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        // Recorder Lanes
+                                        if root.preview-recorder-tracks.length > 0: VerticalLayout {
+                                            spacing: 6px * Theme.scale;
+                                            Text {
+                                                text: "🎙 " + I18n.tl-recorders;
+                                                font-size: Theme.font-sm;
+                                                font-weight: 700;
+                                                color: Theme.text-secondary;
+                                            }
+                                            for track in root.preview-recorder-tracks: Rectangle {
+                                                background: rec-lane-drop.has-drag ? track.tint : Theme.surface-subtle;
+                                                border-width: rec-lane-drop.has-drag ? 2px : 1px;
+                                                border-color: rec-lane-drop.has-drag ? track.accent : Theme.border;
+                                                border-radius: Theme.radius-md;
+                                                clip: true;
+
+                                                rec-lane-drop := DropArea {
+                                                    can-drop(event) => {
+                                                        return root.unpack-drag-clip(event.data) != "" ? DragAction.move : DragAction.none;
+                                                    }
+                                                    dropped(event) => {
+                                                        root.preview-drop-clip(root.unpack-drag-clip(event.data), track.role, track.label, "");
+                                                        return DragAction.move;
+                                                    }
+                                                }
+
+                                                // Track color stripe
+                                                Rectangle {
+                                                    x: 0px;
+                                                    y: 0px;
+                                                    width: 5px * Theme.scale;
+                                                    height: parent.height;
+                                                    background: track.accent;
+                                                }
+
+                                                VerticalLayout {
+                                                    padding-left: 12px * Theme.scale;
+                                                    padding-right: 8px * Theme.scale;
+                                                    padding-top: 8px * Theme.scale;
+                                                    padding-bottom: 8px * Theme.scale;
+                                                    spacing: 6px * Theme.scale;
+
+                                                    HorizontalLayout {
+                                                        spacing: 8px * Theme.scale;
+                                                        alignment: start;
+                                                        Rectangle {
+                                                            width: 10px * Theme.scale;
+                                                            height: 10px * Theme.scale;
+                                                            border-radius: 5px * Theme.scale;
+                                                            background: track.accent;
+                                                            y: (parent.height - self.height) / 2;
+                                                        }
+                                                        LineEdit {
+                                                            text: track.label;
+                                                            width: 220px * Theme.scale;
+                                                            font-size: Theme.font-xs;
+                                                            accepted(txt) => {
+                                                                root.preview-rename-track(track.role, track.label, txt);
+                                                            }
+                                                        }
+                                                        if track.duration-label != "": Text {
+                                                            text: track.duration-label;
+                                                            font-size: Theme.font-xs;
+                                                            font-weight: 600;
+                                                            color: Theme.text-muted;
+                                                            vertical-alignment: center;
+                                                        }
+                                                    }
+
+                                                    HorizontalLayout {
+                                                        spacing: 6px * Theme.scale;
+                                                        min-height: 44px * Theme.scale;
+                                                        for clip in track.clips: Rectangle {
+                                                            horizontal-stretch: clip.width-frac;
+                                                            min-width: 68px * Theme.scale;
+                                                            border-radius: Theme.radius-sm;
+                                                            background: clip.tint;
+                                                            border-width: rec-clip-drop.has-drag ? 2px : 1px;
+                                                            border-color: rec-clip-drop.has-drag ? clip.accent : clip.is-manual ? clip.accent : Theme.border-strong;
+                                                            opacity: rec-clip-drag.dragging ? 0.45 : 1.0;
+
+                                                            rec-clip-drop := DropArea {
+                                                                can-drop(event) => {
+                                                                    return root.unpack-drag-clip(event.data) != "" ? DragAction.move : DragAction.none;
+                                                                }
+                                                                dropped(event) => {
+                                                                    root.preview-drop-clip(root.unpack-drag-clip(event.data), track.role, track.label, clip.rel-path);
+                                                                    return DragAction.move;
+                                                                }
+                                                            }
+
+                                                            rec-clip-drag := DragArea {
+                                                                data: root.pack-drag-clip(clip.rel-path);
+                                                                allow-move: true;
+                                                                allow-copy: false;
+                                                            }
+
+                                                            Rectangle {
+                                                                x: 0px;
+                                                                y: 0px;
+                                                                width: 4px * Theme.scale;
+                                                                height: parent.height;
+                                                                background: clip.accent;
+                                                            }
+
+                                                            VerticalLayout {
+                                                                padding-left: 10px * Theme.scale;
+                                                                padding-right: 8px * Theme.scale;
+                                                                padding-top: 6px * Theme.scale;
+                                                                padding-bottom: 6px * Theme.scale;
+                                                                spacing: 2px * Theme.scale;
+                                                                Text {
+                                                                    text: clip.name;
+                                                                    font-size: Theme.font-xs;
+                                                                    font-weight: 600;
+                                                                    color: Theme.text-primary;
+                                                                    overflow: elide;
+                                                                }
+                                                                Text {
+                                                                    text: clip.duration-label != "" ? clip.duration-label + " · " + clip.meta-label : clip.meta-label;
+                                                                    font-size: Theme.font-xs;
+                                                                    color: Theme.text-muted;
+                                                                    overflow: elide;
+                                                                }
+                                                            }
+                                                        }
+                                                        if track.trailing-frac > 0.001: Rectangle {
+                                                            horizontal-stretch: track.trailing-frac;
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // STEP 2: Parameters
+                        if root.wizard-step == 2: VerticalLayout {
+                            spacing: 14px * Theme.scale;
+
+                            Text {
+                                text: root.mode == "clips" ? I18n.params-clips-title : I18n.params-mc-title;
+                                font-size: Theme.font-hero;
+                                font-weight: 700;
+                                color: Theme.text-primary;
+                            }
+
+                            if root.mode == "clips": VerticalLayout {
+                                spacing: 14px * Theme.scale;
+
+                                BentoCard {
+                                    VerticalLayout {
+                                        padding: Theme.space-lg;
+                                        spacing: 12px * Theme.scale;
+                                        Text { text: I18n.card-qty; font-size: Theme.font-section; font-weight: 700; color: Theme.text-primary; }
+
+                                        HorizontalLayout {
+                                            spacing: 8px * Theme.scale;
+                                            Text { text: I18n.lbl-lang; font-size: Theme.font-body; color: Theme.text-secondary; vertical-alignment: center; }
+                                            OptionChip { text: I18n.lang-ru; selected: root.language == "ru"; clicked => { root.language = "ru"; } }
+                                            OptionChip { text: I18n.lang-en; selected: root.language == "en"; clicked => { root.language = "en"; } }
+                                            OptionChip { text: I18n.lang-auto; selected: root.language == "auto"; clicked => { root.language = "auto"; } }
+                                            Rectangle { horizontal-stretch: 1; }
+                                        }
+
+                                        StepCounter { label: I18n.lbl-reels-count; value <=> root.reels-count; min-value: 1; max-value: 30; }
+                                        StepCounter { label: I18n.lbl-stories-count; value <=> root.stories-count; min-value: 0; max-value: 15; }
+                                        StepCounter { label: I18n.lbl-min-s; value <=> root.reel-min-s; min-value: 10; max-value: 120; step: 5; suffix: " s"; }
+                                        StepCounter { label: I18n.lbl-max-s; value <=> root.reel-max-s; min-value: 15; max-value: 240; step: 5; suffix: " s"; }
+                                    }
+                                }
+
+                                BentoCard {
+                                    VerticalLayout {
+                                        padding: Theme.space-lg;
+                                        spacing: 12px * Theme.scale;
+                                        Text { text: I18n.card-frame; font-size: Theme.font-section; font-weight: 700; color: Theme.text-primary; }
+
+                                        HorizontalLayout {
+                                            spacing: 8px * Theme.scale;
+                                            Text { text: I18n.lbl-layout; font-size: Theme.font-body; color: Theme.text-secondary; vertical-alignment: center; }
+                                            OptionChip { text: I18n.layout-video; selected: root.reels-layout == "video"; clicked => { root.reels-layout = "video"; } }
+                                            OptionChip { text: I18n.layout-title; selected: root.reels-layout == "title"; clicked => { root.reels-layout = "title"; } }
+                                            OptionChip { text: I18n.layout-audio; selected: root.reels-layout == "audiogram"; clicked => { root.reels-layout = "audiogram"; } }
+                                            Rectangle { horizontal-stretch: 1; }
+                                        }
+
+                                        StudioSwitch { label: I18n.sw-tracking; checked <=> root.reels-tracking; }
+                                        StudioSwitch { label: I18n.sw-faceless; checked <=> root.reels-faceless-fit; }
+                                        StudioSwitch { label: I18n.sw-loudnorm; checked <=> root.reels-loudnorm; }
+                                        StudioSwitch { label: I18n.sw-burn-subs; checked <=> root.reels-burn-subs; }
+                                        StudioSwitch { label: I18n.sw-proofread; checked <=> root.reels-proofread; }
+                                        StudioSwitch { label: I18n.sw-article; checked <=> root.reels-article; }
+                                    }
+                                }
+                            }
+
+                            if root.mode == "multicam": VerticalLayout {
+                                spacing: 14px * Theme.scale;
+
+                                BentoCard {
+                                    VerticalLayout {
+                                        padding: Theme.space-lg;
+                                        spacing: 12px * Theme.scale;
+                                        Text { text: I18n.card-sync; font-size: Theme.font-section; font-weight: 700; color: Theme.text-primary; }
+
+                                        HorizontalLayout {
+                                            spacing: 8px * Theme.scale;
+                                            Text { text: I18n.lbl-lang; font-size: Theme.font-body; color: Theme.text-secondary; vertical-alignment: center; }
+                                            OptionChip { text: I18n.lang-ru; selected: root.language == "ru"; clicked => { root.language = "ru"; } }
+                                            OptionChip { text: I18n.lang-en; selected: root.language == "en"; clicked => { root.language = "en"; } }
+                                            OptionChip { text: I18n.lang-auto; selected: root.language == "auto"; clicked => { root.language = "auto"; } }
+                                            Rectangle { horizontal-stretch: 1; }
+                                        }
+                                        HorizontalLayout {
+                                            spacing: 8px * Theme.scale;
+                                            Text { text: I18n.lbl-sync-mode; font-size: Theme.font-body; color: Theme.text-secondary; vertical-alignment: center; }
+                                            OptionChip { text: I18n.sync-auto; selected: root.sync-mode == "auto"; clicked => { root.sync-mode = "auto"; } }
+                                            OptionChip { text: I18n.sync-complex; selected: root.sync-mode == "complex"; clicked => { root.sync-mode = "complex"; } }
+                                            OptionChip { text: I18n.sync-simple; selected: root.sync-mode == "simple"; clicked => { root.sync-mode = "simple"; } }
+                                            OptionChip { text: I18n.sync-camera; selected: root.sync-mode == "camera"; clicked => { root.sync-mode = "camera"; } }
+                                            Rectangle { horizontal-stretch: 1; }
+                                        }
+                                        VerticalLayout {
+                                            spacing: 6px * Theme.scale;
+                                            Text { text: I18n.lbl-voice; font-size: Theme.font-body; color: Theme.text-secondary; }
+                                            HorizontalLayout {
+                                                spacing: 8px * Theme.scale;
+                                                OptionChip { text: I18n.voice-off; selected: root.sync-enhance == "off"; clicked => { root.sync-enhance = "off"; } }
+                                                OptionChip { text: I18n.voice-denoise; selected: root.sync-enhance == "denoise"; enabled: root.enhance-denoise-ok; clicked => { root.sync-enhance = "denoise"; } }
+                                                OptionChip { text: I18n.voice-dereverb; selected: root.sync-enhance == "denoise_dereverb"; enabled: root.enhance-dereverb-ok; clicked => { root.sync-enhance = "denoise_dereverb"; } }
+                                                OptionChip { text: I18n.voice-resemble; selected: root.sync-enhance == "resemble"; enabled: root.enhance-resemble-ok; clicked => { root.sync-enhance = "resemble"; } }
+                                                Rectangle { horizontal-stretch: 1; }
+                                            }
+                                            HorizontalLayout {
+                                                spacing: 8px * Theme.scale;
+                                                OptionChip { text: I18n.voice-sgmse-denoise; selected: root.sync-enhance == "sgmse_denoise"; enabled: false; }
+                                                OptionChip { text: I18n.voice-sgmse-dereverb; selected: root.sync-enhance == "sgmse_dereverb"; enabled: false; }
+                                                OptionChip { text: I18n.voice-reuse; selected: root.sync-enhance == "reuse"; enabled: false; }
+                                                Rectangle { horizontal-stretch: 1; }
+                                            }
+                                            Text {
+                                                text: root.enhance-status-msg != "" ? root.enhance-status-msg : I18n.voice-hint-sep;
+                                                font-size: Theme.font-xs;
+                                                color: Theme.text-muted;
+                                                wrap: word-wrap;
+                                            }
+                                        }
+                                        StudioSwitch { label: I18n.sw-duck; checked <=> root.sync-pause-duck; }
+                                    }
+                                }
+
+                                BentoCard {
+                                    VerticalLayout {
+                                        padding: Theme.space-lg;
+                                        spacing: 12px * Theme.scale;
+                                        Text { text: I18n.card-cut; font-size: Theme.font-section; font-weight: 700; color: Theme.text-primary; }
+
+                                        StudioSwitch { label: I18n.sw-roughcut; checked <=> root.sync-roughcut; }
+                                        StudioSwitch { label: I18n.sw-roughcut-llm; checked <=> root.sync-roughcut-llm; }
+
+                                        HorizontalLayout {
+                                            spacing: 8px * Theme.scale;
+                                            Text { text: I18n.lbl-speakers; font-size: Theme.font-body; color: Theme.text-secondary; vertical-alignment: center; }
+                                            OptionChip { text: I18n.sp-auto; selected: root.sync-speakers == "auto"; clicked => { root.sync-speakers = "auto"; } }
+                                            OptionChip { text: I18n.sp-mics; selected: root.sync-speakers == "mics"; clicked => { root.sync-speakers = "mics"; } }
+                                            OptionChip { text: I18n.sp-pyannote; selected: root.sync-speakers == "pyannote"; clicked => { root.sync-speakers = "pyannote"; } }
+                                            OptionChip { text: I18n.sp-cascade; selected: root.sync-speakers == "cascade"; clicked => { root.sync-speakers = "cascade"; } }
+                                            OptionChip { text: I18n.sp-off; selected: root.sync-speakers == "off"; clicked => { root.sync-speakers = "off"; } }
+                                            Rectangle { horizontal-stretch: 1; }
+                                        }
+
+                                        StudioSwitch { label: I18n.sw-fcpxml; checked <=> root.exp-fcpxml; }
+                                        StudioSwitch { label: I18n.sw-xmeml; checked <=> root.exp-xmeml; }
+                                        StudioSwitch { label: I18n.sw-otio; checked <=> root.exp-otio; }
+                                        StudioSwitch { label: I18n.sw-markers; checked <=> root.sync-markers; }
+                                        StudioSwitch { label: I18n.sw-review; checked <=> root.sync-review; }
+                                        if root.sync-review: HorizontalLayout {
+                                            spacing: 8px * Theme.scale;
+                                            Text { text: I18n.lbl-review-size; font-size: Theme.font-body; color: Theme.text-secondary; vertical-alignment: center; }
+                                            OptionChip { text: "360p"; selected: root.sync-review-height == 360; clicked => { root.sync-review-height = 360; } }
+                                            OptionChip { text: "540p"; selected: root.sync-review-height == 540; clicked => { root.sync-review-height = 540; } }
+                                            OptionChip { text: "720p"; selected: root.sync-review-height == 720; clicked => { root.sync-review-height = 720; } }
+                                            OptionChip { text: "1080p"; selected: root.sync-review-height == 1080; clicked => { root.sync-review-height = 1080; } }
+                                            Rectangle { horizontal-stretch: 1; }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // STEP 3: Summary & Launch
+                        if root.wizard-step == 3: VerticalLayout {
+                            spacing: 14px * Theme.scale;
+
+                            Text { text: I18n.launch-title; font-size: Theme.font-hero; font-weight: 700; color: Theme.text-primary; }
+                            Text { text: I18n.launch-sub; font-size: Theme.font-body; color: Theme.text-muted; wrap: word-wrap; }
+
+                            BentoCard {
+                                highlighted: true;
+                                VerticalLayout {
+                                    padding: Theme.space-lg;
+                                    spacing: 12px * Theme.scale;
+
+                                    HorizontalLayout {
+                                        alignment: space-between;
+                                        PillBadge {
+                                            text: root.mode == "clips" ? I18n.clips-badge : I18n.multicam-badge;
+                                            variant: root.mode == "clips" ? "purple" : "blue";
+                                        }
+                                        if root.llm-active-summary != "": PillBadge {
+                                            text: "LLM: " + root.llm-active-summary;
+                                            variant: "green";
+                                        }
+                                    }
+
+                                    Text { text: root.summary-text; font-size: Theme.font-body; color: Theme.text-primary; wrap: word-wrap; }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Footer Navigation
+                HorizontalLayout {
+                    spacing: 10px * Theme.scale;
+
+                    if root.wizard-step > 0: StudioButton {
+                        text: I18n.btn-back;
+                        variant: "ghost";
+                        clicked => { root.wizard-step -= 1; }
+                    }
+
+                    Text {
+                        horizontal-stretch: 1;
+                        text: root.status-hint;
+                        font-size: Theme.font-sm;
+                        color: Theme.danger;
+                        vertical-alignment: center;
+                        wrap: word-wrap;
+                    }
+
+                    if root.wizard-step < 3: StudioButton {
+                        text: I18n.btn-next;
+                        variant: "primary";
+                        enabled: root.wizard-step != 1 || root.has-source;
+                        clicked => {
+                            root.wizard-step += 1;
+                            if (root.wizard-step == 3) { root.refresh-summary(); }
+                        }
+                    }
+
+                    if root.wizard-step == 3: StudioButton {
+                        text: I18n.btn-start;
+                        variant: "forge";
+                        enabled: root.has-source && !root.is-running;
+                        clicked => { root.start-processing(); }
+                    }
+                }
+            }
+
+            // =================================================================
+            // PAGE 1: WORK (Batch Progress & Live Log)
+            // =================================================================
+            if root.active-nav == 1: VerticalLayout {
+                vertical-stretch: 1;
+                padding: 24px * Theme.scale;
+                spacing: 14px * Theme.scale;
+
+                HorizontalLayout {
+                    alignment: space-between;
+                    Text { text: I18n.work-title; font-size: Theme.font-hero; font-weight: 700; color: Theme.text-primary; }
+                    if root.batch-progress-label != "": PillBadge { text: root.batch-progress-label; variant: "purple"; }
+                }
+
+                BentoCard {
+                    VerticalLayout {
+                        padding: Theme.space-lg;
+                        spacing: 10px * Theme.scale;
+
+                        HorizontalLayout {
+                            alignment: space-between;
+                            spacing: 12px * Theme.scale;
+                            Text {
+                                text: root.progress-label == "" ? I18n.work-idle : root.progress-label;
+                                font-size: Theme.font-body;
+                                font-weight: 600;
+                                color: Theme.text-primary;
+                                wrap: word-wrap;
+                                horizontal-stretch: 1;
+                            }
+                            HorizontalLayout {
+                                spacing: 10px * Theme.scale;
+                                if root.progress-eta != "": Text {
+                                    text: root.progress-eta;
+                                    font-size: Theme.font-sm;
+                                    color: Theme.text-muted;
+                                    vertical-alignment: center;
+                                }
+                                Text {
+                                    text: Math.round(root.progress * 100) + "%";
+                                    font-size: Theme.font-sm;
+                                    font-weight: 700;
+                                    color: Theme.primary;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            height: 12px * Theme.scale;
+                            border-radius: self.height / 2;
+                            background: Theme.surface-subtle;
+                            border-width: 1px;
+                            border-color: Theme.border;
+                            clip: true;
+
+                            // Determinate progress fill
+                            if root.progress >= 0.01 || !root.is-running: Rectangle {
+                                x: 0px;
+                                y: 0px;
+                                height: parent.height;
+                                width: parent.width * Math.clamp(root.progress, 0.0, 1.0);
+                                border-radius: self.height / 2;
+                                background: @linear-gradient(90deg, Theme.primary 0%, Theme.purple 100%);
+                                animate width { duration: 160ms; easing: cubic-bezier(0.2, 0, 0, 1); }
+                            }
+
+                            // Indeterminate sliding bar while a stage runs with no % tick yet
+                            if root.is-running && root.progress < 0.01: Rectangle {
+                                y: 0px;
+                                height: parent.height;
+                                width: parent.width * 0.28;
+                                border-radius: self.height / 2;
+                                background: @linear-gradient(90deg, Theme.primary-soft 0%, Theme.primary 50%, Theme.purple 100%);
+                                x: (parent.width + self.width) * (Math.mod(animation-tick() / 1600ms, 1.0)) - self.width;
+                            }
+                        }
+                    }
+                }
+
+                // Batch status strip if multiple items queued
+                if root.queue-items.length > 1: BentoCard {
+                    VerticalLayout {
+                        padding: 14px * Theme.scale;
+                        spacing: 6px * Theme.scale;
+                        for item[idx] in root.queue-items: HorizontalLayout {
+                            alignment: space-between;
+                            Text { text: (idx + 1) + ". " + item.name; font-size: Theme.font-sm; color: Theme.text-primary; vertical-alignment: center; }
+                            PillBadge {
+                                text: item.status-label;
+                                variant: item.status == "done" ? "green"
+                                       : item.status == "error" ? "danger"
+                                       : item.status == "running" ? "purple"
+                                       : "blue";
+                            }
+                        }
+                    }
+                }
+
+                BentoCard {
+                    vertical-stretch: 1;
+                    ScrollView {
+                        VerticalLayout {
+                            padding: 14px * Theme.scale;
+                            Text {
+                                text: root.work-log == "" ? I18n.work-log-empty : root.work-log;
+                                font-size: Theme.font-sm;
+                                color: Theme.text-secondary;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 10px * Theme.scale;
+                    alignment: start;
+                    StudioButton {
+                        text: I18n.btn-stop;
+                        variant: "danger";
+                        enabled: root.is-running;
+                        clicked => { root.cancel-processing(); }
+                    }
+                    if !root.is-running: StudioButton {
+                        text: I18n.btn-new-project;
+                        variant: "default";
+                        clicked => { root.reset-to-wizard(); }
+                    }
+                }
+            }
+
+            // =================================================================
+            // PAGE 2: RESULT
+            // =================================================================
+            if root.active-nav == 2: VerticalLayout {
+                vertical-stretch: 1;
+                padding: 24px * Theme.scale;
+                spacing: 14px * Theme.scale;
+
+                Text { text: I18n.result-title; font-size: Theme.font-hero; font-weight: 700; color: Theme.text-primary; }
+
+                BentoCard {
+                    highlighted: root.has-result;
+                    vertical-stretch: 1;
+                    ScrollView {
+                        VerticalLayout {
+                            padding: Theme.space-lg;
+                            Text {
+                                text: root.result-text == "" ? I18n.result-empty : root.result-text;
+                                font-size: Theme.font-body;
+                                color: Theme.text-primary;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 10px * Theme.scale;
+                    alignment: start;
+                    StudioButton {
+                        text: I18n.btn-open-export;
+                        variant: "primary";
+                        enabled: root.has-source;
+                        clicked => { root.open-export-folder(); }
+                    }
+                    StudioButton {
+                        text: I18n.btn-new-project;
+                        variant: "default";
+                        clicked => { root.reset-to-wizard(); }
+                    }
+                }
+            }
+
+            // =================================================================
+            // PAGE 3: MODELS & LOCAL LLM AUTO-DISCOVERY
+            // =================================================================
+            if root.active-nav == 3: VerticalLayout {
+                vertical-stretch: 1;
+                padding: 24px * Theme.scale;
+                spacing: 14px * Theme.scale;
+
+                HorizontalLayout {
+                    alignment: space-between;
+                    Text { text: I18n.llm-title; font-size: Theme.font-hero; font-weight: 700; color: Theme.text-primary; }
+                    StudioButton { text: I18n.llm-rescan; variant: "default"; clicked => { root.rescan-llm(); } }
+                }
+                Text { text: I18n.llm-sub; font-size: Theme.font-body; color: Theme.text-muted; wrap: word-wrap; }
+
+                ScrollView {
+                    vertical-stretch: 1;
+                    VerticalLayout {
+                        padding-right: 6px;
+                        spacing: 14px * Theme.scale;
+
+                        // Active LLM summary card
+                        BentoCard {
+                            highlighted: true;
+                            VerticalLayout {
+                                padding: Theme.space-lg;
+                                spacing: 6px * Theme.scale;
+                                Text { text: I18n.llm-active-title; font-size: Theme.font-section; font-weight: 700; color: Theme.text-primary; }
+                                Text { text: root.llm-active-summary; font-size: Theme.font-body; color: Theme.primary; font-weight: 600; wrap: word-wrap; }
+                                if root.llama-bin-path != "": Text {
+                                    text: "llama-server: " + root.llama-bin-path;
+                                    font-size: Theme.font-xs;
+                                    color: Theme.text-muted;
+                                }
+                                if root.llm-status-msg != "": Text {
+                                    text: root.llm-status-msg;
+                                    font-size: Theme.font-sm;
+                                    color: Theme.success;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+
+                        // Discovered running OpenAI-compatible servers
+                        BentoCard {
+                            VerticalLayout {
+                                padding: Theme.space-lg;
+                                spacing: 10px * Theme.scale;
+                                Text { text: I18n.llm-running-title; font-size: Theme.font-section; font-weight: 700; color: Theme.text-primary; }
+
+                                if root.discovered-endpoints.length == 0: Text {
+                                    text: I18n.llm-none-running;
+                                    font-size: Theme.font-sm;
+                                    color: Theme.text-muted;
+                                    wrap: word-wrap;
+                                }
+
+                                for ep in root.discovered-endpoints: Rectangle {
+                                    border-radius: Theme.radius-md;
+                                    background: Theme.surface-subtle;
+                                    border-width: 1px;
+                                    border-color: ep.active ? Theme.primary-border : Theme.border;
+                                    HorizontalLayout {
+                                        padding: 10px * Theme.scale;
+                                        spacing: 10px * Theme.scale;
+                                        alignment: space-between;
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            spacing: 2px;
+                                            Text { text: ep.label + "  ·  " + ep.model-name; font-size: Theme.font-body; font-weight: 700; color: Theme.text-primary; }
+                                            Text { text: ep.base-url; font-size: Theme.font-xs; color: Theme.text-muted; }
+                                        }
+                                        if ep.active: PillBadge { text: I18n.llm-selected; variant: "green"; }
+                                        if !ep.active: StudioButton {
+                                            text: I18n.llm-use-btn;
+                                            variant: "primary";
+                                            clicked => { root.select-endpoint(ep.base-url, ep.model-name); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Discovered local GGUF models (e.g. /opt/llamacpp/models/gemma4*)
+                        BentoCard {
+                            VerticalLayout {
+                                padding: Theme.space-lg;
+                                spacing: 10px * Theme.scale;
+                                Text { text: I18n.llm-gguf-title; font-size: Theme.font-section; font-weight: 700; color: Theme.text-primary; }
+
+                                if root.discovered-ggufs.length == 0: Text {
+                                    text: I18n.llm-none-gguf;
+                                    font-size: Theme.font-sm;
+                                    color: Theme.text-muted;
+                                    wrap: word-wrap;
+                                }
+
+                                for g in root.discovered-ggufs: Rectangle {
+                                    border-radius: Theme.radius-md;
+                                    background: Theme.surface-subtle;
+                                    border-width: 1px;
+                                    border-color: g.active ? Theme.primary-border : Theme.border;
+                                    HorizontalLayout {
+                                        padding: 10px * Theme.scale;
+                                        spacing: 10px * Theme.scale;
+                                        alignment: space-between;
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            spacing: 2px;
+                                            Text { text: g.name + "  (" + g.size-label + ")"; font-size: Theme.font-body; font-weight: 700; color: Theme.text-primary; }
+                                            Text { text: g.path; font-size: Theme.font-xs; color: Theme.text-muted; overflow: elide; }
+                                        }
+                                        if g.active: PillBadge { text: I18n.llm-selected; variant: "green"; }
+                                        if !g.active: StudioButton {
+                                            text: I18n.llm-use-btn;
+                                            variant: "primary";
+                                            clicked => { root.select-gguf(g.path); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Custom OpenAI-compatible URL / GGUF path
+                        BentoCard {
+                            VerticalLayout {
+                                padding: Theme.space-lg;
+                                spacing: 10px * Theme.scale;
+                                Text { text: I18n.llm-custom-title; font-size: Theme.font-section; font-weight: 700; color: Theme.text-primary; }
+
+                                LineEdit { text <=> root.custom-llm-url; placeholder-text: "OpenAI-compatible Base URL (e.g. http://127.0.0.1:8080/v1)"; }
+                                LineEdit { text <=> root.custom-llm-model; placeholder-text: "Model ID (e.g. gemma4-26b)"; }
+                                LineEdit { text <=> root.custom-gguf-path; placeholder-text: "Local .gguf path (optional, for managed llama-server)"; }
+                                HorizontalLayout {
+                                    alignment: start;
+                                    StudioButton {
+                                        text: I18n.llm-save-custom;
+                                        variant: "primary";
+                                        clicked => { root.save-custom-llm(); }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Whisper & Vision models catalog
+                        BentoCard {
+                            VerticalLayout {
+                                padding: Theme.space-lg;
+                                spacing: 10px * Theme.scale;
+                                Text { text: I18n.llm-catalog-title; font-size: Theme.font-section; font-weight: 700; color: Theme.text-primary; }
+
+                                for m in root.models: Rectangle {
+                                    border-radius: Theme.radius-md;
+                                    background: Theme.surface-subtle;
+                                    border-width: 1px;
+                                    border-color: Theme.border;
+                                    HorizontalLayout {
+                                        padding: 10px * Theme.scale;
+                                        spacing: 10px * Theme.scale;
+                                        alignment: space-between;
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            spacing: 2px;
+                                            Text { text: m.title; font-size: Theme.font-body; font-weight: 600; color: Theme.text-primary; }
+                                            Text { text: m.name + "  ·  " + m.kind; font-size: Theme.font-xs; color: Theme.text-muted; }
+                                        }
+                                        if m.installed: PillBadge { text: I18n.llm-installed; variant: "green"; }
+                                        if !m.installed: StudioButton {
+                                            text: I18n.llm-download;
+                                            variant: "default";
+                                            enabled: !root.is-running;
+                                            clicked => { root.install-model(m.name); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // =================================================================
+            // PAGE 4: ALL ENGINE SETTINGS (Advanced Mode — every setting)
+            // =================================================================
+            if root.active-nav == 4: VerticalLayout {
+                vertical-stretch: 1;
+                padding: 24px * Theme.scale;
+                spacing: 12px * Theme.scale;
+
+                HorizontalLayout {
+                    alignment: space-between;
+                    Text { text: I18n.settings-title; font-size: Theme.font-hero; font-weight: 700; color: Theme.text-primary; }
+                    HorizontalLayout {
+                        spacing: 8px * Theme.scale;
+                        StudioButton { text: I18n.settings-reset; variant: "ghost"; clicked => { root.reset-all-settings(); } }
+                        StudioButton { text: I18n.settings-save; variant: "primary"; clicked => { root.save-all-settings(); } }
+                    }
+                }
+                Text { text: I18n.settings-sub; font-size: Theme.font-sm; color: Theme.text-muted; wrap: word-wrap; }
+
+                // Search bar + section filter chips
+                LineEdit {
+                    text <=> root.settings-filter;
+                    placeholder-text: I18n.settings-search;
+                    edited(txt) => { root.filter-settings(root.active-settings-section, txt); }
+                }
+
+                ScrollView {
+                    height: 44px * Theme.scale;
+                    HorizontalLayout {
+                        spacing: 6px * Theme.scale;
+                        padding-bottom: 4px;
+                        OptionChip {
+                            text: "All";
+                            selected: root.active-settings-section == "all";
+                            clicked => {
+                                root.active-settings-section = "all";
+                                root.filter-settings("all", root.settings-filter);
+                            }
+                        }
+                        for sec in root.settings-sections: OptionChip {
+                            text: sec;
+                            selected: root.active-settings-section == sec;
+                            clicked => {
+                                root.active-settings-section = sec;
+                                root.filter-settings(sec, root.settings-filter);
+                            }
+                        }
+                    }
+                }
+
+                if root.settings-status != "": Text {
+                    text: root.settings-status;
+                    font-size: Theme.font-sm;
+                    font-weight: 600;
+                    color: Theme.primary;
+                }
+
+                ScrollView {
+                    vertical-stretch: 1;
+                    VerticalLayout {
+                        padding-right: 6px;
+                        spacing: 8px * Theme.scale;
+
+                        for row in root.settings-rows: BentoCard {
+                            highlighted: row.dirty;
+                            VerticalLayout {
+                                padding: 12px * Theme.scale;
+                                spacing: 6px * Theme.scale;
+
+                                if row.kind == "bool": StudioSwitch {
+                                    label: row.label + "  (" + row.key + ")";
+                                    checked: row.bool-val;
+                                    toggled(v) => { root.update-setting-bool(row.key, v); }
+                                }
+
+                                if row.kind != "bool": HorizontalLayout {
+                                    spacing: 12px * Theme.scale;
+                                    alignment: space-between;
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        spacing: 2px;
+                                        Text { text: row.label; font-size: Theme.font-body; font-weight: 600; color: Theme.text-primary; }
+                                        Text { text: row.key; font-size: Theme.font-xs; color: Theme.primary; }
+                                    }
+                                    LineEdit {
+                                        width: 240px * Theme.scale;
+                                        text: row.text-val;
+                                        edited(v) => { root.update-setting-text(row.key, v); }
+                                    }
+                                }
+
+                                if row.help != "": Text {
+                                    text: row.help;
+                                    font-size: Theme.font-xs;
+                                    color: Theme.text-muted;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // =================================================================
+            // PAGE 5: HELP & ONBOARDING REPLAY
+            // =================================================================
+            if root.active-nav == 5: VerticalLayout {
+                vertical-stretch: 1;
+                padding: 24px * Theme.scale;
+                spacing: 14px * Theme.scale;
+
+                HorizontalLayout {
+                    alignment: space-between;
+                    Text { text: I18n.help-title; font-size: Theme.font-hero; font-weight: 700; color: Theme.text-primary; }
+                    StudioButton {
+                        text: I18n.help-restart-ob;
+                        variant: "primary";
+                        clicked => { root.start-onboarding(); }
+                    }
+                }
+
+                ScrollView {
+                    vertical-stretch: 1;
+                    VerticalLayout {
+                        padding-right: 6px;
+                        spacing: 14px * Theme.scale;
+
+                        BentoCard {
+                            VerticalLayout {
+                                padding: Theme.space-lg;
+                                spacing: 8px * Theme.scale;
+                                Text { text: I18n.help-c1-title; font-size: Theme.font-section; font-weight: 700; color: Theme.text-primary; }
+                                Text { text: I18n.help-c1-body; font-size: Theme.font-body; color: Theme.text-secondary; wrap: word-wrap; }
+                            }
+                        }
+
+                        BentoCard {
+                            VerticalLayout {
+                                padding: Theme.space-lg;
+                                spacing: 8px * Theme.scale;
+                                Text { text: I18n.help-c2-title; font-size: Theme.font-section; font-weight: 700; color: Theme.text-primary; }
+                                Text { text: I18n.help-c2-body; font-size: Theme.font-body; color: Theme.text-secondary; wrap: word-wrap; }
+                            }
+                        }
+
+                        BentoCard {
+                            VerticalLayout {
+                                padding: Theme.space-lg;
+                                spacing: 8px * Theme.scale;
+                                Text { text: I18n.help-c3-title; font-size: Theme.font-section; font-weight: 700; color: Theme.text-primary; }
+                                Text { text: I18n.help-c3-body; font-size: Theme.font-body; color: Theme.text-secondary; wrap: word-wrap; }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // FULL-SCREEN ONBOARDING OVERLAY
+    // =========================================================================
+    if root.show-onboarding: Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        background: Theme.canvas;
+
+        TouchArea {} // block clicks behind overlay
+
+        VerticalLayout {
+            alignment: center;
+            padding: 32px * Theme.scale;
+
+            HorizontalLayout {
+                alignment: center;
+
+                BentoCard {
+                    width: Math.min(parent.width - 40px, 660px * Theme.scale);
+                    highlighted: true;
+
+                    VerticalLayout {
+                        padding: 30px * Theme.scale;
+                        spacing: 18px * Theme.scale;
+
+                        // Progress dots
+                        HorizontalLayout {
+                            alignment: space-between;
+
+                            HorizontalLayout {
+                                spacing: 8px;
+                                for idx in [0, 1, 2]: Rectangle {
+                                    height: 8px * Theme.scale;
+                                    width: root.onboarding-step == idx ? 28px * Theme.scale : 8px * Theme.scale;
+                                    border-radius: 4px * Theme.scale;
+                                    background: root.onboarding-step == idx ? Theme.primary : Theme.border-strong;
+                                    animate width { duration: 200ms; easing: cubic-bezier(0.2, 0, 0, 1); }
+                                    animate background { duration: 180ms; }
+                                }
+                            }
+
+                            StudioButton {
+                                text: I18n.ob-skip;
+                                variant: "ghost";
+                                clicked => { root.finish-onboarding(); }
+                            }
+                        }
+
+                        // Onboarding Step 0: Welcome
+                        if root.onboarding-step == 0: VerticalLayout {
+                            spacing: 12px * Theme.scale;
+                            Rectangle {
+                                width: 56px * Theme.scale;
+                                height: 56px * Theme.scale;
+                                border-radius: 16px * Theme.scale;
+                                background: @linear-gradient(135deg, Theme.primary 0%, Theme.purple 100%);
+                                Text { text: "BS"; color: #FFFFFF; font-size: 22px * Theme.scale; font-weight: 800; horizontal-alignment: center; vertical-alignment: center; }
+                            }
+                            Text { text: I18n.ob-s1-title; font-size: Theme.font-hero; font-weight: 700; color: Theme.text-primary; wrap: word-wrap; }
+                            Text { text: I18n.ob-s1-sub; font-size: Theme.font-body; color: Theme.text-secondary; wrap: word-wrap; }
+                        }
+
+                        // Onboarding Step 1: System & LLM Check
+                        if root.onboarding-step == 1: VerticalLayout {
+                            spacing: 12px * Theme.scale;
+                            Text { text: I18n.ob-s2-title; font-size: Theme.font-hero; font-weight: 700; color: Theme.text-primary; wrap: word-wrap; }
+                            Text { text: I18n.ob-s2-sub; font-size: Theme.font-body; color: Theme.text-muted; wrap: word-wrap; }
+
+                            for chk in root.system-checks: Rectangle {
+                                border-radius: Theme.radius-md;
+                                background: Theme.surface-subtle;
+                                border-width: 1px;
+                                border-color: Theme.border;
+                                HorizontalLayout {
+                                    padding: 12px * Theme.scale;
+                                    spacing: 10px * Theme.scale;
+                                    alignment: space-between;
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        spacing: 2px;
+                                        Text { text: chk.label; font-size: Theme.font-body; font-weight: 700; color: Theme.text-primary; }
+                                        Text { text: chk.detail; font-size: Theme.font-xs; color: Theme.text-muted; wrap: word-wrap; }
+                                    }
+                                    PillBadge {
+                                        text: chk.ok ? "OK" : "Optional";
+                                        variant: chk.ok ? "green" : "blue";
+                                    }
+                                }
+                            }
+                        }
+
+                        // Onboarding Step 2: Language, Theme, Mode
+                        if root.onboarding-step == 2: VerticalLayout {
+                            spacing: 14px * Theme.scale;
+                            Text { text: I18n.ob-s3-title; font-size: Theme.font-hero; font-weight: 700; color: Theme.text-primary; wrap: word-wrap; }
+                            Text { text: I18n.ob-s3-sub; font-size: Theme.font-body; color: Theme.text-muted; wrap: word-wrap; }
+
+                            HorizontalLayout {
+                                spacing: 10px * Theme.scale;
+                                alignment: space-between;
+                                Text { text: "Language / Язык"; font-size: Theme.font-body; font-weight: 600; color: Theme.text-primary; vertical-alignment: center; }
+                                SegmentedToggle {
+                                    min-width: 120px * Theme.scale;
+                                    left-label: "Русский";
+                                    right-label: "English";
+                                    right-active: root.ui-lang == "en";
+                                    toggled(is-en) => { root.language-changed(is-en ? "en" : "ru"); }
+                                }
+                            }
+
+                            HorizontalLayout {
+                                spacing: 10px * Theme.scale;
+                                alignment: space-between;
+                                Text { text: "Theme / Тема"; font-size: Theme.font-body; font-weight: 600; color: Theme.text-primary; vertical-alignment: center; }
+                                SegmentedToggle {
+                                    min-width: 160px * Theme.scale;
+                                    left-label: I18n.theme-light;
+                                    right-label: I18n.theme-dark;
+                                    right-active <=> root.dark-mode;
+                                    toggled(_) => { root.prefs-changed(); }
+                                }
+                            }
+
+                            HorizontalLayout {
+                                spacing: 10px * Theme.scale;
+                                alignment: space-between;
+                                Text { text: "Mode / Режим"; font-size: Theme.font-body; font-weight: 600; color: Theme.text-primary; vertical-alignment: center; }
+                                SegmentedToggle {
+                                    min-width: 180px * Theme.scale;
+                                    left-label: I18n.mode-basic;
+                                    right-label: I18n.mode-advanced;
+                                    right-active <=> root.advanced-mode;
+                                    toggled(_) => { root.prefs-changed(); }
+                                }
+                            }
+                        }
+
+                        // Onboarding footer buttons
+                        HorizontalLayout {
+                            alignment: space-between;
+                            if root.onboarding-step > 0: StudioButton {
+                                text: I18n.btn-back;
+                                variant: "ghost";
+                                clicked => { root.onboarding-step -= 1; }
+                            }
+                            if root.onboarding-step == 0: Rectangle {}
+
+                            if root.onboarding-step < 2: StudioButton {
+                                text: I18n.ob-next;
+                                variant: "primary";
+                                clicked => { root.onboarding-step += 1; }
+                            }
+                            if root.onboarding-step == 2: StudioButton {
+                                text: I18n.ob-finish;
+                                variant: "forge";
+                                clicked => { root.finish-onboarding(); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

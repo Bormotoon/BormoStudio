@@ -29,7 +29,7 @@ def packaged_resources() -> tuple[str, ...]:
         root.joinpath("prompts", "ru", "proofread_default.txt").read_text(encoding="utf-8"),
         root.joinpath("fonts", "MontserratBlack.ttf").read_bytes().hex(),
         root.joinpath("subtitle_editor", "subtitles.html").read_text(encoding="utf-8"),
-        files("studio.gui").joinpath("theme.qss").read_text(encoding="utf-8"),
+        files("studio.slint_gui").joinpath("ui", "app.slint").read_text(encoding="utf-8"),
     )
 
 
@@ -44,12 +44,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 def gui_main() -> int:
-    from studio.core.ffmpeg_select import choose_ffmpeg
-    from studio.gui.main_window import main as launch_gui
+    from studio.slint_gui import launch_slint_gui
 
-    choose_ffmpeg()
-
-    return launch_gui()
+    return launch_slint_gui()
 
 
 if __name__ == "__main__":

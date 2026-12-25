@@ -1,0 +1,68 @@
+// Design tokens for BormoStudio Slint UI (Light airy default + Soft Dark mode)
+// Reactive scale factor updates typography, spacing, and radii in < 1 ms.
+
+export global Theme {
+    in-out property <bool> dark-mode: false;
+    in-out property <float> scale: 1.0;
+
+    // Semantic palette (WCAG AA+ contrast, smooth transition between Light & Dark)
+    out property <color> canvas:         dark-mode ? #0F141F : #EFF3FA;
+    out property <color> sidebar:        dark-mode ? #141B29 : #FFFFFF;
+    out property <color> topbar:         dark-mode ? #141B29 : #FFFFFF;
+    out property <color> surface:        dark-mode ? #1A2233 : #FFFFFF;
+    out property <color> surface-subtle: dark-mode ? #151C2B : #F7F9FE;
+    out property <color> surface-hover:  dark-mode ? #202A3E : #EEF3FC;
+    out property <color> input-bg:       dark-mode ? #121826 : #FFFFFF;
+
+    out property <color> border:         dark-mode ? #263147 : #E2E8F0;
+    out property <color> border-strong:  dark-mode ? #364461 : #CBD5E1;
+
+    out property <color> text-primary:   dark-mode ? #F1F5F9 : #0F172A;
+    out property <color> text-secondary: dark-mode ? #CBD5E1 : #334155;
+    out property <color> text-muted:     dark-mode ? #94A3B8 : #64748B;
+    out property <color> text-disabled:  dark-mode ? #64748B : #94A3B8;
+
+    // Brand primary (Indigo / Cornflower)
+    out property <color> primary:        dark-mode ? #6366F1 : #4F46E5;
+    out property <color> primary-hover:  dark-mode ? #818CF8 : #4338CA;
+    out property <color> primary-soft:   dark-mode ? #20264A : #EEF2FF;
+    out property <color> primary-border: dark-mode ? #434C8A : #C7D2FE;
+    out property <color> on-primary:     #FFFFFF;
+
+    // Short Clips AI accent (Violet / Lavender)
+    out property <color> purple:         dark-mode ? #8B5CF6 : #7C3AED;
+    out property <color> purple-hover:   dark-mode ? #A78BFA : #6D28D9;
+    out property <color> purple-soft:    dark-mode ? #29204A : #F5F3FF;
+    out property <color> purple-border:  dark-mode ? #523D94 : #DDD6FE;
+
+    // Semantic status
+    out property <color> success:        dark-mode ? #34D399 : #059669;
+    out property <color> success-soft:   dark-mode ? #12332A : #ECFDF5;
+    out property <color> success-border: dark-mode ? #1F5B48 : #A7F3D0;
+
+    out property <color> danger:         dark-mode ? #F87171 : #DC2626;
+    out property <color> danger-soft:    dark-mode ? #381A22 : #FEF2F2;
+    out property <color> danger-border:  dark-mode ? #6B2A35 : #FECACA;
+
+    // GPU-accelerated soft ambient shadow
+    out property <color> shadow-color:   dark-mode ? #00000055 : #0F172A14;
+    out property <color> shadow-primary: dark-mode ? #6366F140 : #4F46E530;
+
+    // Modular typography scale (reacts instantaneously to Theme.scale)
+    out property <length> font-hero:       25px * scale;
+    out property <length> font-card-title: 17px * scale;
+    out property <length> font-section:    15px * scale;
+    out property <length> font-body:       13.5px * scale;
+    out property <length> font-sm:         12px * scale;
+    out property <length> font-xs:         11px * scale;
+
+    // 4px-grid radii & spacing
+    out property <length> radius-sm:       8px * scale;
+    out property <length> radius-md:       11px * scale;
+    out property <length> radius-lg:       16px * scale;
+    out property <length> radius-xl:       18px * scale;
+    out property <length> space-xs:        6px * scale;
+    out property <length> space-sm:        10px * scale;
+    out property <length> space-md:        16px * scale;
+    out property <length> space-lg:        22px * scale;
+}

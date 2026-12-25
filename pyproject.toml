@@ -14,9 +14,8 @@ authors = [{ name = "Bormotoon" }]
 dependencies = [
     "numpy>=1.26.0,<3",
     "platformdirs>=4.0.0,<5",
-    # PyQt6 6.12.1 ships a broken QtCore.pyi stub (pyqtSignal.arguments missing default).
-    "PyQt6>=6.7.0,<6.12",
     "PyYAML>=6.0.1,<7",
+    "slint>=1.10.0",
 ]
 
 [project.optional-dependencies]
@@ -60,7 +59,7 @@ include = ["studio*"]
     "subtitle_editor/*",
     "subtitle_editor/assets/*",
 ]
-"studio.gui" = ["*.qss"]
+"studio.slint_gui" = ["ui/*.slint"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -320,6 +320,8 @@ SECTIONS: tuple[Section, ...] = (
             Item("burn_subtitles", "Burn subtitles"),
             Item("encoder", "Video encoder",
                  "auto tries NVENC / VideoToolbox and falls back to the CPU."),
+            Item("max_height", "Draft height, px",
+                 "360, 540, 720 or 1080 (0 = keep source resolution)."),
             Item("fps", "Frame rate", "auto, or a rate such as 25 or 30000/1001."),
             Item("crossfade_ms", "Join crossfade, ms", "0 restores hard joins."),
         )),
@@ -576,7 +578,7 @@ SECTIONS: tuple[Section, ...] = (
     )),
     Section("compute", "Compute", (
         Group("Processes", (
-            Item("cpu_workers", "CPU workers", "0: all cores but one."),
+            Item("cpu_workers", "CPU workers", "0: auto (75% of cores, 25% left for system)."),
             Item("allow_cpu", "Allow CPU fallback", "Not used yet."),
         )),
         Group("Virtual machines", (

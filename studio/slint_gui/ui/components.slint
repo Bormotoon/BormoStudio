@@ -1,0 +1,522 @@
+import { Theme } from "theme.slint";
+
+export component PillBadge inherits Rectangle {
+    in property <string> text;
+    in property <string> variant: "blue"; // "blue" | "purple" | "green" | "danger"
+
+    border-radius: self.height / 2;
+    border-width: 1px;
+    background: variant == "purple" ? Theme.purple-soft
+              : variant == "green"  ? Theme.success-soft
+              : variant == "danger" ? Theme.danger-soft
+              : Theme.primary-soft;
+    border-color: variant == "purple" ? Theme.purple-border
+                : variant == "green"  ? Theme.success-border
+                : variant == "danger" ? Theme.danger-border
+                : Theme.primary-border;
+    animate background { duration: 180ms; easing: cubic-bezier(0.2, 0, 0, 1); }
+
+    HorizontalLayout {
+        padding-left: 11px * Theme.scale;
+        padding-right: 11px * Theme.scale;
+        padding-top: 4px * Theme.scale;
+        padding-bottom: 4px * Theme.scale;
+
+        Text {
+            text: root.text;
+            font-size: Theme.font-xs;
+            font-weight: 700;
+            color: variant == "purple" ? Theme.purple
+                 : variant == "green"  ? Theme.success
+                 : variant == "danger" ? Theme.danger
+                 : Theme.primary;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component StudioButton inherits Rectangle {
+    in property <string> text;
+    in property <string> variant: "default"; // "default" | "primary" | "forge" | "ghost" | "danger" | "chip"
+    in property <bool> enabled: true;
+    callback clicked();
+
+    border-radius: variant == "chip" ? Theme.radius-sm : Theme.radius-md;
+    border-width: (variant == "primary" || variant == "forge") ? 0px : 1px;
+    border-color: variant == "danger" ? Theme.danger-border
+                : touch.has-hover && enabled ? Theme.border-strong
+                : Theme.border;
+    background: !enabled ? Theme.surface-subtle
+              : variant == "forge"
+                ? (touch.pressed
+                    ? @linear-gradient(90deg, Theme.purple-hover 0%, Theme.primary-hover 100%)
+                    : touch.has-hover
+                        ? @linear-gradient(90deg, Theme.purple-hover 0%, Theme.primary-hover 100%)
+                        : @linear-gradient(90deg, Theme.purple 0%, Theme.primary 100%))
+              : variant == "primary"
+                ? (touch.pressed ? Theme.primary-hover : touch.has-hover ? Theme.primary-hover : Theme.primary)
+              : variant == "danger"
+                ? (touch.has-hover ? Theme.danger-border : Theme.danger-soft)
+              : variant == "ghost"
+                ? (touch.has-hover ? Theme.surface-hover : transparent)
+              : variant == "chip"
+                ? (touch.has-hover ? Theme.surface-hover : Theme.surface-subtle)
+              : (touch.has-hover ? Theme.surface-hover : Theme.surface);
+
+    // Tactile press depth micro-animation (better-ui)
+    drop-shadow-blur: (variant == "forge" || variant == "primary") && enabled
+        ? (touch.pressed ? 6px : touch.has-hover ? 18px : 12px) : 0px;
+    drop-shadow-offset-y: (variant == "forge" || variant == "primary") && enabled
+        ? (touch.pressed ? 1px : touch.has-hover ? 5px : 3px) : 0px;
+    drop-shadow-color: Theme.shadow-primary;
+    opacity: touch.pressed && enabled ? 0.90 : 1.0;
+
+    animate background { duration: 120ms; easing: cubic-bezier(0.2, 0, 0, 1); }
+    animate drop-shadow-blur { duration: 120ms; easing: cubic-bezier(0.2, 0, 0, 1); }
+    animate drop-shadow-offset-y { duration: 120ms; easing: cubic-bezier(0.2, 0, 0, 1); }
+    animate opacity { duration: 90ms; }
+
+    HorizontalLayout {
+        padding-left: (variant == "chip" ? 10px : variant == "forge" ? 22px : 16px) * Theme.scale;
+        padding-right: (variant == "chip" ? 10px : variant == "forge" ? 22px : 16px) * Theme.scale;
+        padding-top: (variant == "chip" ? 6px : 9px) * Theme.scale;
+        padding-bottom: (variant == "chip" ? 6px : 9px) * Theme.scale;
+        alignment: center;
+
+        Text {
+            text: root.text;
+            font-size: variant == "chip" ? Theme.font-sm : Theme.font-body;
+            font-weight: (variant == "primary" || variant == "forge" || variant == "danger") ? 700 : 600;
+            color: !enabled ? Theme.text-disabled
+                 : (variant == "primary" || variant == "forge") ? Theme.on-primary
+                 : variant == "danger" ? Theme.danger
+                 : variant == "ghost" ? Theme.text-secondary
+                 : Theme.text-primary;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component SegmentedToggle inherits Rectangle {
+    in property <string> left-label;
+    in property <string> right-label;
+    in-out property <bool> right-active: false;
+    callback toggled(bool);
+
+    height: 34px * Theme.scale;
+    min-width: 156px * Theme.scale;
+    border-radius: Theme.radius-md;
+    background: Theme.surface-subtle;
+    border-width: 1px;
+    border-color: Theme.border;
+
+    // Sliding active pill (smooth GPU micro-animation)
+    Rectangle {
+        y: 3px * Theme.scale;
+        height: parent.height - 6px * Theme.scale;
+        width: (parent.width - 6px * Theme.scale) / 2;
+        x: root.right-active
+            ? (3px * Theme.scale + (parent.width - 6px * Theme.scale) / 2)
+            : (3px * Theme.scale);
+        border-radius: 8px * Theme.scale;
+        background: Theme.surface;
+        border-width: 1px;
+        border-color: Theme.border;
+        drop-shadow-blur: 6px;
+        drop-shadow-offset-y: 1px;
+        drop-shadow-color: Theme.shadow-color;
+
+        animate x { duration: 190ms; easing: cubic-bezier(0.2, 0, 0, 1); }
+        animate background { duration: 180ms; }
+    }
+
+    HorizontalLayout {
+        padding: 3px * Theme.scale;
+        spacing: 0px;
+
+        Rectangle {
+            horizontal-stretch: 1;
+            Text {
+                text: root.left-label;
+                font-size: Theme.font-xs;
+                font-weight: !root.right-active ? 700 : 500;
+                color: !root.right-active ? Theme.primary : Theme.text-muted;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                animate color { duration: 140ms; }
+            }
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    if (root.right-active) {
+                        root.right-active = false;
+                        root.toggled(false);
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            horizontal-stretch: 1;
+            Text {
+                text: root.right-label;
+                font-size: Theme.font-xs;
+                font-weight: root.right-active ? 700 : 500;
+                color: root.right-active ? Theme.primary : Theme.text-muted;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                animate color { duration: 140ms; }
+            }
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    if (!root.right-active) {
+                        root.right-active = true;
+                        root.toggled(true);
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component BentoCard inherits Rectangle {
+    in property <bool> highlighted: false;
+
+    background: Theme.surface;
+    border-radius: Theme.radius-lg;
+    border-width: highlighted ? 1.5px : 1px;
+    border-color: highlighted ? Theme.primary-border : Theme.border;
+    drop-shadow-blur: 20px;
+    drop-shadow-offset-y: 5px;
+    drop-shadow-color: Theme.shadow-color;
+
+    animate background { duration: 200ms; easing: cubic-bezier(0.2, 0, 0, 1); }
+    animate border-color { duration: 200ms; }
+}
+
+export component ModeCard inherits Rectangle {
+    in property <string> icon;
+    in property <string> badge;
+    in property <string> accent: "blue"; // "blue" | "purple"
+    in property <string> title;
+    in property <string> subtitle;
+    in property <string> bullet-1;
+    in property <string> bullet-2;
+    in property <string> bullet-3;
+    in property <bool> selected: false;
+    callback clicked();
+    callback double-clicked();
+
+    background: touch.has-hover && !selected ? Theme.surface-subtle : Theme.surface;
+    border-radius: Theme.radius-xl;
+    border-width: selected ? 2px : 1.5px;
+    border-color: selected
+                    ? (accent == "purple" ? Theme.purple : Theme.primary)
+                    : touch.has-hover
+                        ? (accent == "purple" ? Theme.purple-border : Theme.primary-border)
+                        : Theme.border;
+    drop-shadow-blur: touch.pressed ? 10px : selected ? 26px : touch.has-hover ? 24px : 16px;
+    drop-shadow-offset-y: touch.pressed ? 2px : selected ? 8px : touch.has-hover ? 7px : 4px;
+    drop-shadow-color: selected ? Theme.shadow-primary : Theme.shadow-color;
+
+    animate border-color { duration: 160ms; easing: cubic-bezier(0.2, 0, 0, 1); }
+    animate background { duration: 160ms; }
+    animate drop-shadow-blur { duration: 160ms; easing: cubic-bezier(0.2, 0, 0, 1); }
+    animate drop-shadow-offset-y { duration: 160ms; easing: cubic-bezier(0.2, 0, 0, 1); }
+
+    VerticalLayout {
+        padding: Theme.space-lg;
+        spacing: Theme.space-sm;
+
+        HorizontalLayout {
+            alignment: space-between;
+
+            Rectangle {
+                width: 48px * Theme.scale;
+                height: 48px * Theme.scale;
+                border-radius: Theme.radius-md;
+                background: accent == "purple" ? Theme.purple-soft : Theme.primary-soft;
+
+                Text {
+                    text: root.icon;
+                    font-size: 22px * Theme.scale;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            VerticalLayout {
+                alignment: start;
+                PillBadge {
+                    text: root.badge;
+                    variant: root.accent;
+                }
+            }
+        }
+
+        Text {
+            text: root.title;
+            font-size: Theme.font-card-title;
+            font-weight: 700;
+            color: Theme.text-primary;
+            wrap: word-wrap;
+        }
+
+        Text {
+            text: root.subtitle;
+            font-size: Theme.font-body;
+            color: Theme.text-muted;
+            wrap: word-wrap;
+        }
+
+        VerticalLayout {
+            spacing: 5px * Theme.scale;
+            padding-top: 4px * Theme.scale;
+
+            Text { text: "•  " + root.bullet-1; font-size: Theme.font-sm; color: Theme.text-secondary; wrap: word-wrap; }
+            Text { text: "•  " + root.bullet-2; font-size: Theme.font-sm; color: Theme.text-secondary; wrap: word-wrap; }
+            Text { text: "•  " + root.bullet-3; font-size: Theme.font-sm; color: Theme.text-secondary; wrap: word-wrap; }
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+        double-clicked => { root.double-clicked(); }
+    }
+}
+
+export component StudioSwitch inherits HorizontalLayout {
+    in property <string> label;
+    in-out property <bool> checked: false;
+    callback toggled(bool);
+
+    spacing: Theme.space-sm;
+    alignment: space-between;
+
+    Text {
+        text: root.label;
+        font-size: Theme.font-body;
+        color: Theme.text-primary;
+        vertical-alignment: center;
+        wrap: word-wrap;
+        horizontal-stretch: 1;
+    }
+
+    Rectangle {
+        width: 42px * Theme.scale;
+        height: 24px * Theme.scale;
+        border-radius: self.height / 2;
+        background: root.checked ? Theme.primary : Theme.border-strong;
+        animate background { duration: 160ms; easing: cubic-bezier(0.2, 0, 0, 1); }
+
+        Rectangle {
+            width: 18px * Theme.scale;
+            height: 18px * Theme.scale;
+            border-radius: self.height / 2;
+            background: #FFFFFF;
+            y: (parent.height - self.height) / 2;
+            x: root.checked ? (parent.width - self.width - 3px * Theme.scale) : 3px * Theme.scale;
+            drop-shadow-blur: 4px;
+            drop-shadow-offset-y: 1px;
+            drop-shadow-color: #00000022;
+            animate x { duration: 160ms; easing: cubic-bezier(0.2, 0, 0, 1); }
+        }
+
+        TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                root.checked = !root.checked;
+                root.toggled(root.checked);
+            }
+        }
+    }
+}
+
+export component StepCounter inherits HorizontalLayout {
+    in property <string> label;
+    in-out property <int> value: 5;
+    in property <int> min-value: 0;
+    in property <int> max-value: 60;
+    in property <int> step: 1;
+    in property <string> suffix: "";
+    callback changed(int);
+
+    spacing: Theme.space-sm;
+    alignment: space-between;
+
+    Text {
+        text: root.label;
+        font-size: Theme.font-body;
+        color: Theme.text-secondary;
+        vertical-alignment: center;
+        horizontal-stretch: 1;
+    }
+
+    Rectangle {
+        background: Theme.surface-subtle;
+        border-width: 1px;
+        border-color: Theme.border;
+        border-radius: Theme.radius-sm;
+
+        HorizontalLayout {
+            padding: 3px * Theme.scale;
+            spacing: 4px * Theme.scale;
+
+            Rectangle {
+                width: 26px * Theme.scale;
+                height: 24px * Theme.scale;
+                border-radius: 6px * Theme.scale;
+                background: dec-touch.has-hover ? Theme.surface-hover : transparent;
+                Text {
+                    text: "−";
+                    font-size: Theme.font-body;
+                    font-weight: 700;
+                    color: root.value > root.min-value ? Theme.text-primary : Theme.text-disabled;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                dec-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        if (root.value - root.step >= root.min-value) {
+                            root.value -= root.step;
+                            root.changed(root.value);
+                        }
+                    }
+                }
+            }
+
+            Text {
+                min-width: 40px * Theme.scale;
+                text: root.value + root.suffix;
+                font-size: Theme.font-body;
+                font-weight: 700;
+                color: Theme.text-primary;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+
+            Rectangle {
+                width: 26px * Theme.scale;
+                height: 24px * Theme.scale;
+                border-radius: 6px * Theme.scale;
+                background: inc-touch.has-hover ? Theme.surface-hover : transparent;
+                Text {
+                    text: "+";
+                    font-size: Theme.font-body;
+                    font-weight: 700;
+                    color: root.value < root.max-value ? Theme.text-primary : Theme.text-disabled;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                inc-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        if (root.value + root.step <= root.max-value) {
+                            root.value += root.step;
+                            root.changed(root.value);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component OptionChip inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected: false;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    opacity: enabled ? 1.0 : 0.45;
+    border-radius: Theme.radius-sm;
+    border-width: 1px;
+    border-color: selected ? Theme.primary-border : Theme.border;
+    background: selected ? Theme.primary-soft
+              : touch.has-hover && enabled ? Theme.surface-hover
+              : Theme.surface-subtle;
+    animate background { duration: 130ms; easing: cubic-bezier(0.2, 0, 0, 1); }
+    animate border-color { duration: 130ms; }
+
+    HorizontalLayout {
+        padding-left: 11px * Theme.scale;
+        padding-right: 11px * Theme.scale;
+        padding-top: 6px * Theme.scale;
+        padding-bottom: 6px * Theme.scale;
+        Text {
+            text: root.text;
+            font-size: Theme.font-sm;
+            font-weight: selected ? 700 : 500;
+            color: !root.enabled ? Theme.text-disabled
+                 : selected ? Theme.primary
+                 : Theme.text-secondary;
+            vertical-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component NavItem inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <bool> active: false;
+    callback clicked();
+
+    height: 40px * Theme.scale;
+    border-radius: Theme.radius-md;
+    background: active ? Theme.primary-soft
+              : touch.has-hover ? Theme.surface-hover
+              : transparent;
+    animate background { duration: 140ms; easing: cubic-bezier(0.2, 0, 0, 1); }
+
+    // Left accent indicator on active item
+    Rectangle {
+        x: 0px;
+        y: 8px * Theme.scale;
+        width: active ? 3px * Theme.scale : 0px;
+        height: parent.height - 16px * Theme.scale;
+        border-radius: 2px;
+        background: Theme.primary;
+        animate width { duration: 160ms; easing: cubic-bezier(0.2, 0, 0, 1); }
+    }
+
+    HorizontalLayout {
+        padding-left: 12px * Theme.scale;
+        padding-right: 12px * Theme.scale;
+        spacing: 10px * Theme.scale;
+
+        Text {
+            text: root.icon;
+            font-size: 15px * Theme.scale;
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.label;
+            font-size: Theme.font-body;
+            font-weight: active ? 700 : 500;
+            color: active ? Theme.primary : Theme.text-secondary;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}

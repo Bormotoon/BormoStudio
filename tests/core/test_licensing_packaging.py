@@ -5,10 +5,6 @@ from __future__ import annotations
 from pathlib import Path
 
 import tomllib
-from PyQt6.QtWidgets import QApplication
-
-from studio.gui.about import CREDITS_HTML, AboutDialog
-from studio.gui.modules import ModulesPage
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -43,36 +39,3 @@ def test_third_party_doc_has_no_open_verify_or_unknown_entries() -> None:
     assert "bignoodletoooblique.ttf` has no license file" in text
     assert "Apache 2.0" in text
     assert "Light-ASD" in text and "MIT" in text
-
-
-def test_about_dialog_has_required_attributions() -> None:
-    _app = QApplication.instance() or QApplication([])
-    dialog = AboutDialog()
-    assert "GPL-3.0-or-later" in CREDITS_HTML
-    assert "WeSpeaker" in CREDITS_HTML and "CC BY 4.0" in CREDITS_HTML
-    assert "Podcast Reels Forge" in CREDITS_HTML and "MIT" in CREDITS_HTML
-    assert "Light-ASD" in CREDITS_HTML and "Liao Junhua" in CREDITS_HTML
-    assert "Gemma 4" in CREDITS_HTML and "Apache License 2.0" in CREDITS_HTML
-    assert "SIL Open Font License 1.1" in CREDITS_HTML
-    dialog.close()
-
-
-def test_modules_page_shows_model_license_link() -> None:
-    _app = QApplication.instance() or QApplication([])
-    page = ModulesPage()
-    index = page.model.findData("gguf-gemma-4-e4b-it-q4")
-    assert index >= 0
-    page.model.setCurrentIndex(index)
-    text = page.license_label.text()
-    assert "Apache 2.0" in text
-    assert "https://huggingface.co/ggml-org/gemma-4-E4B-it-GGUF" in text
-    asd_index = page.model.findData("light-asd")
-    assert asd_index >= 0
-    page.model.setCurrentIndex(asd_index)
-    assert "MIT" in page.license_label.text()
-    assert "Junhua-Liao/Light-ASD" in page.license_label.text()
-    yunet_index = page.model.findData("yunet")
-    assert yunet_index >= 0
-    page.model.setCurrentIndex(yunet_index)
-    assert "MIT" in page.license_label.text()
-    page.close()

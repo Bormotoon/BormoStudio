@@ -1,0 +1,179 @@
+// Reactive RU / EN localization global — switching language updates the entire UI in < 0.1 ms.
+
+export global I18n {
+    in-out property <string> lang: "ru";
+
+    in-out property <string> app-subtitle: "МЕДИА-СТУДИЯ";
+    in-out property <string> mode-basic: "Базовый";
+    in-out property <string> mode-advanced: "Продвинутый";
+    in-out property <string> theme-dark: "☾ Тёмная";
+    in-out property <string> theme-light: "☀ Светлая";
+    in-out property <string> help-btn: "Помощь";
+
+    in-out property <string> nav-start: "Мастер";
+    in-out property <string> nav-work: "Обработка";
+    in-out property <string> nav-work-busy: "Обработка…";
+    in-out property <string> nav-result: "Результаты";
+    in-out property <string> nav-llm: "Модели и LLM";
+    in-out property <string> nav-settings: "Все настройки";
+    in-out property <string> nav-help: "Помощь";
+
+    in-out property <string> hint-start: "Пошаговый запуск проекта";
+    in-out property <string> hint-work: "Очередь, прогресс и журнал событий";
+    in-out property <string> hint-result: "Готовые ролики и файлы монтажа";
+    in-out property <string> hint-llm: "Автообнаружение llama.cpp, GGUF и API-серверов";
+    in-out property <string> hint-settings: "Полный доступ ко всем параметрам движка";
+    in-out property <string> hint-help: "Руководство, советы и быстрый старт";
+
+    in-out property <string> step-1: "1. Сценарий";
+    in-out property <string> step-2: "2. Материал";
+    in-out property <string> step-3: "3. Параметры";
+    in-out property <string> step-4: "4. Запуск";
+
+    in-out property <string> wizard-mode-title: "Что будем делать?";
+    in-out property <string> wizard-mode-sub: "Выберите сценарий — BormoStudio сам подстроит шаги, фильтры и экспорт.";
+    in-out property <string> clips-badge: "КЛИПЫ И РИЛСЫ";
+    in-out property <string> clips-title: "Нарезка коротких клипов из видео";
+    in-out property <string> clips-sub: "Один или сразу несколько готовых выпусков, интервью или подкастов → вертикальные ролики 9:16.";
+    in-out property <string> clips-b1: "Пакетная очередь: добавьте сразу несколько видео за один запуск";
+    in-out property <string> clips-b2: "Умный поиск лучших моментов локальной LLM (Gemma 4, Qwen, Llama)";
+    in-out property <string> clips-b3: "AI-трекинг лиц 9:16, стильные субтитры, -14 LUFS, обложки и статья";
+
+    in-out property <string> multicam-badge: "МУЛЬТИКАМ-МОНТАЖ";
+    in-out property <string> multicam-title: "Синхронизация и монтаж съёмки";
+    in-out property <string> multicam-sub: "Папка с исходниками камер и аудиорекордера → готовый таймлайн для монтажки.";
+    in-out property <string> multicam-b1: "Автосинхронизация камер и рекордеров с коррекцией дрейфа часов";
+    in-out property <string> multicam-b2: "Удаление пауз и неудачных дублей, автоматическое определение спикеров";
+    in-out property <string> multicam-b3: "Мультикам-экспорт в Final Cut Pro, Premiere Pro и DaVinci Resolve";
+
+    in-out property <string> source-clips-title: "Добавьте одно или несколько видео";
+    in-out property <string> source-clips-sub: "Можно выбрать сразу пачку файлов — они обработаются последовательно. Исходные файлы не изменяются.";
+    in-out property <string> source-mc-title: "Выберите папку со съёмкой";
+    in-out property <string> source-mc-sub: "Укажите директорию с файлами камер и рекордера. Подпапки камер распознаются автоматически.";
+    in-out property <string> btn-add-videos: "＋ Выбрать видеофайлы…";
+    in-out property <string> btn-add-folder: "📂 Выбрать папку…";
+    in-out property <string> btn-clear-queue: "Очистить список";
+    in-out property <string> btn-apply: "Добавить";
+    in-out property <string> path-placeholder: "Или вставьте путь к файлу / папке и нажмите Enter…";
+    in-out property <string> queue-title: "Очередь обработки";
+    in-out property <string> queue-empty: "Пока ничего не выбрано. Добавьте видеофайлы или папку.";
+    in-out property <string> selected-source: "Выбранный источник";
+
+    in-out property <string> params-clips-title: "Параметры нарезки клипов";
+    in-out property <string> params-mc-title: "Параметры мультикам-монтажа";
+    in-out property <string> card-qty: "Количество, язык и хронометраж";
+    in-out property <string> card-frame: "Кадр, трекинг, субтитры и тексты";
+    in-out property <string> card-sync: "Синхронизация и обработка звука";
+    in-out property <string> card-cut: "Черновой монтаж, спикеры и экспорт";
+    in-out property <string> lbl-lang: "Язык речи:";
+    in-out property <string> lang-ru: "Русский";
+    in-out property <string> lang-en: "English";
+    in-out property <string> lang-auto: "Авто";
+    in-out property <string> lbl-reels-count: "Количество клипов на видео";
+    in-out property <string> lbl-stories-count: "Коротких сторис (до 15 с)";
+    in-out property <string> lbl-min-s: "Мин. длительность клипа";
+    in-out property <string> lbl-max-s: "Макс. длительность клипа";
+    in-out property <string> lbl-layout: "Раскладка:";
+    in-out property <string> layout-video: "Видео 9:16";
+    in-out property <string> layout-title: "С заголовком";
+    in-out property <string> layout-audio: "Аудиограмма";
+    in-out property <string> sw-tracking: "AI-трекинг лиц и активного спикера";
+    in-out property <string> sw-faceless: "Кадры без лиц (слайды) вписывать с размытием";
+    in-out property <string> sw-loudnorm: "Нормализация громкости (-14 LUFS) + обложки";
+    in-out property <string> sw-burn-subs: "Вшивать субтитры в видео";
+    in-out property <string> sw-proofread: "Вычитка транскрипта через LLM";
+    in-out property <string> sw-article: "Сгенерировать статью по выпуску";
+    in-out property <string> lbl-sync-mode: "Режим:";
+    in-out property <string> sync-auto: "Авто";
+    in-out property <string> sync-complex: "Дрейф часов";
+    in-out property <string> sync-simple: "Простая";
+    in-out property <string> sync-camera: "Только камеры";
+    in-out property <string> lbl-voice: "Голос:";
+    in-out property <string> voice-off: "Оригинал";
+    in-out property <string> voice-denoise: "Шумоподавление (Mel-Roformer)";
+    in-out property <string> voice-dereverb: "Шум + эхо (Mel-Roformer)";
+    in-out property <string> voice-resemble: "Resemble Enhance";
+    in-out property <string> voice-sgmse-denoise: "SGMSE+ Denoise";
+    in-out property <string> voice-sgmse-dereverb: "SGMSE+ De-reverb";
+    in-out property <string> voice-reuse: "RE-USE (NVIDIA)";
+    in-out property <string> voice-hint-sep: "Для Mel-Roformer нужен модуль .sep-venv; для Resemble — пакет resemble-enhance в .sep-venv. SGMSE+ и RE-USE пока недоступны в этой сборке.";
+    in-out property <string> tl-badge: "ПРЕДВАРИТЕЛЬНАЯ РАССТАНОВКА";
+    in-out property <string> tl-title: "Найденные материалы на таймлайне";
+    in-out property <string> tl-sub: "Разложено по именам файлов и метаданным (дата/время создания). Это не эталон синхронизации — можно двигать клипы вручную, чтобы подсказать порядок.";
+    in-out property <string> tl-cameras: "Камеры";
+    in-out property <string> tl-recorders: "Рекордеры";
+    in-out property <string> tl-reset: "Сбросить порядок";
+    in-out property <string> tl-empty: "В папке не найдено видео или аудио файлов.";
+    in-out property <string> tl-manual-badge: "Изменено вручную";
+    in-out property <string> sw-duck: "Приглушать фон в паузах";
+    in-out property <string> sw-roughcut: "Удалять паузы и неудачные дубли";
+    in-out property <string> sw-roughcut-llm: "Искать оговорки и слова-паразиты (LLM)";
+    in-out property <string> lbl-speakers: "Спикеры:";
+    in-out property <string> sp-auto: "Авто";
+    in-out property <string> sp-mics: "Петлички";
+    in-out property <string> sp-pyannote: "Pyannote AI";
+    in-out property <string> sp-cascade: "Каскад";
+    in-out property <string> sp-off: "Выкл";
+    in-out property <string> sw-fcpxml: "Final Cut Pro (Multicam FCPXML)";
+    in-out property <string> sw-xmeml: "Adobe Premiere Pro (XMEML)";
+    in-out property <string> sw-otio: "DaVinci Resolve (OTIO)";
+    in-out property <string> sw-markers: "Ставить маркеры вырезок в проекте";
+    in-out property <string> sw-review: "Собрать черновой мастер-файл MP4";
+    in-out property <string> lbl-review-size: "Размер чернового MP4:";
+
+    in-out property <string> launch-title: "Всё готово к запуску";
+    in-out property <string> launch-sub: "Настройки сохранятся в _studio/settings.yaml; исходные файлы не изменяются.";
+    in-out property <string> btn-back: "← Назад";
+    in-out property <string> btn-next: "Далее →";
+    in-out property <string> btn-start: "⚡ Запустить обработку";
+    in-out property <string> btn-stop: "Остановить";
+    in-out property <string> btn-new-project: "＋ Новый проект";
+    in-out property <string> btn-open-export: "📂 Открыть папку экспорта";
+
+    in-out property <string> work-title: "Обработка проекта";
+    in-out property <string> work-idle: "Ничего не запущено.";
+    in-out property <string> work-log-empty: "Журнал событий появится после запуска обработки.";
+    in-out property <string> result-title: "Результаты обработки";
+    in-out property <string> result-empty: "Результатов пока нет. Запустите обработку в мастере.";
+
+    in-out property <string> llm-title: "Модели и локальные LLM";
+    in-out property <string> llm-sub: "Автопоиск запущенных серверов (llama.cpp, Ollama, LM Studio) и локальных GGUF-весов.";
+    in-out property <string> llm-rescan: "↻ Пересканировать систему";
+    in-out property <string> llm-active-title: "Текущая конфигурация LLM";
+    in-out property <string> llm-running-title: "Запущенные локальные серверы (OpenAI API)";
+    in-out property <string> llm-gguf-title: "Найденные GGUF-модели на диске";
+    in-out property <string> llm-custom-title: "Свой OpenAI-совместимый сервер или путь к GGUF";
+    in-out property <string> llm-catalog-title: "Каталог моделей Whisper и Vision";
+    in-out property <string> llm-use-btn: "Выбрать";
+    in-out property <string> llm-selected: "Выбрана";
+    in-out property <string> llm-installed: "Установлена";
+    in-out property <string> llm-download: "Скачать";
+    in-out property <string> llm-save-custom: "Применить LLM";
+    in-out property <string> llm-none-running: "Запущенных локальных серверов не найдено.";
+    in-out property <string> llm-none-gguf: "Локальных GGUF-файлов не найдено.";
+
+    in-out property <string> settings-title: "Все настройки движка";
+    in-out property <string> settings-sub: "Полный список всех параметров BormoStudio. Изменения сохраняются в активный проект.";
+    in-out property <string> settings-search: "Поиск параметра по названию или ключу…";
+    in-out property <string> settings-save: "Сохранить настройки проекта";
+    in-out property <string> settings-reset: "Сбросить";
+
+    in-out property <string> ob-skip: "Пропустить";
+    in-out property <string> ob-next: "Продолжить →";
+    in-out property <string> ob-finish: "Начать работу ⚡";
+    in-out property <string> ob-s1-title: "Добро пожаловать в BormoStudio";
+    in-out property <string> ob-s1-sub: "Локальная студия автоматического монтажа и нарезки коротких клипов. 100% на вашем ПК.";
+    in-out property <string> ob-s2-title: "Проверка вашей системы";
+    in-out property <string> ob-s2-sub: "Мы автоматически просканировали инструменты, GPU и локальные нейросети.";
+    in-out property <string> ob-s3-title: "Настройте вид под себя";
+    in-out property <string> ob-s3-sub: "Выберите язык, тему и режим работы. Это всегда можно поменять в шапке.";
+
+    in-out property <string> help-title: "Помощь и быстрый старт";
+    in-out property <string> help-restart-ob: "Пройти онбординг заново";
+    in-out property <string> help-c1-title: "Как нарезать клипы из нескольких видео";
+    in-out property <string> help-c1-body: "";
+    in-out property <string> help-c2-title: "Подключение своей LLM (llama.cpp, Gemma 4, Ollama)";
+    in-out property <string> help-c2-body: "";
+    in-out property <string> help-c3-title: "Базовый vs Продвинутый режим";
+    in-out property <string> help-c3-body: "";
+}

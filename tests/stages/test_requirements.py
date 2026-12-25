@@ -1,11 +1,5 @@
-import os
 from pathlib import Path
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-
-from PyQt6.QtWidgets import QApplication
-
-from studio.gui.main_window import MainWindow
 from studio.stages.base import Requirement
 from studio.stages.requirements import missing_requirements
 
@@ -30,20 +24,3 @@ def test_missing_requirements_name_install_targets(tmp_path: Path, monkeypatch) 
         {"llm": {"managed": True, "executable": "python3", "model_path": "/missing.gguf"}},
     )
     assert managed[0].install == ("model", "gguf-gemma-4-e4b-it-q4")
-
-
-def test_plan_page_navigates_to_the_missing_module() -> None:
-    app = QApplication.instance() or QApplication([])
-    window = MainWindow()
-    window._plan_event({"stages": [
-        {"id": "speakers", "decision": "run", "reason": "", "reuse": False, "missing": [
-            {"value": "diarization", "hint": "install it", "optional": False,
-             "install": ["module", "diarization"]},
-        ]},
-    ]})
-    assert "missing: diarization" in window.plan_label.text()
-    assert window.install_button.isEnabled()
-    window.install_button.click()
-    assert window.pages.currentWidget() is window.modules_page
-    assert window.modules_page.module.currentText() == "diarization"
-    assert app is not None
