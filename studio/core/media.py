@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 import subprocess
+import tempfile
 from collections.abc import Iterator
 from dataclasses import asdict, dataclass
 from fractions import Fraction
@@ -42,35 +43,40 @@ def iter_audio_chunks_f32(
     if pan:
         cmd += ["-af", pan]
     cmd += ["-ar", str(sample_rate), "-ac", str(channels), "-f", "f32le", "-"]
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    assert proc.stdout is not None
-    frame_bytes = 4 * max(1, channels)
-    read_size = max(1, chunk_frames) * frame_bytes
-    leftover = b""
-    try:
-        while True:
-            chunk = proc.stdout.read(read_size)
-            if not chunk:
-                break
-            data = leftover + chunk
-            usable = (len(data) // frame_bytes) * frame_bytes
-            if usable:
-                arr: np.ndarray[Any, Any] = np.frombuffer(data[:usable], dtype="<f4")
-                if channels > 1:
-                    arr = arr.reshape(-1, channels)
-                yield arr
-            leftover = data[usable:]
-    finally:
-        proc.stdout.close()
-        stderr = proc.stderr.read() if proc.stderr is not None else b""
-        if proc.stderr is not None:
-            proc.stderr.close()
-        code = proc.wait()
-        if code:
-            raise RuntimeError(
-                f"ffmpeg audio decode failed for {path}: "
-                f"{stderr.decode('utf-8', 'replace')[-400:]}"
-            )
+    with tempfile.TemporaryFile() as err_file:
+        # stderr goes to a temp file: a full pipe would deadlock ffmpeg while reading stdout.
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=err_file)
+        assert proc.stdout is not None
+        frame_bytes = 4 * max(1, channels)
+        read_size = max(1, chunk_frames) * frame_bytes
+        leftover = b""
+        finished = False
+        try:
+            while True:
+                chunk = proc.stdout.read(read_size)
+                if not chunk:
+                    finished = True
+                    break
+                data = leftover + chunk
+                usable = (len(data) // frame_bytes) * frame_bytes
+                if usable:
+                    arr: np.ndarray[Any, Any] = np.frombuffer(data[:usable], dtype="<f4")
+                    if channels > 1:
+                        arr = arr.reshape(-1, channels)
+                    yield arr
+                leftover = data[usable:]
+        finally:
+            proc.stdout.close()
+            if not finished and proc.poll() is None:
+                proc.kill()
+            code = proc.wait()
+            if finished and code:
+                err_file.seek(0)
+                stderr = err_file.read()
+                raise RuntimeError(
+                    f"ffmpeg audio decode failed for {path}: "
+                    f"{stderr.decode('utf-8', 'replace')[-400:]}"
+                )
 
 
 def decode_audio_f32(
