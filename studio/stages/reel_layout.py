@@ -91,11 +91,14 @@ def packaged_fonts(folder: Path) -> str:
     return _escape(fonts)
 
 
-def _title_filter(folder: Path, text: str, duration: float, settings: dict[str, Any]) -> str:
+def title_filter(folder: Path, text: str, duration: float, settings: dict[str, Any]) -> str:
     """A libass filter for the title, with fonts and script copied to a safe folder."""
     script = folder / "title.ass"
     script.write_text(title_ass(text, duration, settings), encoding="utf-8")
     return f"subtitles=filename='{_escape(script)}':fontsdir='{packaged_fonts(folder)}'"
+
+
+_title_filter = title_filter
 
 
 def compose_title(

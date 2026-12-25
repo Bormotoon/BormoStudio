@@ -2,6 +2,8 @@ import json
 import subprocess
 from pathlib import Path
 
+import pytest
+
 from studio.core.project import Project
 from studio.core.subtitles import Cue, SubtitleStyle, save_edits
 from studio.core.timeline import TimeDomain
@@ -119,3 +121,186 @@ def test_edited_reel_real_render_and_stable_fingerprint(tmp_path: Path) -> None:
     assert "Manual correction" in video.with_suffix(".srt").read_text()
     assert "DejaVu Sans,60" in video.with_suffix(".ass").read_text()
     assert "PlayResX: 1080\nPlayResY: 1920" in video.with_suffix(".ass").read_text()
+
+
+def test_tracking_batch_called_once_for_multiple_reels(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import studio.stages.reel_render as rr
+
+    worker_calls: list[dict[str, object]] = []
+
+    def fake_worker(req: dict[str, object]) -> dict[str, object]:
+        worker_calls.append(req)
+        items = req.get("items") or []
+        return {
+            "items": {
+                str(item["id"]): {"filter": "crop=100:100:0:0", "face_rate": 0.9, "plan": None}
+                for item in items  # type: ignore[attr-defined]
+            }
+        }
+
+    monkeypatch.setattr(rr, "run_vision_worker", fake_worker)
+    program = tmp_path / "program.mp4"
+    program.write_bytes(b"mp4")
+    items = [
+        (f"reel-{i:03d}", program, float(i * 10), 5.0, 1080, 1920)
+        for i in range(1, 4)
+    ]
+    out = rr.tracking_filter_batch(items, {"tracking": True, "tracking_device": "auto"})
+    assert len(worker_calls) == 1
+    assert worker_calls[0]["mode"] == "track_batch"
+    assert set(out.keys()) == {"reel-001", "reel-002", "reel-003"}
+
+
+def _make_test_program(path: Path, duration_s: float = 4.0) -> None:
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-nostdin",
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            f"testsrc2=s=320x180:r=25:d={duration_s}",
+            "-f",
+            "lavfi",
+            "-i",
+            f"sine=frequency=440:duration={duration_s}",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-shortest",
+            str(path),
+        ],
+        check=True,
+    )
+
+
+def _is_video_encode(cmd: list[str]) -> bool:
+    if not cmd or cmd[0] != "ffmpeg":
+        return False
+    # Exclude single-frame jpg extraction and -c:v copy / -f null passes.
+    if "-frames:v" in cmd or "-f" in cmd and "null" in cmd:
+        return False
+    if "-c:v" in cmd:
+        idx = cmd.index("-c:v")
+        if idx + 1 < len(cmd) and cmd[idx + 1] == "copy":
+            return False
+    return True
+
+
+def test_single_pass_reel_encode_avoids_chained_reencodes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import studio.stages.reel_render as rr
+
+    source = tmp_path / "program.mp4"
+    _make_test_program(source, duration_s=3.0)
+    transcript_path = tmp_path / "edited.json"
+    Transcript(
+        source, "en", 3.0, [Segment(0.5, 2.5, (Word("hello", 0.5, 2.5),))],
+        time_domain=TimeDomain.EDITED,
+    ).save(transcript_path)
+    moments = tmp_path / "moments.json"
+    moments.write_text(json.dumps([
+        {"start": 0.5, "end": 2.0, "candidate_id": "m1", "hook": "Big Hook", "title": "T"},
+    ]))
+    project = Project(
+        tmp_path, tmp_path / "work",
+        transcripts={"edited": transcript_path},
+        outputs={"program": [source], "reels": [moments]},
+    )
+
+    real_run_logged = rr.run_logged
+    commands: list[list[str]] = []
+
+    def spy_run_logged(cmd: list[str], **kwargs: object) -> object:
+        commands.append(list(cmd))
+        return real_run_logged(cmd, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(rr, "run_logged", spy_run_logged)
+    settings = {
+        "reels": {
+            "render": True,
+            "layout": "title",
+            "framing": "crop",
+            "width": 180,
+            "height": 320,
+            "burn_subtitles": True,
+            "loudness_lufs": 0,
+            "covers": False,
+            "preview_reel": False,
+            "min_score": 0,
+            "min_duration_s": 0,
+        }
+    }
+    output = ReelRenderStage().run(StageContext(project, settings, project.work_dir))
+    assert output.artifacts
+    video_encodes = [cmd for cmd in commands if _is_video_encode(cmd)]
+    # Previously 4 chained H.264 encodes (source -> framed -> title -> captioned).
+    # Now strictly 2: one for clean reel-001.mp4 (trim+crop+title) and one for captioned.
+    assert len(video_encodes) == 2, f"unexpected encodes: {video_encodes}"
+    assert not any("-framed.mp4" in arg for cmd in video_encodes for arg in cmd)
+
+    # With burn_subtitles=False, strictly 1 encode total for trim+crop+title!
+    commands.clear()
+    settings_clean = {"reels": {**settings["reels"], "burn_subtitles": False}}
+    ReelRenderStage().run(StageContext(project, settings_clean, project.work_dir))
+    video_encodes_clean = [cmd for cmd in commands if _is_video_encode(cmd)]
+    assert len(video_encodes_clean) == 1, f"unexpected encodes: {video_encodes_clean}"
+
+
+def test_reel_render_parallel_preserves_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import studio.stages.reel_render as rr
+
+    source = tmp_path / "program.mp4"
+    _make_test_program(source, duration_s=5.0)
+    transcript_path = tmp_path / "edited.json"
+    Transcript(
+        source, "en", 5.0,
+        [
+            Segment(0.2, 1.2, (Word("one", 0.2, 1.2),)),
+            Segment(1.6, 2.6, (Word("two", 1.6, 2.6),)),
+            Segment(3.0, 4.0, (Word("three", 3.0, 4.0),)),
+        ],
+        time_domain=TimeDomain.EDITED,
+    ).save(transcript_path)
+    moments = tmp_path / "moments.json"
+    moments.write_text(json.dumps([
+        {"start": 0.2, "end": 1.2, "candidate_id": "first", "title": "First"},
+        {"start": 1.6, "end": 2.6, "candidate_id": "second", "title": "Second"},
+        {"start": 3.0, "end": 4.0, "candidate_id": "third", "title": "Third"},
+    ]))
+    project = Project(
+        tmp_path, tmp_path / "work",
+        transcripts={"edited": transcript_path},
+        outputs={"program": [source], "reels": [moments]},
+    )
+    monkeypatch.setattr(rr, "_render_worker_count", lambda _s, _d: 3)
+    settings = {
+        "reels": {
+            "render": True,
+            "framing": "crop",
+            "width": 180,
+            "height": 320,
+            "loudness_lufs": 0,
+            "covers": False,
+            "preview_reel": False,
+            "min_score": 0,
+            "min_duration_s": 0,
+        }
+    }
+    output = ReelRenderStage().run(StageContext(project, settings, project.work_dir))
+    report = json.loads(next(p for p in output.artifacts if p.name == "render.json").read_text())
+    assert [row["candidate_id"] for row in report["reels"]] == ["first", "second", "third"]
+    assert [row["video"] for row in report["reels"]] == [
+        "reel-001.mp4", "reel-002.mp4", "reel-003.mp4"
+    ]

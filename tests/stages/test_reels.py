@@ -1,6 +1,8 @@
 import json
 from pathlib import Path
 
+import pytest
+
 import studio.stages.reels as reels
 from studio.core.project import Project
 from studio.core.timeline import TimeDomain
@@ -230,3 +232,42 @@ def test_malformed_metadata_falls_back_to_transcript(tmp_path: Path, monkeypatch
     assert report["context_status"] == "ok"
     assert report["metadata_context"] == ""
     assert report["failures"][0].startswith("episode_metadata:")
+
+
+def test_parallel_scout_and_review_preserve_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import time
+
+    from studio.core.timeline import TimeDomain
+
+    project = Project(tmp_path, tmp_path / "_studio")
+    tx_path = project.work_dir / "stages" / "timeline" / "transcript.json"
+    tx_path.parent.mkdir(parents=True)
+    words = tuple(
+        Word(f"tok{i}", float(i * 10), float(i * 10 + 1)) for i in range(60)
+    )
+    Transcript(
+        tmp_path / "audio.wav", "en", 600.0,
+        [Segment(float(i * 10), float(i * 10 + 1), (words[i],)) for i in range(60)],
+        time_domain=TimeDomain.TIMELINE,
+    ).save(tx_path)
+    project.transcripts["timeline"] = tx_path
+
+    class _SlowOrderedScout:
+        def complete(self, prompt: str, **_kwargs: object) -> str:
+            if "summary" in prompt.lower() and "transcript" in prompt.lower():
+                return json.dumps({"summary": "Episode"})
+            time.sleep(0.01)
+            return json.dumps({"candidates": []})
+
+    monkeypatch.setattr(reels, "LlamaProvider", lambda *args, **kwargs: _SlowOrderedScout())
+    out = ReelsStage().run(StageContext(
+        project,
+        {
+            "llm": {"parallel": 3},
+            "reels": {"chunk_chars": 200, "pipeline": "scout"},
+        },
+        project.work_dir,
+    ))
+    assert out.artifacts

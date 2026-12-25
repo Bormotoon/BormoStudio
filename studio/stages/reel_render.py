@@ -7,11 +7,14 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 from studio.core.av_calibration import calibration_view, picture_shifts
+from studio.core.budget import current_budget
 from studio.core.caption_styles import CaptionOptions, TimedWord, build_cues, to_styled_ass
 from studio.core.digest import file_digest
 from studio.core.framing import load_reel_overrides, overrides_path, reel_settings
@@ -43,11 +46,11 @@ from studio.stages.reel_finish import (
     render_cover,
 )
 from studio.stages.reel_layout import (
-    compose_title,
     packaged_fonts,
     reel_title,
     render_audiogram,
     title_band_height,
+    title_filter,
 )
 from studio.stages.reels import _settings, _transcript_path
 
@@ -63,16 +66,31 @@ class ReelRenderStage:
     optional_after = ("program",)
     gpu = GpuUse.NONE
 
+    def effective_gpu(self, settings: dict[str, Any]) -> GpuUse:
+        conf = _settings(settings)
+        if conf.get("tracking", False) and str(conf.get("tracking_device", "cuda")).lower() not in {
+            "cpu", "mps",
+        }:
+            return GpuUse.TORCH
+        if str(conf.get("encoder", "auto")).lower() not in {"cpu", "libx264", "videotoolbox"}:
+            return GpuUse.NVENC
+        return GpuUse.NONE
+
     def requirements(self, settings: dict[str, Any]) -> list[Requirement]:
-        if not _settings(settings).get("tracking", False):
+        conf = _settings(settings)
+        if not conf.get("tracking", False):
             return [Requirement("binary", "ffmpeg", "render reels")]
         # Tracking falls back to a static crop, so vision pieces are optional.
-        return [
+        reqs = [
             Requirement("binary", "ffmpeg", "render reels"),
             Requirement("module", "vision", "face tracking", optional=True),
             Requirement("model", "yunet", "face detection for tracking", optional=True),
-            Requirement("model", "light-asd", "active speaker for tracking", optional=True),
         ]
+        if conf.get("active_speaker", True):
+            reqs.append(
+                Requirement("model", "light-asd", "active speaker for tracking", optional=True)
+            )
+        return reqs
 
     def decide(self, project: Project, settings: dict[str, Any]) -> Decision:
         if not _settings(settings).get("render", False):
@@ -178,18 +196,78 @@ class ReelRenderStage:
         except (OSError, ValueError, KeyError, TypeError) as exc:
             turns = []
             warnings.append(f"speaker turns unavailable for captions: {exc}")
-        for number, moment in enumerate(moments, 1):
+        batch_tracking: dict[str, dict[str, Any]] = {}
+        program_media = next(iter(context.project.outputs.get("program", ())), None)
+        if settings.get("tracking", False) and len(moments) > 1 and program_media is not None:
+            batch_items: list[tuple[str, Path, float, float, int, int]] = []
+            for number, moment in enumerate(moments, 1):
+                stem = f"reel-{number:03d}"
+                reasons = quality_reasons(moment, filters)
+                if reasons and not settings.get("render_rejected", False):
+                    continue
+                b_start, b_end = intervals[number - 1]
+                key = str(moment.get("candidate_id") or stem)
+                override = overrides.get(key, overrides.get(stem))
+                reel_cfg = reel_settings(settings, override)
+                if not reel_cfg.get("tracking", False):
+                    continue
+                layout_cfg = str(reel_cfg.get("layout", "video"))
+                tw = int(reel_cfg.get("width", 1080))
+                th = int(reel_cfg.get("height", 1920))
+                if layout_cfg == "title":
+                    th -= title_band_height(reel_cfg)
+                batch_items.append(
+                    (stem, program_media, b_start, max(0.01, b_end - b_start), tw, th)
+                )
+            if len(batch_items) > 1:
+                context.progress(0.05, f"tracking {len(batch_items)} reels")
+                batch_tracking = tracking_filter_batch(batch_items, settings)
+        total_moments = max(1, len(moments))
+        sync_lock = threading.Lock()
+        progress_lock = threading.Lock()
+        completed_count = 0
+        program_size: list[int | None] | None = None
+        if transcript.time_domain is TimeDomain.EDITED and program_media is not None:
+            try:
+                p_info = probe(program_media)
+                program_size = [p_info.width, p_info.height]
+            except (OSError, RuntimeError, ValueError):
+                program_size = None
+
+        def _get_sync_model() -> Any:
+            nonlocal sync_model, sync_enabled
+            with sync_lock:
+                if not sync_enabled:
+                    return None
+                if sync_model is None:
+                    try:
+                        sync_model = load_sync_model(context.settings)
+                    except Exception as exc:  # noqa: BLE001 - an extra check, not a gate
+                        sync_enabled = False
+                        warnings.append(f"caption sync skipped: no Whisper model ({exc})")
+                        return None
+                return sync_model
+
+        def _render_one_reel(number: int, moment: dict[str, Any]) -> dict[str, Any]:
+            nonlocal completed_count
             stem = f"reel-{number:03d}"
+            local_artifacts: list[Path] = []
+            local_warnings: list[str] = []
+            local_rejected: list[dict[str, Any]] = []
+            local_sync: list[dict[str, Any]] = []
             reasons = quality_reasons(moment, filters)
             if reasons and not settings.get("render_rejected", False):
-                rejected_rows.append({"reel": stem, "candidate_id": moment.get("candidate_id"),
-                                      "start": moment["start"], "end": moment["end"],
-                                      "title": moment.get("title"), "score": moment.get("score"),
-                                      "reasons": reasons, "encoded": False})
-                continue
+                local_rejected.append({"reel": stem, "candidate_id": moment.get("candidate_id"),
+                                       "start": moment["start"], "end": moment["end"],
+                                       "title": moment.get("title"), "score": moment.get("score"),
+                                       "reasons": reasons, "encoded": False})
+                return {"artifacts": local_artifacts, "warnings": local_warnings,
+                        "rejected": local_rejected, "sync": local_sync,
+                        "entry": None, "finished": None}
             folder = directory / "rejected" if reasons else directory
             folder.mkdir(parents=True, exist_ok=True)
             start, end = intervals[number - 1]
+            duration = end - start
             key = str(moment.get("candidate_id") or stem)
             override = overrides.get(key, overrides.get(stem))
             reel = reel_settings(settings, override)
@@ -197,36 +275,66 @@ class ReelRenderStage:
             title_override = (override or {}).get("title")
             title = reel_title(moment, reel, str(title_override) if title_override else None)
             video = folder / f"{stem}.mp4"
-            frame, source_size = None, None
+            frame: Path | None = None
+            source_size: list[int | None] | None = None
             framing_report: dict[str, object] = {"tracking": "disabled"}
             if layout == "audiogram":
                 with tempfile.TemporaryDirectory(prefix="bstudio-reel-audio-") as temporary:
                     audio = Path(temporary) / "audio.wav"
                     reel_audio(context.project, transcript, start, end, audio)
-                    render_audiogram(audio, video, title, end - start, reel)
+                    render_audiogram(audio, video, title, duration, reel)
                 framing = "audiogram"
+            elif transcript.time_domain is TimeDomain.EDITED and program_media is not None:
+                # Single-pass fast path: extract unframed still directly from the
+                # program source and encode trim + framing/tracking + title band in
+                # ONE H.264 pass (zero intermediate *-framed.mp4 re-encodes).
+                frame = folder / f"{stem}-frame.jpg"
+                render_cover(program_media, frame, start + duration / 3)
+                local_artifacts.append(frame)
+                source_size = list(program_size) if program_size is not None else None
+                framing = str(reel.get("framing", "source"))
+                area = ({**reel, "height": int(reel.get("height", 1920))
+                         - title_band_height(reel)} if layout == "title" else reel)
+                if layout == "title" and framing == "source":
+                    area["framing"] = "fit"
+                framing_report = render_edited_reel_single_pass(
+                    program_media,
+                    video,
+                    start,
+                    duration,
+                    fps,
+                    area,
+                    title=title if layout == "title" else "",
+                    title_settings=reel if layout == "title" else None,
+                    precomputed_tracking=batch_tracking.get(stem),
+                )
             else:
                 render_reel_source(context.project, context.settings, transcript,
                                    start, end, stem, video, fps)
                 # The unframed still lets the editor preview any crop instantly.
                 frame = folder / f"{stem}-frame.jpg"
-                render_cover(video, frame, (end - start) / 3)
-                artifacts.append(frame)
+                render_cover(video, frame, duration / 3)
+                local_artifacts.append(frame)
                 info = probe(video)
                 source_size = [info.width, info.height]
                 framing = str(reel.get("framing", "source"))
-                framed = folder / f"{stem}-framed.mp4"
-                if layout == "title":
-                    area = {**reel, "height": int(reel.get("height", 1920))
-                            - title_band_height(reel)}
-                    if framing == "source":
+                if layout == "title" or framing != "source":
+                    framed = folder / f"{stem}-framed.mp4"
+                    area = ({**reel, "height": int(reel.get("height", 1920))
+                             - title_band_height(reel)} if layout == "title" else reel)
+                    if layout == "title" and framing == "source":
                         area["framing"] = "fit"
-                    framing_report = reframe_video(video, framed, area)
-                    compose_title(framed, video, title, end - start, reel)
-                    framed.unlink()
-                elif framing != "source":
-                    framing_report = reframe_video(video, framed, reel)
+                    framing_report = reframe_video(
+                        video,
+                        framed,
+                        area,
+                        title=title if layout == "title" else "",
+                        title_duration=duration,
+                        title_settings=reel if layout == "title" else None,
+                        precomputed_tracking=batch_tracking.get(stem),
+                    )
                     framed.replace(video)
+            if layout != "audiogram":
                 face_rate = framing_report.get("face_rate")
                 minimum = float(settings.get("face_min_ratio", 0.3))
                 if (isinstance(face_rate, (int, float)) and minimum > 0
@@ -235,28 +343,35 @@ class ReelRenderStage:
                     if not settings.get("render_rejected", False):
                         # Too few faces to follow: nobody publishes it.
                         for path in (video, frame):
-                            path.unlink(missing_ok=True)
-                        artifacts.remove(frame)
-                        rejected_rows.append({
+                            if path is not None:
+                                path.unlink(missing_ok=True)
+                        if frame is not None:
+                            local_artifacts.remove(frame)
+                        local_rejected.append({
                             "reel": stem, "candidate_id": moment.get("candidate_id"),
                             "start": moment["start"], "end": moment["end"],
                             "title": moment.get("title"), "score": moment.get("score"),
                             "reasons": reasons, "encoded": False})
-                        continue
+                        return {"artifacts": local_artifacts, "warnings": local_warnings,
+                                "rejected": local_rejected, "sync": local_sync,
+                                "entry": None, "finished": None}
                     moved = directory / "rejected"
                     moved.mkdir(exist_ok=True)
                     for path in (video, frame):
-                        path.replace(moved / path.name)
-                    artifacts[artifacts.index(frame)] = moved / frame.name
-                    folder, video, frame = moved, moved / video.name, moved / frame.name
+                        if path is not None:
+                            path.replace(moved / path.name)
+                    if frame is not None:
+                        local_artifacts[local_artifacts.index(frame)] = moved / frame.name
+                        frame = moved / frame.name
+                    folder, video = moved, moved / video.name
             lufs = float(settings.get("loudness_lufs", -14.0))
             loudness = (normalize_loudness(video, lufs, str(settings.get("audio_bitrate", "192k")))
                         if lufs else {"status": "source"})
             cover = None
             if settings.get("covers", True):
                 cover = folder / f"{stem}-cover.jpg"
-                render_cover(video, cover, (end - start) / 3)
-                artifacts.append(cover)
+                render_cover(video, cover, duration / 3)
+                local_artifacts.append(cover)
             published_video = context.project.work_dir / video.relative_to(context.work_dir)
             local = clip_transcript(transcript, start, end, published_video)
             edited = edit_path(context.project.work_dir, stem).is_file()
@@ -264,16 +379,12 @@ class ReelRenderStage:
             # A second Whisper pass over the reel's own sound fixes drifted
             # caption timings; saved edits from the editor win over it.
             if sync_enabled and not edited and local.words and not reasons:
-                if sync_model is None:
-                    try:
-                        sync_model = load_sync_model(context.settings)
-                    except Exception as exc:  # noqa: BLE001 - an extra check, not a gate
-                        sync_enabled = False
-                        warnings.append(f"caption sync skipped: no Whisper model ({exc})")
-                if sync_model is not None:
-                    captions_from, sync_report = sync_captions(
-                        sync_model, video, local, transcript.language, settings)
-                    sync_rows.append({"reel": stem, **sync_report})
+                active_sync_model = _get_sync_model()
+                if active_sync_model is not None:
+                    with sync_lock:
+                        captions_from, sync_report = sync_captions(
+                            active_sync_model, video, local, transcript.language, settings)
+                    local_sync.append({"reel": stem, **sync_report})
             cues, style = load_edits(context.project.work_dir, stem,
                                      local if edited else captions_from)
             portrait = ((framing != "source" or layout != "video")
@@ -281,6 +392,8 @@ class ReelRenderStage:
             # Manual edits from the subtitle editor win over a caption preset.
             styled = (settings.get("caption_preset")
                       and not edit_path(context.project.work_dir, stem).is_file())
+            options: CaptionOptions | None = None
+            caption_cues: list[Any] = []
             if styled:
                 options = replace(CaptionOptions.from_settings(settings),
                                   play_res=(1080, 1920) if portrait else (1920, 1080))
@@ -296,91 +409,116 @@ class ReelRenderStage:
             json_path, srt_path = folder / f"{stem}.json", folder / f"{stem}.srt"
             local.save(json_path)
             srt_path.write_text(to_srt(subtitle_transcript), encoding="utf-8")
-            artifacts.extend((video, json_path, srt_path))
+            local_artifacts.extend((video, json_path, srt_path))
             ass_path = folder / f"{stem}.ass"
             ass_path.write_text(
-                to_styled_ass(caption_cues, options) if styled
+                to_styled_ass(caption_cues, options) if styled and options is not None
                 else to_ass(cues, style, portrait=portrait),
                 encoding="utf-8",
             )
-            artifacts.append(ass_path)
+            local_artifacts.append(ass_path)
             captioned = None
             # Rejected reels are kept for review only, so they skip captions.
             if settings.get("burn_subtitles", False) and not reasons:
                 captioned = folder / f"{stem}-captioned.mp4"
                 burn_subtitles(video, ass_path, captioned, settings)
-                artifacts.append(captioned)
+                local_artifacts.append(captioned)
             problems: list[str] = []
             if settings.get("qa", True) and not reasons:
                 for checked in (video, captioned):
                     if checked is not None:
-                        problems += check_clip(checked, expected_s=end - start,
+                        problems += check_clip(checked, expected_s=duration,
                                                blackdetect=bool(settings.get("qa_blackdetect")))
                 if problems:
                     # A broken reel is moved aside and named, never shipped.
-                    warnings.append(f"{stem} failed QA: {'; '.join(problems)}")
+                    local_warnings.append(f"{stem} failed QA: {'; '.join(problems)}")
                     moved = directory / "rejected"
                     moved.mkdir(exist_ok=True)
                     for broken in (video, captioned):
                         if broken is not None:
                             target = moved / broken.name
                             broken.replace(target)
-                            artifacts[artifacts.index(broken)] = target
+                            local_artifacts[local_artifacts.index(broken)] = target
                     video = moved / video.name
                     captioned = moved / captioned.name if captioned is not None else None
             outcome = "rejected" if reasons else "failed" if problems else "ok"
             publish = captioned or video
             exports: dict[str, str] = {}
             if outcome == "ok":
-                finished.append(publish)
                 for kind, enabled in (("webm", "export_webm"), ("gif", "export_gif"),
                                       ("audio", "export_audio")):
                     if settings.get(enabled, False):
                         try:
                             exports[kind] = export_format(publish, kind).name
-                            artifacts.append(publish.with_suffix(
+                            local_artifacts.append(publish.with_suffix(
                                 {"webm": ".webm", "gif": ".gif", "audio": ".m4a"}[kind]))
                         except RuntimeError as exc:
-                            warnings.append(f"{stem}: {kind} export failed: {exc}")
+                            local_warnings.append(f"{stem}: {kind} export failed: {exc}")
             # Ready-to-post description and caption beside every encoded reel.
-            artifacts.append(write_reel_markdown(moment, video))
-            artifacts.append(write_reel_instagram_txt(
+            local_artifacts.append(write_reel_markdown(moment, video))
+            local_artifacts.append(write_reel_instagram_txt(
                 moment, video, rejection_reasons=[*reasons, *problems] or None))
             if outcome != "ok":
-                rejected_rows.append({"reel": stem, "candidate_id": moment.get("candidate_id"),
-                                      "start": moment["start"], "end": moment["end"],
-                                      "title": moment.get("title"), "score": moment.get("score"),
-                                      "reasons": [*reasons, *problems], "encoded": True})
-            entries.append(
-                {
-                    "candidate_id": moment.get("candidate_id"),
-                    "outcome": outcome,
-                    "video": str(video.relative_to(directory)),
-                    "transcript": json_path.name,
-                    "subtitles": srt_path.name,
-                    "styled_subtitles": ass_path.name,
-                    "caption_preset": options.preset if styled else None,
-                    "captioned": captioned.name if captioned is not None else None,
-                    "moment_start": float(moment["start"]),
-                    "moment_end": float(moment["end"]),
-                    "source_start": start,
-                    "source_end": end,
-                    "source_time_domain": transcript.time_domain.value,
-                    "reel_key": key,
-                    "layout": layout,
-                    "title": title if layout != "video" else None,
-                    "framing": framing,
-                    "framing_report": framing_report,
-                    "crop_x": reel.get("crop_x", 0.5) if framing == "crop" else None,
-                    "frame": frame.name if frame else None,
-                    "source_size": source_size,
-                    "override": bool(override),
-                    "loudness": loudness,
-                    "cover": cover.name if cover else None,
-                    "qa": problems,
-                    "exports": exports,
-                }
-            )
+                local_rejected.append({"reel": stem, "candidate_id": moment.get("candidate_id"),
+                                       "start": moment["start"], "end": moment["end"],
+                                       "title": moment.get("title"), "score": moment.get("score"),
+                                       "reasons": [*reasons, *problems], "encoded": True})
+            entry = {
+                "candidate_id": moment.get("candidate_id"),
+                "outcome": outcome,
+                "video": str(video.relative_to(directory)),
+                "transcript": json_path.name,
+                "subtitles": srt_path.name,
+                "styled_subtitles": ass_path.name,
+                "caption_preset": options.preset if styled and options is not None else None,
+                "captioned": captioned.name if captioned is not None else None,
+                "moment_start": float(moment["start"]),
+                "moment_end": float(moment["end"]),
+                "source_start": start,
+                "source_end": end,
+                "source_time_domain": transcript.time_domain.value,
+                "reel_key": key,
+                "layout": layout,
+                "title": title if layout != "video" else None,
+                "framing": framing,
+                "framing_report": framing_report,
+                "crop_x": reel.get("crop_x", 0.5) if framing == "crop" else None,
+                "frame": frame.name if frame else None,
+                "source_size": source_size,
+                "override": bool(override),
+                "loudness": loudness,
+                "cover": cover.name if cover else None,
+                "qa": problems,
+                "exports": exports,
+            }
+            with progress_lock:
+                completed_count += 1
+                context.progress(
+                    0.1 + 0.8 * (completed_count / total_moments),
+                    f"rendered reel {completed_count}/{total_moments}",
+                )
+            return {"artifacts": local_artifacts, "warnings": local_warnings,
+                    "rejected": local_rejected, "sync": local_sync,
+                    "entry": entry, "finished": publish if outcome == "ok" else None}
+
+        workers = _render_worker_count(settings, directory)
+        indexed = list(enumerate(moments, 1))
+        if workers > 1 and len(indexed) > 1:
+            with ThreadPoolExecutor(max_workers=min(workers, len(indexed))) as executor:
+                results = list(
+                    executor.map(lambda pair: _render_one_reel(pair[0], pair[1]), indexed)
+                )
+        else:
+            results = [_render_one_reel(number, moment) for number, moment in indexed]
+        for res in results:
+            artifacts.extend(res["artifacts"])
+            warnings.extend(res["warnings"])
+            rejected_rows.extend(res["rejected"])
+            sync_rows.extend(res["sync"])
+            if res["entry"] is not None:
+                entries.append(res["entry"])
+            if res["finished"] is not None:
+                finished.append(res["finished"])
         if sync_rows:
             sync_path = directory / "subtitle_sync.json"
             sync_path.write_text(json.dumps({"clips": sync_rows}, ensure_ascii=False, indent=2)
@@ -391,6 +529,7 @@ class ReelRenderStage:
                                  encoding="utf-8")
         artifacts.append(rejected_path)
         preview = directory / "reels-preview.mp4"
+        context.progress(0.95, "building preview reel")
         preview_ok = bool(settings.get("preview_reel", True)) and concat_preview(finished, preview)
         if preview_ok:
             artifacts.append(preview)
@@ -601,9 +740,25 @@ def burn_subtitles(
             raise RuntimeError(result.stderr)
 
 
-def reframe_video(video: Path, output: Path, settings: dict[str, Any]) -> dict[str, object]:
+def _render_worker_count(settings: dict[str, Any], work_dir: Path) -> int:
+    max_w = max(1, current_budget(disk_path=work_dir).workers_for("ffmpeg_render"))
+    codec = str(encoder_report(settings).get("codec", "libx264")).lower()
+    if any(token in codec for token in ("nvenc", "videotoolbox", "qsv", "amf")):
+        return min(2, max_w)
+    return max_w
+
+
+def _framing_filter_expr(
+    video: Path,
+    settings: dict[str, Any],
+    *,
+    precomputed_tracking: dict[str, Any] | None = None,
+) -> tuple[str | None, str, dict[str, Any], int, int]:
     width, height = int(settings.get("width", 1080)), int(settings.get("height", 1920))
-    if settings.get("framing") == "crop":
+    framing = str(settings.get("framing", "source"))
+    if framing == "source":
+        return None, "disabled", {}, width, height
+    if framing == "crop":
         x = float(settings.get("crop_x", 0.5))
         filters = (
             f"scale={width}:{height}:force_original_aspect_ratio=increase,"
@@ -617,35 +772,132 @@ def reframe_video(video: Path, output: Path, settings: dict[str, Any]) -> dict[s
     tracking = "disabled"
     found: dict[str, Any] = {}
     if settings.get("tracking", False):
-        tracked = tracking_filter(video, width, height, settings, found)
+        if precomputed_tracking is not None:
+            found.update(
+                face_rate=precomputed_tracking.get("face_rate"),
+                plan=precomputed_tracking.get("plan"),
+            )
+            raw_filter = precomputed_tracking.get("filter")
+            tracked = f"{raw_filter},setsar=1" if raw_filter else None
+        else:
+            tracked = tracking_filter(video, width, height, settings, found)
         tracking = "applied" if tracked else "unavailable-static-fallback"
         filters = tracked or filters
-    result = run_logged(
-        [
-            "ffmpeg",
-            "-nostdin",
-            "-v",
-            "error",
-            "-y",
-            "-i",
-            str(video),
-            "-vf",
-            filters,
-            "-map",
-            "0:v:0",
-            "-map",
-            "0:a:0?",
-            *video_codec_args(settings),
-            "-c:a",
-            "copy",
-            "-movflags",
-            "+faststart",
-            str(output),
-        ],
-        timeout=3600,
+    return filters, tracking, found, width, height
+
+
+def render_edited_reel_single_pass(
+    source: Path,
+    output: Path,
+    start: float,
+    duration: float,
+    fps: str,
+    area_settings: dict[str, Any],
+    *,
+    title: str = "",
+    title_settings: dict[str, Any] | None = None,
+    precomputed_tracking: dict[str, Any] | None = None,
+) -> dict[str, object]:
+    """Encode trim + fps + framing/tracking + optional title band in ONE ffmpeg pass."""
+    frame_filter, tracking, found, width, height = _framing_filter_expr(
+        source, area_settings, precomputed_tracking=precomputed_tracking
     )
-    if result.returncode:
-        raise RuntimeError(result.stderr)
+    chain = [f"fps={fps}"]
+    if frame_filter:
+        chain.append(frame_filter)
+    codec_settings = title_settings if title_settings is not None else area_settings
+    with tempfile.TemporaryDirectory(prefix="bstudio-reel-pass-") as temporary:
+        if title_settings is not None:
+            tw = int(title_settings.get("width", 1080))
+            th = int(title_settings.get("height", 1920))
+            band = title_band_height(title_settings)
+            background = str(title_settings.get("background_color", "#111114")).replace("#", "0x")
+            chain.append(f"pad={tw}:{th}:0:{band}:color={background},setsar=1")
+            if title:
+                chain.append(title_filter(Path(temporary), title, duration, title_settings))
+        result = run_logged(
+            [
+                "ffmpeg",
+                "-nostdin",
+                "-v",
+                "error",
+                "-y",
+                "-ss",
+                f"{start:.6f}",
+                "-i",
+                str(source),
+                "-t",
+                f"{duration:.6f}",
+                "-map",
+                "0:v:0",
+                "-map",
+                "0:a:0?",
+                "-vf",
+                ",".join(chain),
+                *video_codec_args(codec_settings),
+                "-c:a",
+                "aac",
+                "-movflags",
+                "+faststart",
+                str(output),
+            ],
+            timeout=max(600, duration * 20),
+        )
+        if result.returncode:
+            raise RuntimeError(result.stderr)
+    return {"tracking": tracking, "width": width, "height": height, **found}
+
+
+def reframe_video(
+    video: Path,
+    output: Path,
+    settings: dict[str, Any],
+    *,
+    title: str = "",
+    title_duration: float = 0.0,
+    title_settings: dict[str, Any] | None = None,
+    precomputed_tracking: dict[str, Any] | None = None,
+) -> dict[str, object]:
+    frame_filter, tracking, found, width, height = _framing_filter_expr(
+        video, settings, precomputed_tracking=precomputed_tracking
+    )
+    chain = [frame_filter] if frame_filter else []
+    codec_settings = title_settings if title_settings is not None else settings
+    with tempfile.TemporaryDirectory(prefix="bstudio-reframe-") as temporary:
+        if title_settings is not None:
+            tw = int(title_settings.get("width", 1080))
+            th = int(title_settings.get("height", 1920))
+            band = title_band_height(title_settings)
+            background = str(title_settings.get("background_color", "#111114")).replace("#", "0x")
+            chain.append(f"pad={tw}:{th}:0:{band}:color={background},setsar=1")
+            if title:
+                chain.append(title_filter(Path(temporary), title, title_duration, title_settings))
+        result = run_logged(
+            [
+                "ffmpeg",
+                "-nostdin",
+                "-v",
+                "error",
+                "-y",
+                "-i",
+                str(video),
+                "-vf",
+                ",".join(chain) if chain else "null",
+                "-map",
+                "0:v:0",
+                "-map",
+                "0:a:0?",
+                *video_codec_args(codec_settings),
+                "-c:a",
+                "copy",
+                "-movflags",
+                "+faststart",
+                str(output),
+            ],
+            timeout=3600,
+        )
+        if result.returncode:
+            raise RuntimeError(result.stderr)
     return {"tracking": tracking, "width": width, "height": height, **found}
 
 
@@ -697,6 +949,46 @@ def run_vision_worker(request: dict[str, Any], timeout: float = 3600) -> dict[st
             raise RuntimeError(result.stderr[-4096:])
         value: dict[str, Any] = json.loads(output.read_text(encoding="utf-8"))
         return value
+
+
+def tracking_filter_batch(
+    items: list[tuple[str, Path, float, float, int, int]],
+    settings: dict[str, Any],
+) -> dict[str, dict[str, Any]]:
+    """Run ``track_batch`` once for all reels so YuNet/Light-ASD load only once."""
+    import logging
+
+    if not items:
+        return {}
+    payload_items = [
+        {
+            "id": item_id,
+            "video": str(video.resolve()),
+            "start": float(start),
+            "duration": float(duration),
+            "width": int(w),
+            "height": int(h),
+        }
+        for item_id, video, start, duration, w, h in items
+    ]
+    try:
+        value = run_vision_worker({
+            "mode": "track_batch",
+            "device": str(settings.get("tracking_device", "auto")),
+            "active_speaker": bool(settings.get("active_speaker", True)),
+            "min_face_size": int(settings.get("face_min_size", 40)),
+            "follow": bool(settings.get("face_follow", True)),
+            "layout": str(settings.get("two_speaker_layout", "speaker")),
+            "switch": str(settings.get("speaker_switch", "cut")),
+            "faceless": str(settings.get("faceless_shots", "fit")),
+            "items": payload_items,
+        })
+        raw = value.get("items")
+        if isinstance(raw, dict):
+            return raw
+    except Exception as exc:
+        logging.getLogger(__name__).warning("batch tracking unavailable: %s", exc)
+    return {}
 
 
 def tracking_filter(

@@ -56,3 +56,63 @@ def test_text_guardrails_reject_content_changes() -> None:
     assert is_correction_safe("hello world", "Hello, world.")
     assert not is_correction_safe("hello world", "Hello world and goodbye everyone.")
     assert not faithfulness_report("source words", "unrelated invented vocabulary") ["ok"]
+
+
+def test_faithfulness_report_stems_russian_case_forms() -> None:
+    source = "Мы обсуждаем автоматическую синхронизацию подкастов и программу монтажа."
+    edited = "Мы обсуждаем автоматическую синхронизацию подкаста и программы монтажа."
+    report = faithfulness_report(source, edited)
+    assert report["ok"] is True
+    assert report["novel_word_ratio"] == 0.0
+
+
+def test_parallel_proofread_and_article_preserve_order(tmp_path: Path) -> None:
+    import time
+
+    from studio.stages.text import build_article, proofread_transcript
+
+    pad = "alpha " * 60
+    segs = [
+        Segment(
+            float(i * 10),
+            float(i * 10 + 5),
+            (Word(f"word{i} {pad}".strip(), float(i * 10), float(i * 10 + 5)),),
+        )
+        for i in range(3)
+    ]
+    tx = Transcript(tmp_path / "a.wav", "en", 30.0, segs)
+
+    class _OrderedProvider:
+        def complete(self, prompt: str, **_kwargs: object) -> str:
+            if "segments_json" in prompt or '"id":' in prompt:
+                for idx in range(3):
+                    if f"word{idx}" in prompt:
+                        time.sleep(0.02 * (3 - idx))
+                        return json.dumps({
+                            "segments": [{"id": idx, "text": f"Word{idx} {pad}".strip() + "."}]
+                        })
+            for idx in range(3):
+                if f"word{idx}" in prompt:
+                    time.sleep(0.02 * (3 - idx))
+                    return f"## Section {idx}\n\nword{idx} {pad}".strip()
+            return "## Default\n\ntext"
+
+    provider = _OrderedProvider()
+    corrected, _rep = proofread_transcript(
+        tx, provider,  # type: ignore[arg-type]
+        {"prompt_language": "en", "max_chars_chunk": 500, "min_similarity": 0.5, "model": "fake"},
+        parallel=3,
+    )
+    assert [s.text.split()[0] for s in corrected.segments] == ["Word0", "Word1", "Word2"]
+
+    sections, _art_rep = build_article(
+        tx, provider,  # type: ignore[arg-type]
+        {
+            "prompt_language": "en",
+            "article_max_chars_chunk": 500,
+            "article_chunk_seconds": 1.0,
+            "model": "fake",
+        },
+        parallel=3,
+    )
+    assert [s.title for s in sections] == ["Section 0", "Section 1", "Section 2"]

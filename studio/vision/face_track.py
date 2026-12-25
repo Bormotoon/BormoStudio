@@ -886,6 +886,27 @@ def _cuda_ready() -> bool:
         return False
 
 
+def _resolve_device(requested: str) -> str:
+    req = (requested or "auto").strip().lower()
+    if req == "cpu":
+        return "cpu"
+    try:
+        import torch
+    except ImportError:
+        return "cpu"
+    has_cuda = bool(torch.cuda.is_available())
+    mps_backend = getattr(getattr(torch, "backends", None), "mps", None)
+    has_mps = bool(mps_backend is not None and mps_backend.is_available())
+    if req == "auto":
+        return "cuda" if has_cuda else "mps" if has_mps else "cpu"
+    if req == "mps":
+        if has_mps:
+            return "mps"
+        LOG.warning("MPS requested for face tracking but unavailable; falling back to cpu")
+        return "cpu"
+    return req
+
+
 def analyze_clip(
     video: Path,
     start: float,
@@ -909,12 +930,18 @@ def analyze_clip(
     step = max(1, int(round(active_speaker.VIDEO_FPS / settings.detect_fps)))
     fps = active_speaker.VIDEO_FPS / step
     want_speaker = settings.active_speaker and active_speaker.asd_available(download=False)
-    if settings.device.startswith("cuda") and not _cuda_ready():
+    resolved_device = _resolve_device(settings.device)
+    if resolved_device.startswith("cuda") and not _cuda_ready():
         LOG.warning("face tracking needs a CUDA GPU and none is usable; centre crop for this clip")
         return None
-    detector = GpuFaceDetector(src_w, src_h, device=settings.device)
+    effective_settings = (
+        settings
+        if resolved_device == settings.device
+        else replace(settings, device=resolved_device)
+    )
+    detector = GpuFaceDetector(src_w, src_h, device=effective_settings.device)
     samples, raw_cuts, linked = scan_clip(
-        video, start, end, detector, settings, collect_crops=want_speaker
+        video, start, end, detector, effective_settings, collect_crops=want_speaker
     )
     n = len(samples)
     if n == 0:
@@ -971,7 +998,7 @@ def analyze_clip(
                 crowded,
                 n_samples=n,
                 frames_per_sample=step,
-                device=settings.device,
+                device=effective_settings.device,
             )
         except Exception as exc:  # noqa: BLE001 - framing must not fail the cut
             LOG.warning(

@@ -772,26 +772,56 @@ def bind_cameras(
         if source.key.startswith("camera:"):
             by_key[source.key].append(source)
     evidence: dict[str, list[dict[str, Any]]] = {}
+    batch_work: list[tuple[str, str, list[Any], str]] = []
     for key, members in by_key.items():
         members = sorted(members, key=lambda item: -item.active.shape[1])[:clips_per_camera]
         for member in members:
             windows = evidence_windows(project, turns, member.asset_id)
             if not windows:
                 continue
+            video_path = str((project.source_dir / assets[member.asset_id].path).resolve())
+            batch_work.append((member.asset_id, key, windows, video_path))
+
+    batch_results: dict[str, Any] | None = None
+    if len(batch_work) > 1:
+        try:
+            resp = worker({
+                "mode": "camera_evidence_batch",
+                "device": options.device,
+                "active_speaker": True,
+                "items": [
+                    {
+                        "id": asset_id,
+                        "video": video_path,
+                        "windows": [[w.start_s, w.end_s] for w in windows],
+                    }
+                    for asset_id, _key, windows, video_path in batch_work
+                ],
+            })
+            raw_items = resp.get("items") if isinstance(resp, dict) else None
+            if isinstance(raw_items, dict):
+                batch_results = raw_items
+        except (RuntimeError, ValueError, OSError):
+            batch_results = None
+
+    for asset_id, key, windows, video_path in batch_work:
+        if batch_results is not None and asset_id in batch_results:
+            value = batch_results[asset_id]
+        else:
             try:
                 value = worker({
                     "mode": "camera_evidence",
-                    "video": str((project.source_dir / assets[member.asset_id].path).resolve()),
+                    "video": video_path,
                     "windows": [[window.start_s, window.end_s] for window in windows],
-                    "device": "cuda", "active_speaker": True,
+                    "device": options.device, "active_speaker": True,
                 })
             except (RuntimeError, ValueError, OSError):
                 continue  # one unreadable clip; the camera's other clips still count
-            if not value.get("active_speaker"):
-                raise RuntimeError("Light-ASD model is unavailable")
-            evidence.setdefault(key, []).extend(
-                {**item, "speaker": window.speaker}
-                for window, item in zip(windows, value["windows"], strict=True))
+        if not value.get("active_speaker", True):
+            raise RuntimeError("Light-ASD model is unavailable")
+        evidence.setdefault(key, []).extend(
+            {**item, "speaker": window.speaker}
+            for window, item in zip(windows, value["windows"], strict=True))
     suggestion = suggest_bindings(evidence, people)
     bound = {camera: person for person, camera in suggestion["speaker_cameras"].items()
              if person in people}
@@ -803,6 +833,7 @@ def vision_step(
     bound: dict[str, str], shares: dict[str, float],
     worker: Callable[[dict[str, Any]], dict[str, Any]],
     errors: list[str] | None = None, chunk: int = 120,
+    *, device: str = "cuda",
 ) -> int:
     """Votes of bound close-ups on the open phrases; returns how many votes."""
     errors = [] if errors is None else errors
@@ -821,28 +852,57 @@ def vision_step(
                     position, timeline_to_file(low, placement), timeline_to_file(high, placement)))
     votes = 0
     failures: list[str] = []
+    chunk_items: list[tuple[str, str, str, list[tuple[int, float, float]], str]] = []
     for asset_id, windows in requests.items():
         key = next(source.key for source in sources if source.asset_id == asset_id)
-        # Bounded requests: one worker call per few minutes of video work, and a
-        # failing part costs only its own votes.
+        video_path = str((project.source_dir / assets[asset_id].path).resolve())
         for offset in range(0, len(windows), chunk):
             part = windows[offset:offset + chunk]
+            chunk_items.append((f"{asset_id}:{offset}", asset_id, key, part, video_path))
+
+    batch_results: dict[str, Any] | None = None
+    distinct_assets = {aid for _, aid, _, _, _ in chunk_items}
+    if len(distinct_assets) > 1:
+        try:
+            resp = worker({
+                "mode": "camera_evidence_batch",
+                "device": device,
+                "active_speaker": True,
+                "items": [
+                    {
+                        "id": cid,
+                        "video": video_path,
+                        "windows": [[low, high] for _p, low, high in part],
+                    }
+                    for cid, _asset_id, _key, part, video_path in chunk_items
+                ],
+            })
+            raw_items = resp.get("items") if isinstance(resp, dict) else None
+            if isinstance(raw_items, dict):
+                batch_results = raw_items
+        except (RuntimeError, ValueError, OSError):
+            batch_results = None
+
+    for cid, asset_id, key, part, video_path in chunk_items:
+        if batch_results is not None and cid in batch_results:
+            value = batch_results[cid]
+        else:
             try:
                 value = worker({
                     "mode": "camera_evidence",
-                    "video": str((project.source_dir / assets[asset_id].path).resolve()),
+                    "video": video_path,
                     "windows": [[low, high] for _p, low, high in part],
-                    "device": "cuda", "active_speaker": True,
+                    "device": device, "active_speaker": True,
                 })
             except (RuntimeError, ValueError, OSError) as exc:
                 failures.append(f"{asset_id}: {str(exc)[-200:]}")
                 continue
-            for (position, _low, _high), item in zip(part, value["windows"], strict=True):
-                if item.get("speaking") is None or item.get("faces", 0) != 1:
-                    continue
-                vision_vote(segments[position], key, bound[key], float(item["speaking"]),
-                            shares)
-                votes += 1
+        for (position, _low, _high), item in zip(part, value["windows"], strict=True):
+            if item.get("speaking") is None or item.get("faces", 0) != 1:
+                continue
+            vision_vote(segments[position], key, bound[key], float(item["speaking"]),
+                        shares)
+            votes += 1
     if failures:
         errors.extend(failures)
     return votes
@@ -911,7 +971,7 @@ def run_cascade(
             shares = {name: share for name, share in talk_shares(segments).items()
                       if name in people}
             votes = vision_step(project, segments, sorted(asked), sources, bound, shares,
-                                worker, errors) if bound else 0
+                                worker, errors, device=options.device) if bound else 0
             reliability = calibrate(segments, people, "vision", set(open_ids()))
             report["steps"].append({**_step_report("vision", segments, options.confident),
                                     "votes": votes, "failed_requests": errors[:50],

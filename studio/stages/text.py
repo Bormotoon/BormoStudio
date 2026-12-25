@@ -14,7 +14,9 @@ from studio.core.project import Project, stable_fingerprint
 from studio.core.transcript import Segment, Transcript, to_srt
 from studio.core.transcript_align import realign_transcript_words
 from studio.llm.providers import LlamaProvider, parse_json_response
+from studio.llm.retries import JsonRequestBudget
 from studio.llm.roles import role_provider
+from studio.llm.schemas import ANY_OBJECT_SCHEMA, PROOFREAD_SEGMENTS_SCHEMA, SPEAKER_NAMES_SCHEMA
 from studio.llm.session import model_identity
 from studio.stages.base import Decision, GpuUse, Requirement, StageContext, StageOutput
 
@@ -43,8 +45,11 @@ class TextStage:
     id = "text"
     title = "Proofread and article"
     after: tuple[str, ...] = ("timeline",)
+    optional_after: tuple[str, ...] = ("speakers",)
     # Settings that can change this stage's result; they alone enter its fingerprint.
-    settings_keys: tuple[str, ...] = ("text", "llm.managed", "llm.model_path", "llm.roles")
+    settings_keys: tuple[str, ...] = (
+        "text", "transcribe.glossary", "llm.managed", "llm.model_path", "llm.roles",
+    )
     gpu = GpuUse.LLM
 
     def requirements(self, settings: dict[str, Any]) -> list[Requirement]:
@@ -66,15 +71,28 @@ class TextStage:
     def fingerprint(self, project: Project, settings: dict[str, Any]) -> str:
         source = project.transcripts.get("timeline")
         content = source.read_text(encoding="utf-8") if source and source.is_file() else ""
+        text = _text_settings(settings)
+        speaker_digest = ""
+        if text["article"]:
+            sp_path = _speaker_file(project)
+            if sp_path is not None and sp_path.is_file():
+                speaker_digest = sp_path.read_text(encoding="utf-8")
         return stable_fingerprint(
             "text-v3",
             content,
-            _text_settings(settings),
+            text,
             model_identity(settings),
             settings.get("llm", {}).get("roles", {}),
+            speaker_digest,
+            settings.get("transcribe", {}).get("glossary", ()),
             [
                 _prompt(name, language)
-                for name in ("proofread_default", "article_default")
+                for name in (
+                    "proofread_default",
+                    "article_default",
+                    "article_speakers",
+                    "speaker_names_default",
+                )
                 for language in ("ru", "en")
             ],
         )
@@ -101,6 +119,7 @@ class TextStage:
         text_dir.mkdir(parents=True, exist_ok=True)
         active = source
         if settings["proofread"]:
+            context.progress(0.1, "proofreading transcript")
             provider = role_provider(
                 context.settings,
                 "text",
@@ -108,8 +127,13 @@ class TextStage:
                 context.project.work_dir / "cache" / "llm",
                 LlamaProvider,
             )
-            active, report = proofread_transcript(active, provider, settings)
+            glossary = _collect_glossary(context.project, context.settings)
+            parallel = max(1, int(context.settings.get("llm", {}).get("parallel", 1) or 1))
+            active, report = proofread_transcript(
+                active, provider, settings, glossary=glossary, parallel=parallel,
+            )
             if settings["term_check"]:
+                context.progress(0.5, "checking terms")
                 active, term_report = check_transcript_terms(
                     active, settings, context.project.work_dir / "cache" / "terms.json"
                 )
@@ -123,6 +147,7 @@ class TextStage:
             artifacts.extend((proofread_path, srt_path, report_path))
             transcripts["proofread"] = proofread_path
         if settings["article"]:
+            context.progress(0.65, "generating article")
             provider = role_provider(
                 context.settings,
                 "text",
@@ -130,7 +155,11 @@ class TextStage:
                 context.project.work_dir / "cache" / "llm",
                 LlamaProvider,
             )
-            sections, report = build_article(active, provider, settings)
+            speaker_turns = _load_speaker_turns(context.project, active)
+            parallel = max(1, int(context.settings.get("llm", {}).get("parallel", 1) or 1))
+            sections, report = build_article(
+                active, provider, settings, speaker_turns=speaker_turns, parallel=parallel,
+            )
             markdown_path = text_dir / "article.md"
             markdown_path.write_text(render_article_markdown("Episode", sections), encoding="utf-8")
             report_path = text_dir / "article.json"
@@ -138,6 +167,7 @@ class TextStage:
             artifacts.extend((markdown_path, report_path))
         if artifacts:
             outputs["text"] = artifacts
+        context.progress(1.0, "text outputs ready")
         return StageOutput(tuple(artifacts), {"outputs": outputs, "transcripts": transcripts})
 
 
@@ -174,22 +204,45 @@ def _enabled(settings: dict[str, Any]) -> bool:
 
 
 def proofread_transcript(
-    transcript: Transcript, provider: LlamaProvider, settings: dict[str, Any]
+    transcript: Transcript,
+    provider: LlamaProvider,
+    settings: dict[str, Any],
+    *,
+    glossary: str = "",
+    parallel: int = 1,
 ) -> tuple[Transcript, dict[str, object]]:
+    from concurrent.futures import ThreadPoolExecutor
+
     language = _prompt_language(transcript.language, str(settings["prompt_language"]))
     template = _prompt("proofread_default", language)
     segments = list(transcript.segments)
     applied = rejected = failed_batches = 0
-    for indices in _batches(segments, int(settings["max_chars_chunk"])):
+    budget = JsonRequestBudget()
+    schemas = (PROOFREAD_SEGMENTS_SCHEMA, ANY_OBJECT_SCHEMA)
+    batches = _batches(segments, int(settings["max_chars_chunk"]))
+
+    def _run_batch(indices: list[int]) -> tuple[list[int], dict[int, str] | None]:
         payload = [{"id": index, "text": segments[index].text} for index in indices]
+        prompt = template.replace("{glossary}", glossary).replace(
+            "{segments_json}", json.dumps(payload, ensure_ascii=False)
+        )
         try:
-            response = provider.complete(
-                template.replace("{glossary}", "").replace(
-                    "{segments_json}", json.dumps(payload, ensure_ascii=False)
-                )
-            )
-            corrections = _corrections(parse_json_response(response))
+            try:
+                parsed = budget.request(provider, prompt, schemas=schemas)
+            except TypeError:
+                parsed = parse_json_response(provider.complete(prompt))
+            return indices, _corrections(parsed)
         except Exception:
+            return indices, None
+
+    if parallel > 1 and len(batches) > 1:
+        with ThreadPoolExecutor(max_workers=min(parallel, len(batches))) as pool:
+            batch_results = list(pool.map(_run_batch, batches))
+    else:
+        batch_results = [_run_batch(indices) for indices in batches]
+
+    for indices, corrections in batch_results:
+        if corrections is None:
             failed_batches += 1
             continue
         for index in indices:
@@ -320,49 +373,197 @@ def _corrections(payload: object) -> dict[int, str]:
     return result
 
 
+def _collect_glossary(project: Project, settings: dict[str, Any]) -> str:
+    """Gather glossary terms from transcribe.glossary and YouTube .info.json metadata."""
+    terms: list[str] = []
+    tr = settings.get("transcribe")
+    raw_glossary = tr.get("glossary") if isinstance(tr, dict) else None
+    if isinstance(raw_glossary, str):
+        terms.extend(t.strip() for t in raw_glossary.split(",") if t.strip())
+    elif isinstance(raw_glossary, (list, tuple)):
+        terms.extend(str(t).strip() for t in raw_glossary if str(t).strip())
+    if project.source_dir.is_dir():
+        for info_path in sorted(project.source_dir.glob("*.info.json"))[:3]:
+            try:
+                info = json.loads(info_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if isinstance(info, dict):
+                title = str(info.get("title") or "").strip()
+                if title:
+                    terms.append(title)
+                tags = info.get("tags")
+                if isinstance(tags, list):
+                    terms.extend(str(tag).strip() for tag in tags[:15] if str(tag).strip())
+    deduped = list(dict.fromkeys(terms))
+    if not deduped:
+        return ""
+    return "Terms / glossary: " + ", ".join(deduped[:40])
+
+
+def _speaker_file(project: Project) -> Path | None:
+    outputs = project.outputs.get("speakers", [])
+    for item in outputs:
+        if item.suffix.lower() == ".json" and item.is_file():
+            return item
+    candidate = project.work_dir / "stages" / "speakers" / "speakers.json"
+    return candidate if candidate.is_file() else None
+
+
+def _load_speaker_turns(project: Project, transcript: Transcript) -> list[dict[str, Any]]:
+    """Build speaker-labeled turns aligned to ``transcript`` segments if available."""
+    sp_path = _speaker_file(project)
+    if sp_path is None:
+        return []
+    try:
+        data = json.loads(sp_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    raw_turns = data.get("segments") or data.get("turns") or []
+    if not isinstance(raw_turns, list) or not raw_turns:
+        return []
+
+    def _speaker_at(start: float, end: float) -> str:
+        best_label = ""
+        best_overlap = 0.0
+        for turn in raw_turns:
+            if not isinstance(turn, dict):
+                continue
+            t_start = float(turn.get("start") or 0.0)
+            t_end = float(turn.get("end") or t_start)
+            overlap = min(end, t_end) - max(start, t_start)
+            if overlap > best_overlap:
+                best_overlap = overlap
+                best_label = str(turn.get("speaker") or turn.get("label") or "").strip()
+        return best_label
+
+    turns: list[dict[str, Any]] = []
+    for seg in transcript.segments:
+        label = _speaker_at(seg.start, seg.end)
+        if not label:
+            continue
+        if turns and turns[-1]["speaker"] == label:
+            turns[-1]["text"] += " " + seg.text
+            turns[-1]["end"] = seg.end
+        else:
+            turns.append({"speaker": label, "start": seg.start, "end": seg.end, "text": seg.text})
+    return turns
+
+
+def _identify_speaker_names(
+    turns: list[dict[str, Any]], provider: LlamaProvider, language: str
+) -> dict[str, str]:
+    labels = sorted({str(t["speaker"]) for t in turns if t.get("speaker")})
+    if not labels:
+        return {}
+    sample = "\n".join(f"{t['speaker']}: {t['text']}" for t in turns[:40])
+    template = _prompt("speaker_names_default", language)
+    prompt = template.replace("{speakers}", ", ".join(labels)).replace("{transcript}", sample)
+    budget = JsonRequestBudget()
+    try:
+        try:
+            payload = budget.request(
+                provider, prompt, schemas=(SPEAKER_NAMES_SCHEMA, ANY_OBJECT_SCHEMA)
+            )
+        except TypeError:
+            payload = parse_json_response(provider.complete(prompt))
+        raw_names = payload.get("names", payload) if isinstance(payload, dict) else {}
+        if isinstance(raw_names, dict):
+            return {
+                str(k): str(v).strip()
+                for k, v in raw_names.items()
+                if str(k) in labels and isinstance(v, str) and v.strip()
+            }
+    except Exception:
+        pass
+    return {}
+
+
 def build_article(
-    transcript: Transcript, provider: LlamaProvider, settings: dict[str, Any]
+    transcript: Transcript,
+    provider: LlamaProvider,
+    settings: dict[str, Any],
+    *,
+    speaker_turns: list[dict[str, Any]] | None = None,
+    parallel: int = 1,
 ) -> tuple[list[ArticleSection], dict[str, object]]:
+    from concurrent.futures import ThreadPoolExecutor
+
     language = _prompt_language(transcript.language, str(settings["prompt_language"]))
-    template = _prompt("article_default", language)
+    use_speakers = bool(speaker_turns)
+    speaker_names: dict[str, str] = {}
+    if use_speakers and speaker_turns:
+        speaker_names = _identify_speaker_names(speaker_turns, provider, language)
+    template = _prompt("article_speakers" if use_speakers else "article_default", language)
     chunks = _article_chunks(transcript.segments, int(settings["article_max_chars_chunk"]),
                              float(settings["article_chunk_seconds"]))
-    sections: list[ArticleSection] = []
-    reports: list[dict[str, object]] = []
-    for chunk in chunks:
-        source = " ".join(segment.text for segment in chunk)
-        raw = ""
-        accepted = False
+
+    def _process_chunk(
+        chunk: list[Segment],
+    ) -> tuple[list[ArticleSection], list[dict[str, object]]]:
+        c_start, c_end = chunk[0].start, chunk[-1].end
+        if use_speakers and speaker_turns:
+            chunk_turns = [
+                t for t in speaker_turns if t["end"] > c_start and t["start"] < c_end
+            ]
+            source = "\n".join(
+                f"{speaker_names.get(t['speaker'], t['speaker'])}: {t['text']}"
+                for t in chunk_turns
+            ) or " ".join(segment.text for segment in chunk)
+        else:
+            source = " ".join(segment.text for segment in chunk)
+        local_sections: list[ArticleSection] = []
+        local_reports: list[dict[str, object]] = []
         for attempt in range(2):
             try:
                 raw = provider.complete(template.replace("{transcript}", source))
             except Exception as exc:
-                reports.append({"ok": False, "reasons": [str(exc)]})
+                local_reports.append({"ok": False, "reasons": [str(exc)]})
                 break
             parsed = parse_markdown_sections(raw)
             body = " ".join(paragraph for item in parsed for paragraph in item["paragraphs"])
-            report = faithfulness_report(source, body, settings)
-            if report["ok"] or attempt:
-                reports.append(report)
-                accepted = bool(report["ok"])
+            item_report = faithfulness_report(source, body, settings)
+            if item_report["ok"] or attempt:
+                local_reports.append(item_report)
                 for item in parsed:
-                    sections.append(
+                    local_sections.append(
                         ArticleSection(
-                            item["title"], tuple(item["paragraphs"]), chunk[0].start, chunk[-1].end
+                            item["title"], tuple(item["paragraphs"]), c_start, c_end
                         )
                     )
                 break
-        if not accepted and not raw:
-            continue
+        return local_sections, local_reports
+
+    if parallel > 1 and len(chunks) > 1:
+        with ThreadPoolExecutor(max_workers=min(parallel, len(chunks))) as pool:
+            chunk_results = list(pool.map(_process_chunk, chunks))
+    else:
+        chunk_results = [_process_chunk(chunk) for chunk in chunks]
+
+    sections: list[ArticleSection] = []
+    reports: list[dict[str, object]] = []
+    for local_sections, local_reports in chunk_results:
+        sections.extend(local_sections)
+        reports.extend(local_reports)
     report = {
         "schema_version": 1,
         "model": settings["model"],
+        "used_speakers": use_speakers,
+        "speaker_names": speaker_names,
         "chunks_total": len(chunks),
         "chunks_flagged": sum(not bool(item["ok"]) for item in reports),
         "sections": [section.to_dict() for section in sections],
         "faithfulness": reports,
     }
     return _merge_sections(sections), report
+
+
+def _stem_words(text: str) -> set[str]:
+    """Normalize and lightly stem significant words (Russian/English case tolerance)."""
+    tokens = _normalized_words(text).split()
+    significant = [word for word in tokens if len(word) >= 6]
+    pool = significant if significant else tokens
+    return {word[:5] if len(word) >= 6 else word for word in pool}
 
 
 def faithfulness_report(
@@ -374,8 +575,8 @@ def faithfulness_report(
     def limit(name: str, default: float) -> float:
         return float(str(limits.get(f"article_{name}", default)))
 
-    source_words = set(_normalized_words(source).split())
-    edited_words = set(_normalized_words(edited).split())
+    source_words = _stem_words(source)
+    edited_words = _stem_words(edited)
     novel = len(edited_words - source_words) / len(edited_words) if edited_words else 0.0
     length = len(edited.strip()) / len(source.strip()) if source.strip() else 0.0
     coverage = len(source_words & edited_words) / len(source_words) if source_words else 1.0

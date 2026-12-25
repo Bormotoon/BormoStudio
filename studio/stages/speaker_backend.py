@@ -20,8 +20,12 @@ os.environ.setdefault('TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD', '1')
 import torch
 from pyannote.audio import Pipeline
 model, device, audio, output = sys.argv[1:5]
+_mps = getattr(getattr(torch, 'backends', None), 'mps', None)
+_has_mps = _mps is not None and bool(_mps.is_available())
 if device == 'auto':
-    device = 'cuda' if torch.cuda.is_available() else 'cpu'
+    device = 'cuda' if torch.cuda.is_available() else ('mps' if _has_mps else 'cpu')
+elif device == 'mps' and not _has_mps:
+    device = 'cpu'
 known = {'num_speakers': int(sys.argv[5])} if len(sys.argv) > 5 and int(sys.argv[5]) else {}
 pipeline = Pipeline.from_pretrained(model, use_auth_token=os.environ.get('HF_TOKEN'))
 if pipeline is None:

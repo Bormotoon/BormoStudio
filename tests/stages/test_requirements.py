@@ -24,3 +24,23 @@ def test_missing_requirements_name_install_targets(tmp_path: Path, monkeypatch) 
         {"llm": {"managed": True, "executable": "python3", "model_path": "/missing.gguf"}},
     )
     assert managed[0].install == ("model", "gguf-gemma-4-e4b-it-q4")
+
+
+def test_reel_render_requires_light_asd_when_active_speaker_enabled() -> None:
+    from studio.modules.models import ModelManager
+    from studio.stages.reel_render import ReelRenderStage
+
+    reqs_on = ReelRenderStage().requirements(
+        {"reels": {"tracking": True, "active_speaker": True}}
+    )
+    light_asd_reqs = [r for r in reqs_on if r.kind == "model" and r.value == "light-asd"]
+    assert light_asd_reqs and light_asd_reqs[0].optional
+    known_models = ModelManager().names()
+    for req in reqs_on:
+        if req.kind == "model":
+            assert req.value in known_models
+
+    reqs_off = ReelRenderStage().requirements(
+        {"reels": {"tracking": True, "active_speaker": False}}
+    )
+    assert not any(r.kind == "model" and r.value == "light-asd" for r in reqs_off)

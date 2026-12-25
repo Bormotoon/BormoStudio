@@ -330,32 +330,18 @@ def render_project_program(
     with tempfile.TemporaryDirectory(prefix=".render-", dir=output.parent) as temporary:
         directory = Path(temporary)
         total_pieces = max(1, len(pieces))
+        drop_audio = crossfade_ms > 0 and len(pieces) >= 2
+        tasks: list[tuple[int, list[str]]] = []
         for index, piece in enumerate(pieces):
             frames = frame_counts[index]
             if frames == 0:
                 continue
-            if progress is not None:
-                progress(
-                    0.05 + 0.85 * (index / total_pieces),
-                    f"rendering segment {index + 1}/{total_pieces}",
-                )
             rendered_duration = float(Fraction(frames) / rate)
             duration = piece.duration_s / piece.rate
             video_seek, video_in = seek_input(piece.video_in_s if piece.video else 0.0)
             command = ["ffmpeg", "-nostdin", "-v", "error", "-y", *(
                 [*video_seek, "-i", str(piece.video)] if piece.video is not None else
                 ["-f", "lavfi", "-i", f"color=c=black:s={width}x{height}:r={fps}"])]
-            if piece.audio is not None:
-                audio_seek, audio_in = seek_input(piece.audio_in_s)
-                command.extend([*audio_seek, "-i", str(piece.audio)])
-                audio = (
-                    f"[1:a]atrim=start={audio_in}:duration={duration},"
-                    "asetpts=PTS-STARTPTS," + ",".join(build_atempo_chain(1 / piece.rate)) + ","
-                    "aresample=48000,aformat=channel_layouts=stereo,"
-                    f"apad,atrim=duration={rendered_duration}[a]"
-                )
-            else:
-                audio = f"anullsrc=r=48000:cl=stereo,atrim=duration={rendered_duration}[a]"
             video = (
                 f"[0:v]trim=start={video_in}:duration={duration},"
                 f"setpts={piece.rate}*(PTS-STARTPTS),"
@@ -364,14 +350,27 @@ def render_project_program(
                 f"fps={fps},tpad=stop_mode=clone:stop_duration={rendered_duration},"
                 f"trim=end_frame={frames},setpts=N/({fps}*TB)[v]"
             )
+            if drop_audio:
+                filter_complex = video
+                map_args = ["-map", "[v]", "-an"]
+            else:
+                if piece.audio is not None:
+                    audio_seek, audio_in = seek_input(piece.audio_in_s)
+                    command.extend([*audio_seek, "-i", str(piece.audio)])
+                    audio = (
+                        f"[1:a]atrim=start={audio_in}:duration={duration},"
+                        "asetpts=PTS-STARTPTS," + ",".join(build_atempo_chain(1 / piece.rate)) + ","
+                        "aresample=48000,aformat=channel_layouts=stereo,"
+                        f"apad,atrim=duration={rendered_duration}[a]"
+                    )
+                else:
+                    audio = f"anullsrc=r=48000:cl=stereo,atrim=duration={rendered_duration}[a]"
+                filter_complex = video + ";" + audio
+                map_args = ["-map", "[v]", "-map", "[a]", "-c:a", "pcm_s16le"]
             command.extend(
                 [
                     "-filter_complex",
-                    video + ";" + audio,
-                    "-map",
-                    "[v]",
-                    "-map",
-                    "[a]",
+                    filter_complex,
                     "-c:v",
                     codec,
                     *choice.options,
@@ -379,34 +378,67 @@ def render_project_program(
                       if max_height is not None and codec == "libx264" else []),
                     "-pix_fmt",
                     "yuv420p",
-                    "-c:a",
-                    "pcm_s16le",
+                    *map_args,
                     "-t",
                     str(rendered_duration),
                     str(directory / f"part-{index}.mkv"),
                 ]
             )
-            try:
-                _run_ffmpeg(command)
-            except RuntimeError as exc:
-                if encoder != "auto" or codec == "libx264":
-                    raise
-                # Regenerate every part to avoid joining different H.264
-                # parameter sets when hardware fails halfway through a job.
-                retry = render_project_program(
-                    project, edit, output, encoder="cpu", fps=requested_fps,
-                    crossfade_ms=crossfade_ms, max_height=max_height,
-                    picture_shift=picture_shift,
-                )
-                retry.update(
-                    {
-                        "requested_encoder": encoder,
-                        "initial_codec": choice.codec,
-                        "selection_reason": choice.reason,
-                        "runtime_fallback_reason": str(exc)[-2000:],
-                    }
-                )
-                return retry
+            tasks.append((index, command))
+
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+
+        from studio.core.budget import current_budget
+
+        max_w = max(1, current_budget().workers_for("ffmpeg_render"))
+        workers = 1 if len(tasks) <= 1 else (
+            min(2, max_w) if codec != "libx264" else min(len(tasks), max_w)
+        )
+        try:
+            if workers == 1:
+                for done, (_idx, command) in enumerate(tasks, 1):
+                    if progress is not None:
+                        progress(
+                            0.05 + 0.85 * ((done - 1) / total_pieces),
+                            f"rendering segment {done}/{len(tasks)}",
+                        )
+                    _run_ffmpeg(command)
+            else:
+                with ThreadPoolExecutor(max_workers=workers) as pool:
+                    futures = {pool.submit(_run_ffmpeg, command): idx for idx, command in tasks}
+                    done = 0
+                    for future in as_completed(futures):
+                        try:
+                            future.result()
+                        except Exception:
+                            for pending in futures:
+                                pending.cancel()
+                            raise
+                        done += 1
+                        if progress is not None:
+                            progress(
+                                0.05 + 0.85 * (done / len(tasks)),
+                                f"rendering segment {done}/{len(tasks)}",
+                            )
+        except RuntimeError as exc:
+            if encoder != "auto" or codec == "libx264":
+                raise
+            # Regenerate every part to avoid joining different H.264
+            # parameter sets when hardware fails halfway through a job.
+            retry = render_project_program(
+                project, edit, output, encoder="cpu", fps=requested_fps,
+                crossfade_ms=crossfade_ms, max_height=max_height,
+                picture_shift=picture_shift,
+            )
+            retry.update(
+                {
+                    "requested_encoder": encoder,
+                    "initial_codec": choice.codec,
+                    "selection_reason": choice.reason,
+                    "runtime_fallback_reason": str(exc)[-2000:],
+                }
+            )
+            return retry
         listing = directory / "parts.txt"
         listing.write_text(
             "".join(

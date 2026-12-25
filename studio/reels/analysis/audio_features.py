@@ -291,12 +291,19 @@ def annotate_audio(
             : int(settings["audio_max_candidates"])
         ]
     }
-    result = []
-    for record in records:
+    from concurrent.futures import ThreadPoolExecutor
+
+    def _measure(record: MomentRecord) -> tuple[MomentRecord, dict[str, Any]]:
+        local: dict[str, Any] = {
+            "measured": 0,
+            "cache_hits": 0,
+            "cache_errors": [],
+            "failures": [],
+            "budget_skipped": [],
+        }
         if record.candidate_id not in chosen:
-            report["budget_skipped"].append(record.candidate_id)
-            result.append(record)
-            continue
+            local["budget_skipped"].append(record.candidate_id)
+            return record, local
         start, span = record.start, record.end - record.start
         filters = ""
         if placement is not None:
@@ -304,11 +311,10 @@ def annotate_audio(
                 record.start < placement.offset_s
                 or record.end > placement.offset_s + placement.duration_s * placement.k
             ):
-                report["failures"].append(
+                local["failures"].append(
                     {"candidate_id": record.candidate_id, "error": "candidate outside placement"}
                 )
-                result.append(record)
-                continue
+                return record, local
             start = placement.in_s + (record.start - placement.offset_s) / placement.k
             span /= placement.k
             rate = 1 / placement.k
@@ -359,7 +365,7 @@ def annotate_audio(
                 cache = cache_dir / f"{key}.json"
                 features = _cached_features(cache)
             if features is not None:
-                report["cache_hits"] += 1
+                local["cache_hits"] += 1
             else:
                 process = subprocess.run(
                     command,
@@ -388,16 +394,30 @@ def annotate_audio(
                                 encoding="utf-8",
                             )
                     except OSError as exc:
-                        report["cache_errors"].append(str(exc))
+                        local["cache_errors"].append(str(exc))
             if features is None:
                 raise ValueError("audio probe returned no usable measurement")
             record = replace_record(
                 record, audio_energy_db=features[0], audio_silence_ratio=features[1]
             )
-            report["measured"] += 1
+            local["measured"] += 1
         except (OSError, subprocess.SubprocessError, ValueError) as exc:
-            report["failures"].append({"candidate_id": record.candidate_id, "error": str(exc)})
+            local["failures"].append({"candidate_id": record.candidate_id, "error": str(exc)})
+        return record, local
+
+    result: list[MomentRecord] = []
+    if len(records) > 1 and len(chosen) > 1:
+        with ThreadPoolExecutor(max_workers=min(4, len(chosen))) as pool:
+            measured_items = list(pool.map(_measure, records))
+    else:
+        measured_items = [_measure(record) for record in records]
+    for record, local in measured_items:
         result.append(record)
+        report["measured"] += local["measured"]
+        report["cache_hits"] += local["cache_hits"]
+        report["cache_errors"].extend(local["cache_errors"])
+        report["failures"].extend(local["failures"])
+        report["budget_skipped"].extend(local["budget_skipped"])
     if report["failures"]:
         report["status"] = "partial" if report["measured"] else "failed"
     return result, report

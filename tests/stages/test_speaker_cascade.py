@@ -405,3 +405,47 @@ def test_llm_step_gated_when_accuracy_at_or_below_majority_baseline(tmp_path: Pa
     assert llm_step["control"]["checked"] > 0
     assert llm_step["control"]["accuracy"] <= llm_step["majority_baseline"]
     assert all("llm" not in item.votes for item in segments)
+
+
+def test_vision_step_batches_requests_into_single_worker_call(tmp_path: Path) -> None:
+    import numpy as np
+
+    from studio.core.project import Asset, AssetKind, AssetRole, Project
+    from studio.core.timeline import SourcePlacement
+    from studio.stages.speaker_cascade import Segment, Source, vision_step
+
+    assets = [
+        Asset("c1", Path("c1.mp4"), AssetKind.VIDEO, AssetRole.CAMERA),
+        Asset("c2", Path("c2.mp4"), AssetKind.VIDEO, AssetRole.CAMERA),
+    ]
+    placements = [
+        SourcePlacement("c1", 0.0, 0.0, 20.0),
+        SourcePlacement("c2", 0.0, 0.0, 20.0),
+    ]
+    project = Project(tmp_path, tmp_path / "_studio", assets=assets, placements=placements)
+    sources = [
+        Source("c1", "camera:c1", 0, ["S0"], np.ones((1, 200), dtype=bool)),
+        Source("c2", "camera:c2", 0, ["S0"], np.ones((1, 200), dtype=bool)),
+    ]
+    segments = [Segment(0, 2.0, 5.0, "hello")]
+    calls: list[dict[str, object]] = []
+
+    def fake_worker(req: dict[str, object]) -> dict[str, object]:
+        calls.append(req)
+        assert req["mode"] == "camera_evidence_batch"
+        items = req["items"]
+        return {
+            "items": {
+                str(item["id"]): {"windows": [{"faces": 1, "speaking": 0.9}]}
+                for item in items  # type: ignore[attr-defined]
+            }
+        }
+
+    votes = vision_step(
+        project, segments, [0], sources,
+        {"camera:c1": "Alice", "camera:c2": "Bob"},
+        {"Alice": 0.5, "Bob": 0.5},
+        fake_worker,
+    )
+    assert len(calls) == 1
+    assert votes == 2

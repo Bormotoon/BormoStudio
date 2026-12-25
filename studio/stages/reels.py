@@ -291,9 +291,12 @@ class ReelsStage:
             episode_context = (episode_context + "\n" if episode_context else "") + chapters
 
         # Discovery: candidates with verbatim quotes; ids are assigned here.
+        context.progress(0.1, "scouting reel candidates")
         candidates: list[MomentRecord] = []
         scout_failures = 0
-        for chunk in chunks:
+        parallel = max(1, int(context.settings.get("llm", {}).get("parallel", 1) or 1))
+
+        def _scout_chunk(chunk: AnalysisChunk) -> tuple[list[MomentRecord], str | None]:
             chunk_meta = {k: v for k, v in chunk.to_prompt_dict().items() if k != "text"}
             prompt = _render(
                 scout_prompt,
@@ -311,9 +314,7 @@ class ReelsStage:
                     stage="scout",
                 )
             except Exception as exc:
-                scout_failures += 1
-                failures.append(f"{chunk.chunk_id}: {exc}")
-                continue
+                return [], f"{chunk.chunk_id}: {exc}"
             kept: list[MomentRecord] = []
             for record in found:
                 if not has_quote_evidence(record):
@@ -324,7 +325,22 @@ class ReelsStage:
                 if bounded is not None:
                     candidate_id = f"{chunk.chunk_id}_c{len(kept) + 1:02d}"
                     kept.append(_attach_chunk(bounded, chunk, candidate_id))
-            candidates.extend(kept)
+            return kept, None
+
+        if parallel > 1 and len(chunks) > 1:
+            from concurrent.futures import ThreadPoolExecutor
+
+            with ThreadPoolExecutor(max_workers=min(parallel, len(chunks))) as executor:
+                scout_results = list(executor.map(_scout_chunk, chunks))
+        else:
+            scout_results = [_scout_chunk(chunk) for chunk in chunks]
+
+        for kept, err in scout_results:
+            if err is not None:
+                scout_failures += 1
+                failures.append(err)
+            else:
+                candidates.extend(kept)
         if chunks and scout_failures == len(chunks):
             raise RuntimeError(
                 f"scout failed on all {len(chunks)} chunk(s); the LLM server is likely down: "
@@ -333,6 +349,7 @@ class ReelsStage:
         counts["scouted"] = len(candidates)
 
         # Python proves: a quote that is not in the transcript costs no review.
+        context.progress(0.55, f"verifying {len(candidates)} candidate quotes")
         candidates = apply_quote_verification(candidates, index, **quote_conf)
         measured = [record for record in candidates if record.quote_match_ratio is not None]
         quote_stats = {
@@ -363,8 +380,14 @@ class ReelsStage:
             ordered = sorted(
                 cleanup_input, key=lambda record: (-ranking_value(record), record.start, record.end)
             )[: max(12, target_total * 3)]
-            cleaned: list[MomentRecord] = []
-            for offset, batch in enumerate(cleanup_batches(ordered, cleanup_size)):
+            c_batches = list(enumerate(cleanup_batches(ordered, cleanup_size)))
+
+            def _run_cleanup(
+                item: tuple[int, list[MomentRecord]],
+            ) -> tuple[list[MomentRecord], list[dict[str, Any]], list[str]]:
+                offset, batch = item
+                local_reports: list[dict[str, Any]] = []
+                local_failures: list[str] = []
                 prompt = _render(
                     _prompt(language, "cleanup", variant),
                     {
@@ -375,10 +398,24 @@ class ReelsStage:
                         ),
                     },
                 )
-                cleaned.extend(self._review(
+                recs = self._review(
                     requests, routed("cleanup"), prompt, batch, "cleanup", offset,
-                    review_reports, failures, schemas("cleanup"),
-                ))
+                    local_reports, local_failures, schemas("cleanup"),
+                )
+                return recs, local_reports, local_failures
+
+            if parallel > 1 and len(c_batches) > 1:
+                from concurrent.futures import ThreadPoolExecutor
+
+                with ThreadPoolExecutor(max_workers=min(parallel, len(c_batches))) as executor:
+                    c_results = list(executor.map(_run_cleanup, c_batches))
+            else:
+                c_results = [_run_cleanup(item) for item in c_batches]
+            cleaned = []
+            for recs, local_reports, local_failures in c_results:
+                cleaned.extend(recs)
+                review_reports.extend(local_reports)
+                failures.extend(local_failures)
             cleaned = dedupe_moments(cleaned) if cleaned else list(ordered)
             cleaned, untraced = guard_stage_output(cleaned, cleanup_input, enabled=guard)
             counts["cleanup_untraceable"] = untraced
@@ -433,10 +470,16 @@ class ReelsStage:
                 pool, _over = limit_review_candidates(cleaned, int(reels["judge_max_candidates"]))
             review_limits.append(
                 _limit_report("judge", cleaned, pool, int(reels["judge_max_candidates"])))
-            judged = []
-            for offset, batch in enumerate(
+            j_batches = list(enumerate(
                 stratified_batches(pool, max(1, int(reels["judge_batch_size"])))
-            ):
+            ))
+
+            def _run_judge(
+                item: tuple[int, list[MomentRecord]],
+            ) -> tuple[list[MomentRecord], list[dict[str, Any]], list[str]]:
+                offset, batch = item
+                local_reports: list[dict[str, Any]] = []
+                local_failures: list[str] = []
                 payload = (
                     build_judge_payload(
                         batch, index, max_candidates=len(batch),
@@ -455,10 +498,24 @@ class ReelsStage:
                         "candidates_json": json.dumps(payload, ensure_ascii=False),
                     },
                 )
-                judged.extend(self._review(
+                recs = self._review(
                     requests, routed("judge"), prompt, batch, "judge", offset,
-                    review_reports, failures, schemas("judge"),
-                ))
+                    local_reports, local_failures, schemas("judge"),
+                )
+                return recs, local_reports, local_failures
+
+            if parallel > 1 and len(j_batches) > 1:
+                from concurrent.futures import ThreadPoolExecutor
+
+                with ThreadPoolExecutor(max_workers=min(parallel, len(j_batches))) as executor:
+                    j_results = list(executor.map(_run_judge, j_batches))
+            else:
+                j_results = [_run_judge(item) for item in j_batches]
+            judged = []
+            for recs, local_reports, local_failures in j_results:
+                judged.extend(recs)
+                review_reports.extend(local_reports)
+                failures.extend(local_failures)
             if not judged:
                 # The judge rejected everything: fall back to the pre-judge pool.
                 judged = list(cleaned)
@@ -613,6 +670,7 @@ class ReelsStage:
         )
         artifacts = (moments, summary, report, rejected_path)
         outputs = {**context.project.outputs, "reels": list(artifacts)}
+        context.progress(1.0, "reels selection complete")
         return StageOutput(artifacts, {"outputs": outputs})
 
     @staticmethod

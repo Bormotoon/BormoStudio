@@ -41,10 +41,32 @@ class SpeakersStage:
     settings_keys: tuple[str, ...] = ("speakers",)
     gpu = GpuUse.NONE
 
+    def effective_gpu(self, settings: dict[str, Any]) -> GpuUse:
+        sp = settings.get("speakers") or {}
+        method = str(sp.get("method", "auto")).lower()
+        if method in {"pyannote", "cascade"}:
+            if str(sp.get("device", "auto")).lower() not in {"cpu", "mps"}:
+                return GpuUse.TORCH
+            if method == "cascade" and sp.get("cascade_vision", True):
+                return GpuUse.TORCH
+            if method == "cascade" and sp.get("cascade_llm"):
+                return GpuUse.LLM
+        return GpuUse.NONE
+
     def requirements(self, settings: dict[str, Any]) -> list[Requirement]:
         speakers = settings.get("speakers", {})
         if isinstance(speakers, dict) and speakers.get("method") in {"pyannote", "cascade"}:
-            return [Requirement("module", "diarization", "pyannote speaker diarization")]
+            reqs = [Requirement("module", "diarization", "pyannote speaker diarization")]
+            if (
+                speakers.get("method") == "cascade"
+                and speakers.get("cascade_llm")
+                and settings.get("llm", {}).get("managed")
+            ):
+                reqs.append(
+                    Requirement("llama", str(settings.get("llm", {}).get("model_path", "")),
+                                "cascade speaker LLM verification")
+                )
+            return reqs
         return [Requirement("binary", "ffmpeg", "decode microphone channels")]
 
     def decide(self, project: Project, settings: dict[str, Any]) -> Decision:
@@ -140,6 +162,7 @@ class SpeakersStage:
         if conf.get("method") == "cascade":
             return run_cascade_stage(context, transcript, conf)
         step = float(conf.get("step_s", 0.05))
+        context.progress(0.1, "building microphone envelopes")
         tracks = microphone_tracks(context.project, conf)
         placements = {item.asset_id: item for item in context.project.placements}
         assets = {asset.id: asset for asset in context.project.assets}
@@ -155,17 +178,26 @@ class SpeakersStage:
         for track in tracks:
             by_asset.setdefault(track.rsplit(":", 1)[0], []).append(track)
         for asset_id, asset_tracks in by_asset.items():
+            context.progress(0.1 + 0.7 * (len(lane_envelopes) / max(1, len(tracks))),
+                             f"processing {asset_id}")
             asset = assets[asset_id]
-            decoded = decode_channels(
-                recorder_audio(context.project, asset),
-                int(asset.manual.get("media_info", {}).get("audio_channels") or 1),
-            )
+            audio_path = recorder_audio(context.project, asset)
+            n_channels = int(asset.manual.get("media_info", {}).get("audio_channels") or 1)
             warp = recorder_warp(context.project, asset_id)
             warped_assets.update([asset_id] if warp else [])
+            if not match_files:
+                for track in asset_tracks:
+                    ch_idx = int(track.rsplit(":", 1)[1])
+                    pan = f"pan=mono|c0=c{ch_idx}" if n_channels > 1 else None
+                    lane_envelopes[track] = timeline_envelope_stream(
+                        audio_path, placements[asset_id], transcript.duration,
+                        step_s=step, pan=pan, warp=warp,
+                    )
+                continue
+            decoded = decode_channels(audio_path, n_channels)
             for track in asset_tracks:
                 samples = decoded[:, int(track.rsplit(":", 1)[1])]
-                if match_files:
-                    signatures[track] = voice_signature(samples)
+                signatures[track] = voice_signature(samples)
                 lane_envelopes[track] = timeline_envelope(
                     samples, placements[asset_id], transcript.duration, step_s=step, warp=warp)
             del decoded
@@ -607,6 +639,49 @@ def decode_channels(path: Path, channels: int, sample_rate: int = 16000) -> np.n
     if result.returncode:
         raise RuntimeError(f"microphone decode failed: {result.stderr.decode(errors='replace')}")
     return np.frombuffer(result.stdout, dtype="<f4").reshape(-1, channels)
+
+
+def timeline_envelope_stream(
+    path: Path, placement: SourcePlacement, duration_s: float,
+    *, step_s: float = 0.05, sample_rate: int = 16000,
+    stream_index: int | None = None, pan: str | None = None,
+    warp: tuple[AudioWarpMap, SourcePlacement] | None = None,
+) -> np.ndarray:
+    """Compute RMS timeline envelope in O(1) RAM by streaming chunks via ffmpeg."""
+    from studio.core.media import iter_audio_chunks_f32
+
+    count = math.ceil(duration_s / step_s)
+    boundaries = np.arange(count + 1) * step_s
+    source_times = placement.in_s + (boundaries - placement.offset_s) / placement.k
+    if warp is not None:
+        warped = warped_source_times(boundaries, *warp)
+        source_times = np.where(np.isnan(warped), source_times, warped)
+    source_times = np.clip(source_times, placement.in_s, placement.in_s + placement.duration_s)
+    positions = np.round(source_times * sample_rate).astype(np.int64)
+    lengths = np.maximum(np.diff(positions), 1)
+    energy_sums = np.zeros(count, dtype=np.float64)
+
+    bin_starts = positions[:-1]
+    bin_ends = positions[1:]
+    sample_cursor = 0
+    for chunk in iter_audio_chunks_f32(
+        path, sample_rate=sample_rate, channels=1, stream_index=stream_index, pan=pan
+    ):
+        chunk_len = int(chunk.shape[0])
+        if not chunk_len:
+            continue
+        chunk_end = sample_cursor + chunk_len
+        # Restrict to bins overlapping [sample_cursor, chunk_end).
+        lo_bin = int(np.searchsorted(bin_ends, sample_cursor, side="right"))
+        hi_bin = int(np.searchsorted(bin_starts, chunk_end, side="left"))
+        if lo_bin < hi_bin:
+            sq = np.square(chunk, dtype=np.float64)
+            cs = np.concatenate(([0.0], np.cumsum(sq)))
+            local_starts = np.clip(bin_starts[lo_bin:hi_bin] - sample_cursor, 0, chunk_len)
+            local_ends = np.clip(bin_ends[lo_bin:hi_bin] - sample_cursor, 0, chunk_len)
+            energy_sums[lo_bin:hi_bin] += cs[local_ends] - cs[local_starts]
+        sample_cursor = chunk_end
+    return cast(np.ndarray, np.sqrt(np.maximum(energy_sums / lengths, 0.0)))
 
 
 def timeline_envelope(
