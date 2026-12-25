@@ -89,6 +89,9 @@ def sep_venv_candidates(repo_root: Path) -> list[Path]:
 
     candidates.append(ModuleManager().root / "separation")
     candidates.append(repo_root / ".sep-venv")
+    # Reuse a sibling WhisperSync checkout's `.sep-venv` when present so users
+    # don't have to install a duplicate multi-GB audio-separator stack.
+    candidates.append(repo_root.parent / "WhisperSync" / ".sep-venv")
     # An installed package sits in site-packages, where no `.sep-venv` will
     # ever be; the user data directory is where an installed WhisperSync can
     # legitimately keep one. Deliberately NOT the current directory: making the

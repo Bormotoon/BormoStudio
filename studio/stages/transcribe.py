@@ -152,6 +152,7 @@ class FasterWhisperBackend:
             self._model = WhisperModel(
                 whisper_model_source(self.settings.model),
                 device=self.device,
+                device_index=0,
                 compute_type=self.compute_type,
             )
         return self._model

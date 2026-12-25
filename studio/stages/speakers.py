@@ -426,7 +426,7 @@ def run_pyannote(context: StageContext, transcript: Transcript, conf: dict) -> S
         diarization = speaker_backend.diarize(
             path, directory if order == 0 else directory / "sources" / asset_id,
             model=str(conf.get("model", "pyannote/speaker-diarization-3.1")),
-            device=str(conf.get("device", "cpu")),
+            device=str(conf.get("device", "auto")),
             num_speakers=int(conf.get("num_speakers", 0) or 0),
         )
         results.append((asset_id, placement, intervals, path, diarization))
@@ -504,7 +504,7 @@ def run_pyannote(context: StageContext, transcript: Transcript, conf: dict) -> S
     report.write_text(json.dumps({"schema_version": 1, "time_domain": "timeline",
                                  "method": "pyannote", "source_asset_id": sources[0][0],
                                  "model": conf.get("model", "pyannote/speaker-diarization-3.1"),
-                                 "device": conf.get("device", "cpu"),
+                                 "device": conf.get("device", "auto"),
                                  "labels": "anonymous; matched across sources"
                                  if identities else "anonymous, local to one primary source",
                                  "identities": identities},
@@ -550,7 +550,7 @@ def run_cascade_stage(
     report_path.write_text(json.dumps({
         "schema_version": 1, "time_domain": "timeline", "method": "cascade",
         "model": conf.get("model", "pyannote/speaker-diarization-3.1"),
-        "device": conf.get("device", "cpu"), **report,
+        "device": conf.get("device", "auto"), **report,
     }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     logs = tuple(sorted(directory.rglob("logs/*.log")))
     return StageOutput((output, raw_output, details, report_path, *logs), {"outputs": {

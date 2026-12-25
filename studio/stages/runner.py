@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import contextlib
 import os
-import signal
 import subprocess
 import tempfile
 import threading
@@ -19,6 +18,11 @@ import yaml
 from studio.core.arbiter import arbiter_active
 from studio.core.digest import remember_digest
 from studio.core.launch import python_command
+from studio.core.proc import (
+    child_death_and_nice_preexec,
+    gpu_device_env,
+    terminate_process_tree,
+)
 from studio.core.project import Artifact, ArtifactStatus, Project, StageManifest, describe_artifact
 from studio.core.publication import publish_files, recover_publications
 from studio.core.settings import load_settings
@@ -119,7 +123,7 @@ def _stage_arbiter_profile(stage_id: str, settings: dict[str, Any]) -> str | Non
         method = str(sp.get("method", "auto")).lower()
         if method not in {"pyannote", "cascade"}:
             return None
-        device = str(sp.get("device", "cpu")).lower()
+        device = str(sp.get("device", "auto")).lower()
         uses_cuda_diarize = device not in _NON_CUDA_DEVICES
         uses_cuda_vision = method == "cascade" and bool(sp.get("cascade_vision", True))
         return profile if (uses_cuda_diarize or uses_cuda_vision) else None
@@ -189,7 +193,9 @@ def _run_stage_process(
         text=True,
         encoding="utf-8",
         errors="replace",
+        env=gpu_device_env(),
         start_new_session=os.name != "nt",
+        preexec_fn=child_death_and_nice_preexec(),
     )
     messages: Queue[str | None] = Queue()
     diagnostics: list[str] = []
@@ -352,24 +358,4 @@ def _parse_event(line: str, stage_id: str, events: list[StageEvent]) -> StageEve
 
 
 def _stop_process_tree(process: subprocess.Popen[str], grace_s: float) -> None:
-    if process.poll() is not None:
-        return
-    try:
-        if os.name == "nt":
-            process.terminate()
-        else:
-            os.killpg(process.pid, signal.SIGTERM)
-    except ProcessLookupError:
-        process.wait()
-        return
-    try:
-        process.wait(timeout=grace_s)
-    except subprocess.TimeoutExpired:
-        try:
-            if os.name == "nt":
-                process.kill()
-            else:
-                os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        process.wait()
+    terminate_process_tree(process, grace_s)

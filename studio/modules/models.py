@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import os
 import sys
 import urllib.request
 from collections.abc import Callable
@@ -165,6 +166,11 @@ def digest(path: Path) -> str:
 
 def whisper_model_source(model: str, manager: ModelManager | None = None) -> str:
     """Local directory of a downloaded catalog Whisper model, else the name itself."""
+    override_root = os.environ.get("BSTUDIO_WHISPER_DIR", "").strip()
+    if override_root:
+        candidate = Path(override_root) / model
+        if (candidate / "model.bin").is_file():
+            return str(candidate)
     from studio.modules.catalog import whisper_entry
 
     entry = whisper_entry(model)

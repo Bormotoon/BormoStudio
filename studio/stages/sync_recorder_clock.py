@@ -732,7 +732,9 @@ def repair_recorders(
                  Line(fits[camera.id, recorder.id].offset, fits[camera.id, recorder.id].k),
                  source_dir / recorder.path, camera.id) for camera in placed]
         if workers > 1 and len(jobs) > 1:
-            with ProcessPoolExecutor(min(workers, len(jobs)),
+            # Each worker decodes full camera + recorder audio into RAM via ffmpeg;
+            # cap concurrency so long multicam shoots don't spike host RAM.
+            with ProcessPoolExecutor(min(workers, len(jobs), 4),
                                      mp_context=get_context("spawn")) as pool:
                 tracks = list(pool.map(_track_job, *zip(*jobs, strict=True)))
         else:

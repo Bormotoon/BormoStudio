@@ -18,16 +18,205 @@ message.
 from __future__ import annotations
 
 import contextlib
+import ctypes
+import functools
 import logging
 import os
+import shutil
+import signal
 import subprocess
+import sys
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["ProcResult", "run_logged"]
+__all__ = [
+    "ProcResult",
+    "child_death_and_nice_preexec",
+    "cpu_quota_command",
+    "gpu_device_env",
+    "low_io_priority_command",
+    "run_logged",
+    "stop_systemd_scope",
+    "terminate_process_tree",
+]
+
+_PR_SET_PDEATHSIG = 1
+
+
+def child_death_and_nice_preexec(*, nice_delta: int = 10) -> Callable[[], None] | None:
+    """Return a POSIX ``preexec_fn`` that ties child lifetime to parent and lowers CPU priority.
+
+    On Linux, ``PR_SET_PDEATHSIG(SIGTERM)`` ensures the kernel delivers ``SIGTERM``
+    to the child if the parent dies unexpectedly (even on ``SIGKILL`` or desktop
+    session restart). ``os.nice`` keeps heavy media/ML workers from starving an
+    interactive desktop.
+    """
+    if os.name == "nt":
+        return None
+    is_linux = sys.platform.startswith("linux")
+
+    def _preexec() -> None:
+        if is_linux:
+            with contextlib.suppress(OSError, AttributeError):
+                libc = ctypes.CDLL("libc.so.6", use_errno=True)
+                libc.prctl(_PR_SET_PDEATHSIG, signal.SIGTERM, 0, 0, 0)
+        if nice_delta > 0:
+            with contextlib.suppress(OSError):
+                os.nice(nice_delta)
+
+    return _preexec
+
+
+def low_io_priority_command(cmd: Sequence[str]) -> list[str]:
+    """Prefix ``cmd`` with ``ionice -c 2 -n 7`` on Linux when available."""
+    args = list(cmd)
+    if sys.platform.startswith("linux"):
+        ionice = shutil.which("ionice")
+        if ionice:
+            return [ionice, "-c", "2", "-n", "7", *args]
+    return args
+
+
+@functools.lru_cache(maxsize=1)
+def _systemd_user_scope_available() -> bool:
+    if not sys.platform.startswith("linux"):
+        return False
+    systemd_run = shutil.which("systemd-run")
+    if not systemd_run:
+        return False
+    try:
+        res = subprocess.run(
+            [systemd_run, "--user", "--scope", "--quiet", "-p", "CPUQuota=100%", "true"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+            check=False,
+        )
+        return res.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def cpu_quota_command(
+    cmd: Sequence[str],
+    *,
+    fraction: float = 0.50,
+    memory_high: str = "10G",
+    memory_max: str = "12G",
+    memory_swap_max: str = "0",
+    unit_name: str | None = None,
+) -> list[str]:
+    """Wrap ``cmd`` in a Linux user systemd scope capping CPU, I/O weight, and RAM.
+
+    ``CPUWeight=20`` and ``IOWeight=20`` keep interactive desktop apps responsive
+    even while workers run. ``MemoryHigh`` throttles early, while ``MemoryMax``
+    with ``MemorySwapMax=0`` ensures a runaway worker is OOM-killed inside its
+    scope instead of pushing the desktop into swap thrashing.
+    """
+    args = list(cmd)
+    if not _systemd_user_scope_available():
+        return args
+    systemd_run = shutil.which("systemd-run")
+    if not systemd_run:
+        return args
+    cores = os.cpu_count() or 2
+    quota_pct = max(100, int(round(cores * 100 * max(0.25, min(0.75, fraction)))))
+    prefix = [
+        systemd_run,
+        "--user",
+        "--scope",
+        "--quiet",
+    ]
+    if unit_name:
+        prefix.append(f"--unit={unit_name}")
+    prefix.extend(
+        [
+            "-p",
+            f"CPUQuota={quota_pct}%",
+            "-p",
+            "CPUWeight=20",
+            "-p",
+            "IOWeight=20",
+            "-p",
+            f"MemoryHigh={memory_high}",
+            "-p",
+            f"MemoryMax={memory_max}",
+            "-p",
+            f"MemorySwapMax={memory_swap_max}",
+        ]
+    )
+    return [*prefix, *args]
+
+
+def stop_systemd_scope(unit_name: str | None, *, timeout: float = 5.0) -> None:
+    """Stop a user systemd scope created by ``cpu_quota_command``, if still active."""
+    if not unit_name or not sys.platform.startswith("linux"):
+        return
+    systemctl = shutil.which("systemctl")
+    if not systemctl:
+        return
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        subprocess.run(
+            [systemctl, "--user", "stop", unit_name],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=timeout,
+            check=False,
+        )
+
+
+def gpu_device_env(base_env: dict[str, str] | None = None) -> dict[str, str]:
+    """Return env pinned to GPU 0 (PCI_BUS_ID order) with bundled NVIDIA CUDA libs."""
+    env = dict(os.environ if base_env is None else base_env)
+    env.setdefault("CUDA_DEVICE_ORDER", "PCI_BUS_ID")
+    env.setdefault("CUDA_VISIBLE_DEVICES", "0")
+    if sys.platform.startswith("linux"):
+        extra_dirs: list[str] = []
+        for root in sys.path:
+            nvidia_root = Path(root) / "nvidia"
+            if nvidia_root.is_dir():
+                for lib_dir in sorted(nvidia_root.glob("*/lib")):
+                    if lib_dir.is_dir():
+                        extra_dirs.append(str(lib_dir))
+        if extra_dirs:
+            existing = env.get("LD_LIBRARY_PATH", "")
+            parts = [p for p in existing.split(":") if p]
+            merged = list(dict.fromkeys([*extra_dirs, *parts]))
+            env["LD_LIBRARY_PATH"] = ":".join(merged)
+    return env
+
+
+def terminate_process_tree(process: subprocess.Popen[Any], grace_s: float = 5.0) -> None:
+    """Terminate ``process`` and its entire POSIX process group, escalating to SIGKILL."""
+    if process.poll() is not None:
+        return
+    try:
+        if os.name == "nt":
+            process.terminate()
+        else:
+            os.killpg(process.pid, signal.SIGTERM)
+    except (ProcessLookupError, PermissionError):
+        with contextlib.suppress(OSError):
+            process.terminate()
+        if process.poll() is not None:
+            return
+    try:
+        process.wait(timeout=grace_s)
+    except subprocess.TimeoutExpired:
+        try:
+            if os.name == "nt":
+                process.kill()
+            else:
+                os.killpg(process.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            with contextlib.suppress(OSError):
+                process.kill()
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            process.wait(timeout=2.0)
 
 # How much of each stream to keep in memory. Errors are explained by the END of
 # a log (the traceback, the last failing file), not its beginning.

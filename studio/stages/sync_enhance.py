@@ -29,7 +29,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from studio.core.proc import run_logged
+from studio.core.proc import gpu_device_env, run_logged
 from studio.stages import sync_separation as separation
 from studio.stages.sync_media import pcm_codec_for, probe
 from studio.stages.sync_render import conform_wav_to
@@ -74,9 +74,11 @@ IMPLEMENTED_MODES = ("off", *SEP_VENV_MODES, *RESEMBLE_MODES)
 # separate files on disk).
 _RESEMBLE_RUNNER = '''
 """Enhance every WAV in in_dir into out_dir. Runs inside .sep-venv."""
+import contextlib
 import sys
 from pathlib import Path
 
+import numpy as np
 import soundfile as sf
 import torch
 
@@ -93,71 +95,115 @@ run_dir = _download.REPO_DIR / "enhancer_stage2"
 if not (run_dir / "ds" / "G" / "default" / "mp_rank_00_model_states.pt").exists():
     run_dir = None
 
-# Process in overlapping CHUNKS rather than whole files. An hour of stereo
-# 48 kHz float32 is ~1.38 GB for the input array alone, before the mono tensor,
-# the model and its internal buffers — on the GPU this is a straightforward
-# out-of-memory, and on CPU it is an hour of swapping. Chunks bound the peak to
-# a fixed cost regardless of clip length. Neighbouring chunks overlap and are
-# crossfaded, so the seam never lands as a click: a generative model
-# resynthesises each chunk independently and its output does not join
-# sample-exactly at an abrupt cut.
-CHUNK_S = 60.0
+# Stream each file in small overlapping CHUNKS directly from/to disk.
+# 15 s keeps diffusion peak VRAM around ~2-4 GiB (60 s blew past 12-16 GiB and
+# spilled into host RAM/swap), and streaming read+write bounds host RAM to a
+# single chunk plus the 1 s crossfade tail regardless of clip length.
+CHUNK_S = 15.0
 OVERLAP_S = 1.0
 
 device = "cuda" if torch.cuda.is_available() else "cpu"
 
 
-def enhance_array(mono, sr):
-    """Enhance a mono float32 array in overlapping chunks; returns (wav, sr)."""
-    chunk_n = int(CHUNK_S * sr)
-    overlap_n = int(OVERLAP_S * sr)
-    if len(mono) <= chunk_n:
-        hwav, out_sr = enhance(
-            dwav=torch.from_numpy(mono),
-            sr=sr,
-            device=device,
-            nfe=nfe,
-            solver=solver,
-            lambd=lambd,
-            tau=tau,
-            run_dir=run_dir,
-        )
-        return hwav.cpu().numpy(), out_sr
+def enhance_file(src_path, dst_path):
+    """Stream a WAV file through Resemble Enhance with bounded VRAM and RAM."""
+    tmp_dst = dst_path.with_name(dst_path.name + ".tmp")
+    out_fh = None
+    try:
+        with sf.SoundFile(str(src_path), "r") as in_fh:
+            sr = int(in_fh.samplerate)
+            total_frames = int(in_fh.frames)
+            if total_frames <= 0:
+                raise RuntimeError("Empty audio file")
 
-    import numpy as np
+            chunk_n = max(1, int(CHUNK_S * sr))
+            overlap_n = max(1, int(OVERLAP_S * sr))
+            if overlap_n >= chunk_n:
+                overlap_n = max(1, chunk_n // 4)
 
-    pieces = []
-    out_sr = sr
-    pos = 0
-    while pos < len(mono):
-        end = min(len(mono), pos + chunk_n)
-        hwav, out_sr = enhance(
-            dwav=torch.from_numpy(mono[pos:end]),
-            sr=sr,
-            device=device,
-            nfe=nfe,
-            solver=solver,
-            lambd=lambd,
-            tau=tau,
-            run_dir=run_dir,
-        )
-        pieces.append(hwav.cpu().numpy())
-        del hwav
-        if device == "cuda":
-            torch.cuda.empty_cache()
-        if end >= len(mono):
-            break
-        pos = end - overlap_n
+            prev_tail = None
+            fade_n = 1
+            pos = 0
+            while pos < total_frames:
+                in_fh.seek(pos)
+                to_read = min(chunk_n, total_frames - pos)
+                block = in_fh.read(to_read, dtype="float32", always_2d=True)
+                if len(block) == 0:
+                    break
+                mono = block.mean(axis=1).astype("float32", copy=False)
+                del block
 
-    # Equal-power crossfade over the overlap, in OUTPUT sample rate.
-    fade_n = max(1, int(OVERLAP_S * out_sr))
-    result = pieces[0]
-    for piece in pieces[1:]:
-        n = min(fade_n, len(result), len(piece))
-        ramp = np.linspace(0.0, 1.0, n, dtype="float32")
-        tail = result[-n:] * (1.0 - ramp) + piece[:n] * ramp
-        result = np.concatenate([result[:-n], tail, piece[n:]])
-    return result, out_sr
+                with torch.inference_mode():
+                    hwav, out_sr = enhance(
+                        dwav=torch.from_numpy(mono),
+                        sr=sr,
+                        device=device,
+                        nfe=nfe,
+                        solver=solver,
+                        lambd=lambd,
+                        tau=tau,
+                        run_dir=run_dir,
+                    )
+                piece = hwav.detach().cpu().numpy().astype("float32", copy=False)
+                del hwav, mono
+                if device == "cuda":
+                    torch.cuda.empty_cache()
+
+                is_last = (pos + to_read) >= total_frames
+                if out_fh is None:
+                    out_fh = sf.SoundFile(
+                        str(tmp_dst),
+                        "w",
+                        samplerate=int(out_sr),
+                        channels=1,
+                        subtype="FLOAT",
+                        format="WAV",
+                    )
+                    fade_n = max(1, int(OVERLAP_S * out_sr))
+
+                if prev_tail is None:
+                    if is_last or len(piece) <= fade_n:
+                        out_fh.write(piece)
+                        prev_tail = None
+                    else:
+                        out_fh.write(piece[:-fade_n])
+                        prev_tail = piece[-fade_n:].copy()
+                else:
+                    n = min(len(prev_tail), len(piece))
+                    if len(prev_tail) > n:
+                        out_fh.write(prev_tail[:-n])
+                    if n > 0:
+                        ramp = np.linspace(0.0, 1.0, n, dtype="float32")
+                        blended = prev_tail[-n:] * (1.0 - ramp) + piece[:n] * ramp
+                        out_fh.write(blended)
+                    rest = piece[n:]
+                    if is_last or len(rest) <= fade_n:
+                        if len(rest) > 0:
+                            out_fh.write(rest)
+                        prev_tail = None
+                    else:
+                        out_fh.write(rest[:-fade_n])
+                        prev_tail = rest[-fade_n:].copy()
+
+                del piece
+                if is_last:
+                    break
+                pos = pos + to_read - overlap_n
+
+            if out_fh is not None and prev_tail is not None and len(prev_tail) > 0:
+                out_fh.write(prev_tail)
+
+        if out_fh is not None:
+            out_fh.close()
+            out_fh = None
+            tmp_dst.replace(dst_path)
+    except Exception:
+        if out_fh is not None:
+            with contextlib.suppress(Exception):
+                out_fh.close()
+        with contextlib.suppress(OSError):
+            tmp_dst.unlink()
+        raise
 
 
 out_dir.mkdir(parents=True, exist_ok=True)
@@ -165,15 +211,7 @@ failures = 0
 paths = sorted(in_dir.glob("*.wav"))
 for path in paths:
     try:
-        data, sr = sf.read(str(path), dtype="float32", always_2d=True)
-        # The model is mono-in/mono-out; the caller conforms the result back to
-        # the original channel count.
-        mono = data.mean(1)
-        del data
-        hwav, out_sr = enhance_array(mono, sr)
-        del mono
-        sf.write(str(out_dir / path.name), hwav, out_sr, subtype="FLOAT")
-        del hwav
+        enhance_file(path, out_dir / path.name)
         print("OK " + path.name, flush=True)
     except Exception as e:  # one bad file must not cost the whole batch
         failures += 1
@@ -244,8 +282,13 @@ def unavailable_reason(mode: str, repo_root: Path) -> str | None:
 
 
 def _default_model_dir(repo_root: Path) -> Path | None:
-    candidate = repo_root / "models" / "separator"
-    return candidate if candidate.exists() else None
+    for candidate in (
+        repo_root / "models" / "separator",
+        repo_root.parent / "WhisperSync" / "models" / "separator",
+    ):
+        if candidate.exists():
+            return candidate
+    return None
 
 
 def _denoise_batch(
@@ -378,7 +421,12 @@ def _resemble_batch(paths: list[Path], out_dir: Path, repo_root: Path) -> dict[P
         # Streamed to disk rather than buffered: a generative pass over a whole
         # shoot is a long, chatty process, and the parent has no use for more
         # than the tail of its output.
-        proc = run_logged(cmd, timeout=timeout, log_dir=work_root)
+        proc = run_logged(
+            cmd,
+            timeout=timeout,
+            log_dir=work_root,
+            env=gpu_device_env(),
+        )
     except subprocess.TimeoutExpired as e:
         # Normalised to RuntimeError so the pipeline's optional-stage fallback
         # catches it: `TimeoutExpired` is a SubprocessError, and letting it

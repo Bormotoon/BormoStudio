@@ -270,3 +270,138 @@ def test_resemble_timeout_becomes_a_runtime_error(tmp_path: Path, monkeypatch) -
     monkeypatch.setattr(enhance, "probe", lambda p: _info(p))
     with pytest.raises(RuntimeError, match="timed out"):
         enhance._resemble_batch([src], tmp_path / "out", tmp_path)
+
+
+def test_resemble_batch_passes_gpu_device_env(tmp_path: Path, monkeypatch) -> None:
+    src = tmp_path / "voice.wav"
+    src.write_bytes(b"RIFF")
+    _install_fake_sep_venv(tmp_path, resemble=True)
+    captured_env: list[dict[str, str] | None] = []
+
+    class _Proc:
+        returncode = 0
+        stdout = ""
+        stderr = ""
+
+    def fake_run(cmd, **kw):
+        captured_env.append(kw.get("env"))
+        in_dir, out_dir = Path(cmd[2]), Path(cmd[3])
+        out_dir.mkdir(parents=True, exist_ok=True)
+        for f in in_dir.iterdir():
+            (out_dir / f.name).write_bytes(b"RIFF")
+        return _Proc()
+
+    monkeypatch.setattr(enhance.subprocess, "run", fake_run)
+    monkeypatch.setattr(enhance, "probe", lambda p: _info(p))
+    monkeypatch.setattr(enhance, "conform_wav_to", lambda *a, **k: a[1])
+
+    enhance.run_batch("resemble", [src], tmp_path / "work", tmp_path)
+    assert captured_env and captured_env[0] is not None
+    assert captured_env[0]["CUDA_DEVICE_ORDER"] == "PCI_BUS_ID"
+    assert "CUDA_VISIBLE_DEVICES" in captured_env[0]
+
+
+def test_resemble_runner_streams_chunks_and_crossfades(tmp_path: Path) -> None:
+    """Verify _RESEMBLE_RUNNER streams in 15s chunks, preserves length & amplitude."""
+    import importlib.util
+    import subprocess
+    import sys
+
+    assert "CHUNK_S = 15.0" in enhance._RESEMBLE_RUNNER
+    assert "torch.inference_mode()" in enhance._RESEMBLE_RUNNER
+
+    repo_root = Path(__file__).resolve().parents[2]
+    py = (
+        Path(sys.executable)
+        if importlib.util.find_spec("soundfile") is not None
+        else enhance.separation.separator_python(repo_root)
+    )
+    if py is None:
+        pytest.skip("Neither current venv nor .sep-venv provides soundfile")
+
+    # Create a tiny fake site-packages with stub torch and resemble_enhance
+    stubs = tmp_path / "stubs"
+    (stubs / "resemble_enhance" / "enhancer").mkdir(parents=True)
+    (stubs / "resemble_enhance" / "__init__.py").write_text("")
+    (stubs / "resemble_enhance" / "enhancer" / "__init__.py").write_text("")
+    (stubs / "resemble_enhance" / "enhancer" / "download.py").write_text(
+        f"from pathlib import Path\nREPO_DIR = Path({str(tmp_path)!r})\n"
+    )
+    (stubs / "resemble_enhance" / "enhancer" / "inference.py").write_text(
+        "def enhance(dwav, sr, device, nfe, solver, lambd, tau, run_dir=None):\n"
+        "    return dwav, sr\n"
+    )
+    (stubs / "torch.py").write_text(
+        "import contextlib\n"
+        "class _Cuda:\n"
+        "    @staticmethod\n"
+        "    def is_available(): return False\n"
+        "    @staticmethod\n"
+        "    def empty_cache(): pass\n"
+        "cuda = _Cuda()\n"
+        "class _Tensor:\n"
+        "    def __init__(self, arr): self._arr = arr\n"
+        "    def detach(self): return self\n"
+        "    def cpu(self): return self\n"
+        "    def numpy(self): return self._arr\n"
+        "def from_numpy(arr): return _Tensor(arr)\n"
+        "@contextlib.contextmanager\n"
+        "def inference_mode(): yield\n"
+    )
+
+    in_dir = tmp_path / "in"
+    out_dir = tmp_path / "out"
+    in_dir.mkdir()
+    sr = 100  # 100 Hz -> 40s = 4000 samples (> 2 chunks at CHUNK_S=15.0)
+    total_samples = 40 * sr
+
+    mk_wav = subprocess.run(
+        [
+            str(py),
+            "-c",
+            (
+                "import numpy as np, soundfile as sf, sys; "
+                f"sf.write(sys.argv[1], np.full(({total_samples}, 2), 0.5, dtype='float32'), "
+                f"{sr}, subtype='FLOAT')"
+            ),
+            str(in_dir / "0000_long.wav"),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert mk_wav.returncode == 0, mk_wav.stderr
+
+    runner = tmp_path / "_resemble_runner.py"
+    runner.write_text(enhance._RESEMBLE_RUNNER)
+
+    res = subprocess.run(
+        [str(py), str(runner), str(in_dir), str(out_dir), "64", "midpoint", "1.0", "0.5"],
+        env={"PYTHONPATH": str(stubs), "PATH": ""},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res.returncode == 0, res.stderr
+    out_wav = out_dir / "0000_long.wav"
+    assert out_wav.exists()
+    assert not list(out_dir.glob("*.tmp"))
+
+    check_wav = subprocess.run(
+        [
+            str(py),
+            "-c",
+            (
+                "import numpy as np, soundfile as sf, sys; "
+                "d, s = sf.read(sys.argv[1], dtype='float32'); "
+                f"assert s == {sr}, s; "
+                f"assert len(d) == {total_samples}, len(d); "
+                "assert np.allclose(d, 0.5, atol=1e-5)"
+            ),
+            str(out_wav),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert check_wav.returncode == 0, check_wav.stderr
