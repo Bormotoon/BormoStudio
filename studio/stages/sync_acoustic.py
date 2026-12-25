@@ -24,7 +24,6 @@ from pathlib import Path
 import numpy as np
 
 from studio.stages.sync_acoustic_settings import AcousticSettings
-from studio.stages.sync_decode import extract_audio_to_wav
 
 logger = logging.getLogger(__name__)
 
@@ -90,26 +89,15 @@ def load_mono16k_track(
     whole operation's cost. Times in the returned array are then relative to
     ``start_s``, not to the file's own zero.
     """
-    import tempfile
+    from studio.core.media import decode_audio_f32
 
-    fd, tmp_name = tempfile.mkstemp(suffix=".wav")
-    import os
-
-    os.close(fd)
-    tmp_path = Path(tmp_name)
-    try:
-        extract_audio_to_wav(
-            path,
-            tmp_path,
-            sample_rate=_REFINE_SR,
-            mono=True,
-            start_s=start_s,
-            duration_s=duration_s,
-        )
-        sig, _ = read_wav_mono16k(tmp_path)
-        return sig
-    finally:
-        tmp_path.unlink(missing_ok=True)
+    return decode_audio_f32(
+        path,
+        sample_rate=_REFINE_SR,
+        channels=1,
+        start_s=start_s,
+        duration_s=duration_s,
+    )
 
 
 def _window_slice(track: np.ndarray, center_s: float, win_s: float, sr: int) -> np.ndarray:

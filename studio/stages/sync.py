@@ -9,7 +9,7 @@ from typing import Any
 
 from studio.core.project import Asset, AssetRole, Project, stable_fingerprint
 from studio.core.settings import fingerprint_view
-from studio.core.timeline import AudioWarpMap, AudioWarpPiece, SourcePlacement, TimeDomain
+from studio.core.timeline import SourcePlacement
 from studio.core.transcript import Transcript
 from studio.stages.base import Decision, GpuUse, Requirement, StageContext, StageOutput
 from studio.stages.sync_alignment import align_sources
@@ -33,6 +33,18 @@ class SyncStage:
     # Settings that can change this stage's result; they alone enter its fingerprint.
     settings_keys: tuple[str, ...] = ("sync", "transcribe.audio_streams")
     gpu = GpuUse.NONE
+
+    def effective_gpu(self, settings: dict[str, Any]) -> GpuUse:
+        sync = settings.get("sync") or {}
+        if str(sync.get("voice_enhance", "off")).lower() != "off" or bool(
+            sync.get("camera_ambience", False)
+        ):
+            return GpuUse.TORCH
+        if str(sync.get("self_check", "off")).lower() != "off":
+            tr_dev = str((settings.get("transcribe") or {}).get("device", "auto")).lower()
+            if tr_dev not in {"cpu", "mlx"}:
+                return GpuUse.WHISPER
+        return GpuUse.NONE
 
     def requirements(self, settings: dict[str, Any]) -> list[Requirement]:
         return [Requirement("binary", "ffmpeg", "render synchronized audio")]
@@ -76,88 +88,7 @@ class SyncStage:
             asset.role is AssetRole.RECORDER for asset in context.project.assets
         ):
             return _run_camera_placement(context)
-        if mode == "complex" or (mode in {"auto", "simple"} and any(
-            asset.role is AssetRole.RECORDER for asset in context.project.assets
-        )):
-            return _run_complex(context)
-        cameras = [asset for asset in context.project.assets if asset.role is AssetRole.CAMERA]
-        recorders = [asset for asset in context.project.assets if asset.role is AssetRole.RECORDER]
-        placements: list[SourcePlacement] = []
-        warps: list[AudioWarpMap] = []
-        for index, camera in enumerate(cameras):
-            duration = _duration(camera)
-            camera_offset = 0.0
-            provenance = "metadata"
-            if index and not recorders:
-                primary = Transcript.load(context.project.transcripts[cameras[0].id])
-                candidate = Transcript.load(context.project.transcripts[camera.id])
-                anchors = text_anchors(primary, candidate)
-                camera_offset, _camera_k, _residual = fit_alignment(anchors)
-                provenance = "text"
-            placements.append(
-                SourcePlacement(
-                    camera.id,
-                    camera_offset,
-                    0.0,
-                    duration,
-                    provenance=provenance,
-                )
-            )
-        if recorders:
-            reference = recorders[0]
-            recorder_transcript = Transcript.load(context.project.transcripts[reference.id])
-            for camera in cameras:
-                camera_transcript = Transcript.load(context.project.transcripts[camera.id])
-                anchors = text_anchors(camera_transcript, recorder_transcript)
-                offset, k, residual = fit_alignment(anchors)
-                duration = _duration(reference)
-                placements.append(
-                    SourcePlacement(
-                        reference.id,
-                        offset,
-                        0.0,
-                        duration,
-                        k,
-                        "text",
-                        {"inliers": float(len(anchors)), "residual_ms": residual * 1000},
-                    )
-                )
-                selected_mode = choose_sync_mode(mode, duration, k, residual)
-                strategy = 3 if selected_mode == "complex" else 1
-                warps.append(
-                    AudioWarpMap(
-                        f"warp-{reference.id}-{camera.id}",
-                        reference.id,
-                        camera.id,
-                        (AudioWarpPiece(0.0, duration, 0.0, duration * k, "resample"),),
-                        TimeDomain.FILE,
-                        strategy,
-                        {"anchors": float(len(anchors)), "residual_ms": residual * 1000},
-                    )
-                )
-        output = context.work_dir / "stages" / "sync" / "output.json"
-        output.parent.mkdir(parents=True, exist_ok=True)
-        data = {
-            "schema_version": 1,
-            "mode": mode,
-            "placements": [
-                {
-                    "asset_id": item.asset_id,
-                    "offset_s": item.offset_s,
-                    "in_s": item.in_s,
-                    "duration_s": item.duration_s,
-                    "k": item.k,
-                    "provenance": item.provenance,
-                    "evidence": item.evidence,
-                }
-                for item in placements
-            ],
-            "audio_warp_maps": [warp.id for warp in warps],
-        }
-        output.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-        return StageOutput(
-            (output,), {"placements": placements, "audio_warp_maps": warps}
-        )
+        return _run_complex(context)
 
 
 def text_anchors(camera: Transcript, recorder: Transcript) -> list[TextAnchor]:

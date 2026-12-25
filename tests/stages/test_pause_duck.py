@@ -73,3 +73,29 @@ def test_rendered_voice_is_lowered_in_pauses_only(tmp_path: Path) -> None:
     assert level(2.2, 3.8) - level(0.5, 1.5) == pytest.approx(-18.0, abs=0.5)
     assert level(4.5, 5.5) == pytest.approx(level(0.5, 1.5), abs=0.1)
     assert len(samples) == 6 * rate
+
+
+def test_assemble_continuous_uses_filter_script_for_many_pauses(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import subprocess
+
+    from studio.stages import sync_render
+
+    seg = tmp_path / "seg.wav"
+    seg.write_bytes(b"RIFF")
+    seen_cmds: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        seen_cmds.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(sync_render.subprocess, "run", fake_run)
+    pauses = [(i * 2.0, i * 2.0 + 0.5) for i in range(2500)]
+    sync_render.assemble_continuous(
+        [seg], 0.0, 5000.0, 48000, tmp_path / "out.wav", 1, "pcm_s16le",
+        duck_pauses=pauses, duck_db=-18.0, duck_fade_ms=50,
+    )
+    assert len(seen_cmds) == 1
+    assert "-filter_script:a" in seen_cmds[0]
+    assert "-af" not in seen_cmds[0]

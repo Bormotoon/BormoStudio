@@ -35,6 +35,7 @@ from studio.stages.locate import (
     Located,
     _group,
     _has_audio,
+    _load_order_hint,
     _out_of_order,
     _search_between_files,
     camera_windows,
@@ -87,9 +88,12 @@ def second_pass(
     def run(fit: Fit, fits: dict[tuple[str, str], AlignmentMap],
             rejected: dict[str, str]) -> None:
         order: dict[str, str] = {}
+        order_hint = _load_order_hint(source_dir)
         for recorder in recorders:
             found = _found(cameras, recorder, fits)
-            for camera_id, reason in _out_of_order(cameras, found).items():
+            for camera_id, reason in _out_of_order(
+                cameras, found, order_hint=order_hint
+            ).items():
                 del fits[camera_id, recorder.id]
                 rejected[f"{camera_id}:{recorder.id}"] = f"text match dropped: {reason}"
                 order[camera_id] = reason
@@ -131,30 +135,35 @@ def second_pass(
         if sync.get("rescue", "quality") != "quality" or transcriber is None:
             return
         rescued: dict[str, Any] = {}
-        for camera in unplaced(fits):
-            attempts: list[dict[str, Any]] = []
-            for audio_filter in (None, CLEANUP_FILTER):
-                note(f"transcribing {Path(camera.path).name} again in quality"
-                     + (" with cleaned-up sound" if audio_filter else ""))
-                try:
-                    transcript = transcriber(originals.get(camera.id, camera), audio_filter)
-                except (OSError, RuntimeError, ValueError) as exc:
-                    attempts.append({"filter": audio_filter, "error": str(exc)})
-                    break
-                transcripts[camera.id] = transcript
-                saved = output_dir / f"{camera.id}{'-cleaned' if audio_filter else ''}.json"
-                saved.parent.mkdir(parents=True, exist_ok=True)
-                transcript.save(saved)
-                placed = [recorder.id for recorder in recorders
-                          if _fit_into(fit, fits, rejected, camera, recorder)]
-                attempts.append({"filter": audio_filter, "words": len(transcript.words),
-                                 "placed": placed})
-                if placed:
-                    warnings.append(
-                        f"{Path(camera.path).name}: placed after a quality transcription"
-                        + (" of cleaned-up sound" if audio_filter else ""))
-                    break
-            rescued[camera.id] = attempts
+        try:
+            for camera in unplaced(fits):
+                attempts: list[dict[str, Any]] = []
+                for audio_filter in (None, CLEANUP_FILTER):
+                    note(f"transcribing {Path(camera.path).name} again in quality"
+                         + (" with cleaned-up sound" if audio_filter else ""))
+                    try:
+                        transcript = transcriber(originals.get(camera.id, camera), audio_filter)
+                    except (OSError, RuntimeError, ValueError) as exc:
+                        attempts.append({"filter": audio_filter, "error": str(exc)})
+                        break
+                    transcripts[camera.id] = transcript
+                    saved = output_dir / f"{camera.id}{'-cleaned' if audio_filter else ''}.json"
+                    saved.parent.mkdir(parents=True, exist_ok=True)
+                    transcript.save(saved)
+                    placed = [recorder.id for recorder in recorders
+                              if _fit_into(fit, fits, rejected, camera, recorder)]
+                    attempts.append({"filter": audio_filter, "words": len(transcript.words),
+                                     "placed": placed})
+                    if placed:
+                        warnings.append(
+                            f"{Path(camera.path).name}: placed after a quality transcription"
+                            + (" of cleaned-up sound" if audio_filter else ""))
+                        break
+                rescued[camera.id] = attempts
+        finally:
+            unload = getattr(transcriber, "unload", None)
+            if callable(unload):
+                unload()
         if rescued:
             report["quality_rescue"] = rescued
 
@@ -270,7 +279,9 @@ def _acoustic_search(
                 source, lonely, None, pan=pan, stream=stream, duration_s=duration,
                 workers=workers).items():
             found[camera_id] = Located(position, sharpness, "full")
-        for camera_id in _out_of_order(cameras, found):
+        for camera_id in _out_of_order(
+            cameras, found, order_hint=_load_order_hint(source_dir)
+        ):
             if camera_id not in before:
                 found.pop(camera_id, None)
     return [(camera, found[camera.id]) for camera in missing
@@ -297,6 +308,14 @@ def quality_transcriber(
         chain = ",".join(part for part in (pan, audio_filter) if part) or None
         return engine[0].transcribe(source_dir / camera.path, stream, chain)
 
+    def unload() -> None:
+        if engine:
+            dispose = getattr(engine[0], "unload", None)
+            if callable(dispose):
+                dispose()
+            engine.clear()
+
+    run.unload = unload  # type: ignore[attr-defined]
     return run
 
 

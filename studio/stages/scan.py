@@ -58,7 +58,11 @@ class ScanStage:
             for asset in project.assets
             if asset.manual.get("overrides")
         }
-        return stable_fingerprint("scan-v8", identities, overrides,
+        prelim_path = project.work_dir / "preliminary_order.json"
+        prelim_digest = (
+            prelim_path.read_text(encoding="utf-8") if prelim_path.is_file() else ""
+        )
+        return stable_fingerprint("scan-v8", identities, overrides, prelim_digest,
                                   select_settings(settings, self.settings_keys))
 
     def run(self, context: StageContext) -> StageOutput:
@@ -73,6 +77,7 @@ class ScanStage:
         if conf.get("grouping", "auto") == "auto":
             group_by_camera(assets)
         warnings += ignore_short(assets, float(conf.get("min_duration_s", 3.0)))
+        assets = apply_preliminary_order(context.work_dir, assets)
         assets = apply_manual_overrides(context.project.assets, assets)
         if conf.get("channel_analysis", "auto") != "off":
             analyze_assets(context.project.source_dir, assets, progress=context.progress)
@@ -217,6 +222,37 @@ def analyze_assets(
                     0.75 + 0.22 * (done / total),
                     f"Channels {done}/{total}: {asset.path.name}",
                 )
+
+
+def apply_preliminary_order(work_dir: Path, scanned: list[Asset]) -> list[Asset]:
+    """Apply soft role/track hints from ``_studio/preliminary_order.json`` (before overrides)."""
+    import json
+
+    hint_path = work_dir / "preliminary_order.json"
+    if not hint_path.is_file():
+        return scanned
+    try:
+        data = json.loads(hint_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return scanned
+    if not isinstance(data, dict):
+        return scanned
+    raw_roles = data.get("roles")
+    roles = raw_roles if isinstance(raw_roles, dict) else {}
+    raw_tracks = data.get("clip_tracks")
+    clip_tracks = raw_tracks if isinstance(raw_tracks, dict) else {}
+    for asset in scanned:
+        rel = str(asset.path).replace("\\", "/")
+        role_val = roles.get(rel)
+        if isinstance(role_val, str):
+            try:
+                asset.role = AssetRole(role_val)
+            except ValueError:
+                pass
+        track_val = clip_tracks.get(rel)
+        if isinstance(track_val, str) and track_val.strip():
+            asset.group_id = track_val.strip()
+    return scanned
 
 
 def apply_manual_overrides(previous: list[Asset], scanned: list[Asset]) -> list[Asset]:

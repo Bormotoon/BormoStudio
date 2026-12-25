@@ -124,3 +124,33 @@ def test_a_sony_sidecar_names_the_camera(tmp_path: Path) -> None:
     assert _sidecar_device(tmp_path / "C0001.MP4") == "Sony ILCE-6300"
     assert _sidecar_device(tmp_path / "C0002.MP4") == "Sony ZV-E10 #5012345"
     assert _sidecar_device(tmp_path / "C0003.MP4") is None
+
+
+def test_preliminary_order_applies_roles_tracks_and_changes_fingerprint(tmp_path: Path) -> None:
+    import json
+
+    from studio.core.project import Project
+    from studio.stages.scan import ScanStage, apply_preliminary_order
+
+    source = tmp_path / "src"
+    work = tmp_path / "work"
+    source.mkdir()
+    work.mkdir()
+    (source / "clip1.mp4").write_bytes(b"data")
+    project = Project(source, work)
+    fp_before = ScanStage().fingerprint(project, {})
+
+    (work / "preliminary_order.json").write_text(
+        json.dumps({
+            "roles": {"clip1.mp4": "recorder"},
+            "clip_tracks": {"clip1.mp4": "Host Mic"},
+        }),
+        encoding="utf-8",
+    )
+    fp_after = ScanStage().fingerprint(project, {})
+    assert fp_after != fp_before
+
+    assets = [Asset("c1", Path("clip1.mp4"), AssetKind.VIDEO, AssetRole.CAMERA, group_id="auto")]
+    apply_preliminary_order(work, assets)
+    assert assets[0].role is AssetRole.RECORDER
+    assert assets[0].group_id == "Host Mic"

@@ -168,3 +168,59 @@ def test_second_pass_drops_a_text_match_against_the_file_order_and_transcribes_a
     assert any("cleaned-up" in message for message in warnings)
     assert (tmp_path / "rescue" / "mvi_0849-cleaned.json").is_file()
     assert all(search is False for _id, search in calls)
+
+
+def test_sync_rescue_respects_preliminary_order_hint(tmp_path: Path) -> None:
+    import json
+
+    from studio.stages import sync_rescue
+
+    studio_dir = tmp_path / "_studio"
+    studio_dir.mkdir()
+    (studio_dir / "preliminary_order.json").write_text(
+        json.dumps({"order": ["b.mp4", "a.mp4"]}),
+        encoding="utf-8",
+    )
+    cams = [
+        Asset("b", Path("b.mp4"), AssetKind.VIDEO, AssetRole.CAMERA, group_id="cam",
+              manual={"media_info": {"duration_s": 100.0}}),
+        Asset("a", Path("a.mp4"), AssetKind.VIDEO, AssetRole.CAMERA, group_id="cam",
+              manual={"media_info": {"duration_s": 100.0}}),
+    ]
+    rec = Asset("rec", Path("rec.wav"), AssetKind.AUDIO, AssetRole.RECORDER,
+                manual={"media_info": {"duration_s": 1000.0}})
+    fits = {
+        ("b", "rec"): AlignmentMap([], -100.0, 1.0, 20.0, "text", 20, 90.0),
+        ("a", "rec"): AlignmentMap([], -300.0, 1.0, 20.0, "text", 20, 90.0),
+    }
+    report: dict[str, object] = {}
+    hook = sync_rescue.second_pass(
+        cameras=cams, recorders=[rec], transcripts={}, originals={},
+        source_dir=tmp_path, settings={}, output_dir=tmp_path / "out",
+        report=report, warnings=[], acoustic=False,
+    )
+    hook(lambda *a, **k: None, fits, {})
+    assert "order_rejected" not in report
+
+
+def test_sync_rescue_unloads_whisper_in_finally_on_error(tmp_path: Path) -> None:
+    from studio.stages import sync_rescue
+
+    unloaded: list[bool] = []
+
+    def failing_transcriber(_asset: Asset, _flt: str | None) -> Transcript:
+        raise RuntimeError("boom")
+
+    failing_transcriber.unload = lambda: unloaded.append(True)  # type: ignore[attr-defined]
+    cam = Asset("c1", Path("c1.mp4"), AssetKind.VIDEO, AssetRole.CAMERA,
+                manual={"media_info": {"duration_s": 50.0}})
+    rec = Asset("r1", Path("r1.wav"), AssetKind.AUDIO, AssetRole.RECORDER,
+                manual={"media_info": {"duration_s": 200.0}})
+    hook = sync_rescue.second_pass(
+        cameras=[cam], recorders=[rec], transcripts={}, originals={},
+        source_dir=tmp_path, settings={"sync": {"rescue": "quality"}},
+        output_dir=tmp_path / "out", report={}, warnings=[],
+        transcriber=failing_transcriber, acoustic=False,
+    )
+    hook(lambda *a, **k: None, {}, {})
+    assert unloaded == [True]

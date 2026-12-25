@@ -5,12 +5,99 @@ from __future__ import annotations
 import json
 import math
 import subprocess
+from collections.abc import Iterator
 from dataclasses import asdict, dataclass
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+
 WAV_MUX_ARGS = ["-rf64", "auto"]
+
+
+def iter_audio_chunks_f32(
+    path: Path,
+    *,
+    sample_rate: int = 16000,
+    channels: int = 1,
+    stream_index: int | None = None,
+    pan: str | None = None,
+    start_s: float | None = None,
+    duration_s: float | None = None,
+    chunk_frames: int = 65536,
+) -> Iterator[np.ndarray]:
+    """Stream float32 PCM samples from ``path`` via ffmpeg stdout without temp files."""
+    cmd = ["ffmpeg", "-nostdin", "-v", "error"]
+    if start_s is not None and start_s > 0:
+        cmd += ["-ss", f"{start_s:.6f}"]
+    if duration_s is not None:
+        cmd += ["-t", f"{duration_s:.6f}"]
+    cmd += ["-i", str(path)]
+    if stream_index is not None:
+        cmd += ["-map", f"0:{stream_index}"]
+    else:
+        cmd += ["-map", "0:a:0"]
+    cmd += ["-vn"]
+    if pan:
+        cmd += ["-af", pan]
+    cmd += ["-ar", str(sample_rate), "-ac", str(channels), "-f", "f32le", "-"]
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    assert proc.stdout is not None
+    frame_bytes = 4 * max(1, channels)
+    read_size = max(1, chunk_frames) * frame_bytes
+    leftover = b""
+    try:
+        while True:
+            chunk = proc.stdout.read(read_size)
+            if not chunk:
+                break
+            data = leftover + chunk
+            usable = (len(data) // frame_bytes) * frame_bytes
+            if usable:
+                arr: np.ndarray[Any, Any] = np.frombuffer(data[:usable], dtype="<f4")
+                if channels > 1:
+                    arr = arr.reshape(-1, channels)
+                yield arr
+            leftover = data[usable:]
+    finally:
+        proc.stdout.close()
+        stderr = proc.stderr.read() if proc.stderr is not None else b""
+        if proc.stderr is not None:
+            proc.stderr.close()
+        code = proc.wait()
+        if code:
+            raise RuntimeError(
+                f"ffmpeg audio decode failed for {path}: "
+                f"{stderr.decode('utf-8', 'replace')[-400:]}"
+            )
+
+
+def decode_audio_f32(
+    path: Path,
+    *,
+    sample_rate: int = 16000,
+    channels: int = 1,
+    stream_index: int | None = None,
+    pan: str | None = None,
+    start_s: float | None = None,
+    duration_s: float | None = None,
+) -> np.ndarray:
+    """Decode audio from ``path`` into a float32 numpy array via stdout pipe."""
+    chunks = list(
+        iter_audio_chunks_f32(
+            path,
+            sample_rate=sample_rate,
+            channels=channels,
+            stream_index=stream_index,
+            pan=pan,
+            start_s=start_s,
+            duration_s=duration_s,
+        )
+    )
+    if not chunks:
+        return np.empty((0,) if channels == 1 else (0, channels), dtype=np.float32)
+    return np.concatenate(chunks, axis=0)
 
 
 def build_atempo_chain(factor: float) -> list[str]:
@@ -43,6 +130,7 @@ class MediaInfo:
     is_cfr: bool
     tags: dict[str, str]
     audio_bits_per_sample: int | None = None
+    audio_sample_fmt: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -103,6 +191,7 @@ def probe(path: Path, timeout_s: float = 30.0) -> MediaInfo:
             _int((audio or {}).get("bits_per_raw_sample"))
             or _int((audio or {}).get("bits_per_sample"))
         ),
+        audio_sample_fmt=(audio or {}).get("sample_fmt"),
     )
 
 

@@ -8,6 +8,7 @@ back on the next run. This is crash recovery, not a multi-file filesystem rename
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import tempfile
 from collections.abc import Callable
@@ -15,6 +16,27 @@ from pathlib import Path
 
 from studio.core.project import _atomic_json
 from studio.core.workspace import published
+
+
+def _link_or_copy(source: Path, destination: Path) -> None:
+    """Hard-link ``source`` to ``destination`` on the same filesystem, else copy bytes."""
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if destination.exists():
+        destination.unlink()
+    try:
+        os.link(source, destination)
+    except OSError:
+        shutil.copyfile(source, destination)
+
+
+def _atomic_install(source: Path, destination: Path) -> None:
+    """Atomically install ``source`` at ``destination`` using link+replace when possible."""
+    with published(destination) as temporary:
+        try:
+            temporary.unlink(missing_ok=True)
+            os.link(source, temporary)
+        except OSError:
+            shutil.copyfile(source, temporary)
 
 
 def publish_files(
@@ -35,14 +57,13 @@ def publish_files(
                 raise ValueError(f"duplicate publication target: {target}")
             backup = f"{index}.backup" if target.exists() else None
             if backup:
-                shutil.copyfile(target, transaction / backup)
+                _link_or_copy(target, transaction / backup)
             entries.append({"path": str(target.relative_to(root)), "backup": backup})
         _atomic_json(transaction / "journal.json", {"schema_version": 1, "entries": entries})
         for source, destination in replacements:
             if cancelled():
                 raise InterruptedError("publication was cancelled")
-            with published(destination) as temporary:
-                shutil.copyfile(source, temporary)
+            _atomic_install(source, destination)
         if cancelled():
             raise InterruptedError("publication was cancelled")
         _atomic_json(transaction / "committed.json", {"status": "ok"})

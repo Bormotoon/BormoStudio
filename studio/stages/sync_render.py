@@ -126,11 +126,31 @@ def render_audio_plan(
     pauses = duck.pauses(plan.warp, duration_s) if duck is not None else []
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".pieces-", dir=output.parent) as temporary:
-        segments = [render_piece(
-            source, Path(temporary), start, duration, factor, index, fade_ms,
-            sample_rate=sample_rate, channels=channels, codec=codec,
-            stretch_method=stretch_method,
-        ) for index, (start, duration, factor) in enumerate(pieces)]
+        temp_dir = Path(temporary)
+        if len(pieces) > 2:
+            from concurrent.futures import ThreadPoolExecutor
+
+            from studio.core.budget import current_budget
+
+            workers = max(1, min(len(pieces), current_budget().workers_for("ffmpeg_render")))
+        else:
+            workers = 1
+        if workers > 1:
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                segments = list(pool.map(
+                    lambda item: render_piece(
+                        source, temp_dir, item[1][0], item[1][1], item[1][2], item[0], fade_ms,
+                        sample_rate=sample_rate, channels=channels, codec=codec,
+                        stretch_method=stretch_method,
+                    ),
+                    enumerate(pieces),
+                ))
+        else:
+            segments = [render_piece(
+                source, temp_dir, start, duration, factor, index, fade_ms,
+                sample_rate=sample_rate, channels=channels, codec=codec,
+                stretch_method=stretch_method,
+            ) for index, (start, duration, factor) in enumerate(pieces)]
         assemble_continuous(
             segments, lead_silence_s, duration_s, sample_rate, output, channels, codec,
             duck_pauses=pauses, duck_db=duck.db if duck is not None else 0.0,
@@ -614,6 +634,7 @@ def assemble_continuous(
     duck_chain = duck_filter_chain(duck_pauses or [], duck_db, duck_fade_ms)
 
     fd, list_path = tempfile.mkstemp(suffix=".txt", prefix="whispersync_concat_")
+    filter_script_path: Path | None = None
     try:
         with os.fdopen(fd, "w") as f:
             for p in list_entries:
@@ -626,6 +647,16 @@ def assemble_continuous(
         )
         if duck_chain:
             af += f",{duck_chain}"
+        # Pass large filtergraphs via -filter_script:a to avoid ARG_MAX on long shoots.
+        use_script = len(af) > 4096
+        if use_script:
+            ffd, fname = tempfile.mkstemp(suffix=".txt", prefix="whispersync_af_")
+            filter_script_path = Path(fname)
+            with os.fdopen(ffd, "w", encoding="utf-8") as ff:
+                ff.write(af)
+            filter_args = ["-filter_script:a", str(filter_script_path)]
+        else:
+            filter_args = ["-af", af]
         cmd = [
             "ffmpeg",
             "-y",
@@ -635,8 +666,7 @@ def assemble_continuous(
             "0",
             "-i",
             list_path,
-            "-af",
-            af,
+            *filter_args,
             "-ar",
             str(sample_rate),
             "-ac",
@@ -656,12 +686,18 @@ def assemble_continuous(
         if result.returncode != 0 and ":resampler=soxr" in af:
             # This ffmpeg build may lack libsoxr; retry once with the default
             # resampler rather than parsing version-specific error text.
-            cmd[cmd.index("-af") + 1] = af.replace(":resampler=soxr", "")
+            fallback_af = af.replace(":resampler=soxr", "")
+            if use_script and filter_script_path is not None:
+                filter_script_path.write_text(fallback_af, encoding="utf-8")
+            else:
+                cmd[cmd.index("-af") + 1] = fallback_af
             result = subprocess.run(cmd, capture_output=True, text=True, timeout=1800)
         if result.returncode != 0:
             raise RuntimeError(f"ffmpeg continuous assembly failed: {result.stderr[-800:]}")
     finally:
         os.unlink(list_path)
+        if filter_script_path is not None:
+            filter_script_path.unlink(missing_ok=True)
         if lead_path is not None:
             lead_path.unlink(missing_ok=True)
     return output_path

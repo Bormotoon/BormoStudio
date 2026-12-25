@@ -25,6 +25,13 @@ def test_publication_failure_rolls_back_all_replacements(
             raise OSError("disk full")
         copyfile(source, destination)
 
+    def fail_link(source: Path | str, destination: Path | str) -> None:
+        if Path(source) == second:
+            raise OSError("disk full")
+        real_link(source, destination)
+
+    real_link = publication.os.link
+    monkeypatch.setattr(publication.os, "link", fail_link)
     monkeypatch.setattr(publication.shutil, "copyfile", fail)
     with pytest.raises(OSError, match="disk full"):
         publish_files(tmp_path, [(first, old), (second, artifact)])

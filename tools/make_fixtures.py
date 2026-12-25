@@ -304,9 +304,11 @@ def generate_defects(output_dir: Path, *, force: bool = False) -> Path:
             _write(folder / "recorder" / "2026-10-05_103823465.wav", recorder)
 
         # The dropout sits in the first half-second pause after 40 % of the take.
-        quiet = np.convolve(np.abs(take) < 0.01, np.ones(SAMPLE_RATE // 2), "valid")
+        win = SAMPLE_RATE // 2
+        quiet_cs = np.concatenate(([0], np.cumsum((np.abs(take) < 0.01).astype(np.int64))))
+        quiet = quiet_cs[win:] - quiet_cs[:-win]
         search_from = int(len(take) * 0.4)
-        pause = search_from + int(np.argmax(quiet[search_from:] >= SAMPLE_RATE // 2 - 1)) + (
+        pause = search_from + int(np.argmax(quiet[search_from:] >= win - 1)) + (
             SAMPLE_RATE // 4)
         dropped = np.concatenate([take[:pause], take[pause + int(DROPOUT_S * SAMPLE_RATE):]])
         dropped[pause:pause + 24] += np.tile(np.array([0.8, -0.8], np.float32), 12)

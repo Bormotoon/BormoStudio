@@ -431,7 +431,14 @@ def agree_on_take(clocks: Sequence[RecorderClock]) -> None:
     ids = [clock.recorder_id for clock in clocks]
     for cluster in clusters:
         saw = {recorder_id for recorder_id, _ in cluster}
-        if 2 * len(saw) <= len(ids):
+        if len(ids) == 2 and len(saw) == 1:
+            # With exactly two tracks, keep the loss unless the other track
+            # actively contradicted it (e.g. silence on rear must not veto front).
+            if any(loss.contradicted_by for _, loss in cluster):
+                for _, loss in cluster:
+                    loss.overruled_by = sorted(set(ids) - saw)
+                continue
+        elif 2 * len(saw) <= len(ids):
             for _, loss in cluster:
                 loss.overruled_by = sorted(set(ids) - saw)
             continue

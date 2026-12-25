@@ -68,10 +68,12 @@ def write_multicam(sequence: Sequence, output: Path, *, media_base: Path,
     recorder_names = list(dict.fromkeys(clip.angle for clip in clips
                                         if clip.recorder and clip.angle))
     has_recorder = bool(recorder_names)
+    format_el = resources.find("format")
+    format_id = format_el.get("id", "r1") if format_el is not None else "r1"
     if len(videos_names) == 1 and has_recorder:
         template = _synchronized(f"{sequence.name} Synchronized", videos_names[0],
                                  [name for name in names if name != videos_names[0]],
-                                 members, fps)
+                                 members, fps, format_id=format_id)
 
         def piece(video: str) -> ET.Element:
             return deepcopy(template)
@@ -80,7 +82,7 @@ def write_multicam(sequence: Sequence, output: Path, *, media_base: Path,
         recorder = angle_ids[recorder_names[0]] if recorder_names else None
         media = ET.SubElement(resources, "media", id="r-multicam",
                               name=f"{sequence.name} Multicam")
-        multicam = ET.SubElement(media, "multicam", format="r1", tcStart="0s",
+        multicam = ET.SubElement(media, "multicam", format=format_id, tcStart="0s",
                                  tcFormat="NDF")
         length = Fraction(0)
         for name in names:
@@ -138,13 +140,14 @@ def write_multicam(sequence: Sequence, output: Path, *, media_base: Path,
 
 
 def _synchronized(name: str, video: str, audio: list[str],
-                  members: Callable[[str], list[ET.Element]], fps: Fraction) -> ET.Element:
+                  members: Callable[[str], list[ET.Element]], fps: Fraction,
+                  *, format_id: str = "r1") -> ET.Element:
     """One camera's storyline with the recorder (and any room tone) connected below.
 
     The camera's own sound stays in the clip but is switched off, as Final
     Cut's Synchronize Clips does.
     """
-    clip = ET.Element("sync-clip", name=name, offset="0s", start="0s", format="r1",
+    clip = ET.Element("sync-clip", name=name, offset="0s", start="0s", format=format_id,
                       tcFormat="NDF")
     length = _lay_out(clip, members(video))
     anchor = clip[0]

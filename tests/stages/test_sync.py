@@ -37,3 +37,31 @@ def test_auto_mode_uses_accumulated_drift_threshold() -> None:
     assert choose_sync_mode("auto", 10, 1.0005, 0.005) == "simple"
     assert choose_sync_mode("auto", 600, 1.0005, 0.005) == "complex"
     assert choose_sync_mode("camera", 600, 1.2, 1.0) == "camera"
+
+
+def test_simple_mode_uses_gated_complex_strategy_1(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import studio.stages.sync as sync_mod
+    from studio.core.project import Asset, AssetKind, AssetRole, Project
+    from studio.stages.base import StageContext
+
+    called: list[str] = []
+
+    def fake_complex(ctx: StageContext) -> object:
+        called.append(str(ctx.settings.get("sync", {}).get("mode")))
+        return object()
+
+    monkeypatch.setattr(sync_mod, "_run_complex", fake_complex)
+    project = Project(
+        tmp_path,
+        tmp_path / "_studio",
+        assets=[
+            Asset("c1", Path("c1.mp4"), AssetKind.VIDEO, AssetRole.CAMERA),
+            Asset("r1", Path("r1.wav"), AssetKind.AUDIO, AssetRole.RECORDER),
+        ],
+    )
+    sync_mod.SyncStage().run(
+        StageContext(project, {"sync": {"mode": "simple"}}, tmp_path / "_studio")
+    )
+    assert called == ["simple"]

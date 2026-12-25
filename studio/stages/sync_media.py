@@ -20,6 +20,7 @@ class AudioInfo:
     audio_channels: int | None
     audio_codec: str | None
     audio_bits_per_sample: int | None
+    audio_sample_fmt: str | None = None
 
 
 def probe(path: Path) -> AudioInfo:
@@ -29,11 +30,18 @@ def probe(path: Path) -> AudioInfo:
                             capture_output=True, text=True, check=True)
     stream = json.loads(result.stdout)["streams"][0]
     bits = int(stream.get("bits_per_raw_sample") or stream.get("bits_per_sample") or 0)
+    sample_fmt = stream.get("sample_fmt") or info.audio_sample_fmt
     return AudioInfo(info.duration_s, info.audio_sample_rate, info.audio_channels,
-                     info.audio_codec, bits or None)
+                     info.audio_codec, bits or None, sample_fmt)
 
 
 def pcm_codec_for(info: AudioInfo) -> str:
+    fmt = (info.audio_sample_fmt or "").lower()
+    codec = (info.audio_codec or "").lower()
+    if fmt.startswith("dbl") or codec.startswith("pcm_f64"):
+        return "pcm_f64le"
+    if fmt.startswith("flt") or codec.startswith("pcm_f32"):
+        return "pcm_f32le"
     bits = info.audio_bits_per_sample or 24
     return "pcm_s16le" if bits <= 16 else "pcm_s24le" if bits <= 24 else "pcm_s32le"
 

@@ -233,3 +233,45 @@ def test_tracks_of_a_take_are_found_where_a_clip_meets_them() -> None:
                  "next": 5591.0}
     assert sorted(map(sorted, takes(recorders, lines, durations))) == [
         ["front", "ready", "rear"], ["next"], ["tail"]]
+
+
+def test_agree_on_take_two_tracks_uses_contradiction() -> None:
+    from studio.stages.sync_recorder_clock import Loss, RecorderClock, agree_on_take
+
+    # Case 1: uncontradicted loss on 1 of 2 tracks stays active (not overruled).
+    front_ok = RecorderClock("front", [Loss(100.0, 200.0, "fine", ["cam"])])
+    rear_silent = RecorderClock("rear", [])
+    agree_on_take([front_ok, rear_silent])
+    assert not front_ok.losses[0].overruled_by
+
+    # Case 2: actively contradicted loss on 1 of 2 tracks IS overruled.
+    front_bad = RecorderClock(
+        "front",
+        [Loss(100.0, 200.0, "fine", ["cam1", "cam2"], contradicted_by=["cam3"])],
+    )
+    rear_empty = RecorderClock("rear", [])
+    agree_on_take([front_bad, rear_empty])
+    assert front_bad.losses[0].overruled_by == ["rear"]
+
+
+def test_camera_fill_uses_stream_index_and_pan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import subprocess
+
+    from studio.stages import sync_recorder_clock
+
+    seen_cmds: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        seen_cmds.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, stdout=b"\x00\x00\x00\x00", stderr=b"")
+
+    monkeypatch.setattr(sync_recorder_clock.subprocess, "run", fake_run)
+    sync_recorder_clock.decode_fill(
+        tmp_path / "cam.mov", 5.0, 0.2, 48000, stream=2, audio_filter="pan=mono|c0=c1"
+    )
+    assert len(seen_cmds) == 1
+    cmd = seen_cmds[0]
+    assert cmd[cmd.index("-map") + 1] == "0:2"
+    assert cmd[cmd.index("-af") + 1] == "pan=mono|c0=c1"

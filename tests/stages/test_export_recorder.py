@@ -90,3 +90,28 @@ def test_a_pattern_without_files_is_an_error(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="no placed recorder file matches right"):
         recorder_pieces(project, {"export": {"recorder_angles": [
             {"left": "a.wav", "right": "missing/*"}]}}, tmp_path / "out")
+
+
+def test_float32_above_zero_dbfs_is_preserved_in_sync_and_attenuated_in_export(
+    tmp_path: Path,
+) -> None:
+    from studio.stages import sync_media
+
+    t = np.arange(SR, dtype=np.float32) / SR
+    # +6 dBFS sine wave (amplitude 2.0) — would hard-clip to 1.0 in integer PCM.
+    hot = (2.0 * np.sin(2.0 * np.pi * 440.0 * t)).astype(np.float32)
+    src = tmp_path / "hot_recorder.wav"
+    _float_wav(src, hot)
+
+    info = sync_media.probe(src)
+    assert info.audio_sample_fmt == "flt"
+    assert sync_media.pcm_codec_for(info) == "pcm_f32le"
+
+    asset, placement = _recorder(tmp_path, "hot_recorder.wav", 0.0, 1.0)
+    project = Project(tmp_path, tmp_path / "work", assets=[asset], placements=[placement])
+    pieces = recorder_pieces(project, {}, tmp_path / "out")
+    audio, codec = _read(pieces[0].path)
+    assert codec == "pcm_s24le"
+    peak = float(np.max(np.abs(audio)))
+    # Should land near -0.5 dBFS (~0.944), never clipped at 1.0.
+    assert 0.90 < peak < 0.98

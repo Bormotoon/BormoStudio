@@ -22,6 +22,7 @@ the files as they are. Final Cut rejected the H2essential's 32-bit float WAV
 
 from __future__ import annotations
 
+import logging
 import re
 import subprocess
 from dataclasses import dataclass
@@ -32,8 +33,12 @@ from typing import Any
 from studio.core.project import Asset, AssetRole, Project
 from studio.core.timeline import SourcePlacement
 
+logger = logging.getLogger(__name__)
+
 # Parts of one take start together; farther apart a right track is another take.
 PAIR_SLACK_S = 0.5
+_MAX_VOLUME_RE = re.compile(r"Peak level dB:\s*([+-]?\d+(?:\.\d+)?)")
+_HEADROOM_DB = -0.5
 
 
 @dataclass(frozen=True, slots=True)
@@ -165,8 +170,44 @@ def _stereo(project: Project, left: Asset, placement: SourcePlacement,
              "-map", "[a]", "-t", f"{duration:.6f}"], target)
 
 
+def _detect_peak_db(source: Path) -> float | None:
+    """Measure true floating-point peak level (dBFS) of stream 0:a:0 via ffmpeg astats.
+
+    ``volumedetect`` converts float audio to s16 and saturates at 0.0 dB, so it
+    cannot detect 32-bit float overs > 0 dBFS. ``astats`` reports Peak level dB
+    in float precision (e.g. +6.02 dB for amplitude 2.0).
+    """
+    try:
+        done = subprocess.run(
+            [
+                "ffmpeg", "-nostdin", "-v", "info", "-i", str(source),
+                "-map", "0:a:0", "-af", "astats=measure_overall=Peak_level:measure_perchannel=0",
+                "-f", "null", "-",
+            ],
+            capture_output=True, text=True,
+        )
+    except OSError:
+        return None
+    if done.returncode:
+        return None
+    match = _MAX_VOLUME_RE.search(done.stderr or "")
+    if not match:
+        return None
+    return float(match.group(1))
+
+
 def _integer_copy(source: Path, target: Path) -> None:
-    _ffmpeg(["-i", str(source), "-map", "0:a:0"], target)
+    peak_db = _detect_peak_db(source)
+    args = ["-i", str(source), "-map", "0:a:0"]
+    if peak_db is not None and peak_db > 0.0:
+        gain_db = _HEADROOM_DB - peak_db
+        logger.warning(
+            "Recorder source %s peaks at +%.2f dBFS; applying %.2f dB gain before 24-bit export "
+            "to prevent clipping",
+            source.name, peak_db, gain_db,
+        )
+        args += ["-af", f"volume={gain_db:.3f}dB"]
+    _ffmpeg(args, target)
 
 
 def _ffmpeg(arguments: list[str], target: Path) -> None:

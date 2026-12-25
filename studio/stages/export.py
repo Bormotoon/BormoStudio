@@ -122,9 +122,12 @@ class ExportStage:
         marker_min_s = float(conf.get("marker_min_s", 0.0))
         # Final Cut event, project and multicam carry this name; files stay Studio.*.
         name = str(conf.get("name") or "").strip() or context.project.source_dir.name
+        context.progress(0.1, "exporting camera audio")
         camera_audio = export_camera_audio(context)
+        context.progress(0.4, "exporting recorder pieces")
         recorder = recorder_pieces(context.project, context.settings,
                                    context.work_dir / "export" / "recorder")
+        context.progress(0.75, "writing NLE timelines")
         shifts = picture_shifts(context.project, context.settings)
 
         rendered = {*camera_audio.values(),
@@ -441,8 +444,15 @@ def export_camera_audio(context: StageContext) -> dict[str, Path]:
             continue
         output = context.work_dir / "export" / "camera-audio" / f"{asset.id}.wav"
         output.parent.mkdir(parents=True, exist_ok=True)
-        bits = media.get("audio_bits_per_sample") or 24
-        codec = "pcm_s16le" if bits <= 16 else "pcm_s24le" if bits <= 24 else "pcm_s32le"
+        fmt = str(media.get("audio_sample_fmt") or "").lower()
+        src_codec = str(media.get("audio_codec") or "").lower()
+        if fmt.startswith("dbl") or src_codec.startswith("pcm_f64"):
+            codec = "pcm_f64le"
+        elif fmt.startswith("flt") or src_codec.startswith("pcm_f32"):
+            codec = "pcm_f32le"
+        else:
+            bits = media.get("audio_bits_per_sample") or 24
+            codec = "pcm_s16le" if bits <= 16 else "pcm_s24le" if bits <= 24 else "pcm_s32le"
         decoded = subprocess.run([
             "ffmpeg", "-nostdin", "-v", "error", "-i",
             str(context.project.source_dir / asset.path), "-map", f"0:{stream}",
