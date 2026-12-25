@@ -532,7 +532,10 @@ def test_slint_tools_autotune_doctor_and_subtitle_editor(
         studio_dir = tmp_path / "_studio"
         studio_dir.mkdir(parents=True, exist_ok=True)
         (studio_dir / "tuning.json").write_text(
-            json.dumps({"recommended": {"transcribe": {"batch_size": 4}}}),
+            json.dumps({
+                "schema_version": 1,
+                "recommendations": {"transcribe": {"batch_size": 4}},
+            }),
             encoding="utf-8",
         )
 
@@ -540,6 +543,7 @@ def test_slint_tools_autotune_doctor_and_subtitle_editor(
         assert launched[-1][1] == "tune" and "tune" in launched[-1][0]
         ctrl._on_process_finished(0, "tune")
         assert win.has_tuning_result is True
+        assert "batch_size" in str(win.tuning_summary)
         ctrl._apply_tuning()
         loaded = load_settings([studio_dir / "settings.yaml"])
         assert loaded.transcribe.batch_size == 4

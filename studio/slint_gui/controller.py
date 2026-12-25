@@ -335,6 +335,9 @@ class StudioController:
         self.window.update_setting_bool = self._update_setting_bool
         self.window.update_setting_choice = self._update_setting_choice
         self.window.update_setting_text = self._update_setting_text
+        self.window.update_setting_text_live = (
+            lambda key, raw: self._update_setting_text(key, raw, refresh_rows=False)
+        )
         self.window.save_all_settings = self._save_all_settings
         self.window.reset_all_settings = self._reset_all_settings
         self.window.pack_drag_clip = self._pack_drag_clip
@@ -345,6 +348,9 @@ class StudioController:
         self.window.preview_reset_order = self._preview_reset_order
         self.window.toggle_cut_accepted = self._toggle_cut_accepted
         self.window.preview_cut_audio = self._preview_cut_audio
+        self.window.preview_cut_after_audio = (
+            lambda cut_id: self._preview_cut_audio(cut_id, applied=True)
+        )
         self.window.build_proxy_preview = self._build_proxy_preview
         self.window.update_track = self._update_track
         self.window.update_speaker_camera = self._update_speaker_camera
@@ -915,6 +921,7 @@ class StudioController:
         self.window.sync_review_height = height if height in {360, 540, 720, 1080} else 720
         self._load_review_cuts(work_dir)
         self._load_tracks_and_cameras(work_dir)
+        self._load_tuning_summary(work_dir)
 
     def _get_setting_value(self, dotted_key: str) -> Any:
         if dotted_key in self._edited_settings:
@@ -994,7 +1001,9 @@ class StudioController:
             str(self.window.active_settings_section), str(self.window.settings_filter)
         )
 
-    def _update_setting_text(self, key: str, raw: str) -> None:
+    def _update_setting_text(
+        self, key: str, raw: str, *, refresh_rows: bool = True
+    ) -> None:
         sec_name, field_name = key.split(".", 1)
         current = getattr(getattr(self._project_settings, sec_name), field_name)
         try:
@@ -1010,9 +1019,11 @@ class StudioController:
             msg = f"{key}: {exc}"
             self._setting_errors[key] = msg
             self.window.settings_status = msg
-        self._filter_settings(
-            str(self.window.active_settings_section), str(self.window.settings_filter)
-        )
+        # Skip full model rebuild while typing so the active LineEdit keeps focus & cursor.
+        if refresh_rows:
+            self._filter_settings(
+                str(self.window.active_settings_section), str(self.window.settings_filter)
+            )
 
     def _save_all_settings(self) -> None:
         if not self._edited_settings:
@@ -1779,8 +1790,9 @@ class StudioController:
         review_cut(project, str(cut_id), accepted=bool(accepted))
         self._load_review_cuts(self.source / "_studio")
 
-    def _preview_cut_audio(self, cut_id: str) -> None:
-        from studio.core.preview import render_preview
+    def _preview_cut_audio(self, cut_id: str, *, applied: bool = False) -> None:
+        from studio.core.preview import audio_sources, preview_ranges, render_preview
+        from studio.core.transcript import Transcript
 
         if self.source is None:
             return
@@ -1794,12 +1806,30 @@ class StudioController:
         if cut is None:
             return
         start, end = float(cut["start"]), float(cut["end"])
-        ranges = [(max(0.0, start - 1.5), start), (end, end + 1.5)]
-        ranges = [(a, b) for a, b in ranges if b > a] or [(start, end)]
+        project = Project.load(project_path)
+        duration = end + 1.5
+        tl_path = project.transcripts.get("timeline")
+        if tl_path is not None and tl_path.is_file():
+            try:
+                duration = max(end, float(Transcript.load(tl_path).duration))
+            except (OSError, ValueError):
+                pass
+        else:
+            sources = audio_sources(project)
+            ends = [
+                s.placement.offset_s + s.placement.duration_s * s.placement.k
+                for s in sources
+                if s.placement is not None
+            ]
+            if ends:
+                duration = max(end, max(ends))
+        ranges = preview_ranges(start, end, context_s=1.5, applied=applied, duration=duration)
+        if not ranges:
+            ranges = [(start, end)]
         out_dir = studio_dir / "preview"
         out_dir.mkdir(parents=True, exist_ok=True)
-        out_wav = out_dir / f"cut-{cut_id}.wav"
-        project = Project.load(project_path)
+        suffix = "after" if applied else "before"
+        out_wav = out_dir / f"cut-{cut_id}-{suffix}.wav"
         wav_path, _kind = render_preview(project, ranges, out_wav)
         self._open_path_cross_platform(wav_path)
 
@@ -1836,9 +1866,30 @@ class StudioController:
             )
             for t in project.recorder_tracks
         ]
+        from studio.core.recorder_tracks import project_speakers
+
+        known_speakers: list[str] = list(project_speakers(project))
+        known_speakers.extend(str(sp) for sp in project.speaker_cameras)
+        diar_path = studio_dir / "stages" / "speakers" / "diarization.json"
+        if diar_path.is_file():
+            try:
+                raw_diar = json.loads(diar_path.read_text(encoding="utf-8"))
+                turns = (
+                    raw_diar
+                    if isinstance(raw_diar, list)
+                    else raw_diar.get("turns") or raw_diar.get("segments") or []
+                )
+                for turn in turns:
+                    if isinstance(turn, dict) and turn.get("speaker"):
+                        known_speakers.append(str(turn["speaker"]))
+            except (OSError, ValueError):
+                pass
+        unique_speakers = sorted({sp for sp in known_speakers if sp.strip()})
         cam_rows = [
-            self.ui.SpeakerCamRow(speaker=str(sp), camera=str(cam))
-            for sp, cam in sorted(project.speaker_cameras.items())
+            self.ui.SpeakerCamRow(
+                speaker=sp, camera=str(project.speaker_cameras.get(sp, ""))
+            )
+            for sp in unique_speakers
         ]
         self.window.recorder_tracks = slint.ListModel(track_rows)
         self.window.speaker_cameras = slint.ListModel(cam_rows)
@@ -1906,7 +1957,17 @@ class StudioController:
             return
         try:
             data = json.loads(tuning_path.read_text(encoding="utf-8"))
-            self.window.tuning_summary = json.dumps(data, ensure_ascii=False, indent=2)
+            recs = (
+                data.get("recommendations")
+                or data.get("settings")
+                or data.get("recommended")
+                or {}
+            )
+            self.window.tuning_summary = (
+                json.dumps(recs, ensure_ascii=False, indent=2)
+                if recs
+                else json.dumps(data, ensure_ascii=False, indent=2)
+            )
             self.window.has_tuning_result = True
         except (OSError, ValueError):
             self.window.has_tuning_result = False
@@ -1919,7 +1980,12 @@ class StudioController:
         if not tuning_path.is_file():
             return
         data = json.loads(tuning_path.read_text(encoding="utf-8"))
-        overlay = data.get("settings") or data.get("recommended") or {}
+        overlay = (
+            data.get("recommendations")
+            or data.get("settings")
+            or data.get("recommended")
+            or {}
+        )
         if isinstance(overlay, dict) and overlay:
             save_settings(studio_dir, overlay)
             self._load_project_settings(studio_dir)

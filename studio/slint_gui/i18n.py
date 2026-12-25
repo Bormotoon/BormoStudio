@@ -148,10 +148,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "voice_denoise": "Шумоподавление (Mel-Roformer)",
         "voice_dereverb": "Шум + эхо (Mel-Roformer)",
         "voice_resemble": "Resemble Enhance",
-        "voice_sgmse_denoise": "SGMSE+ Denoise",
-        "voice_sgmse_dereverb": "SGMSE+ De-reverb",
-        "voice_reuse": "RE-USE (NVIDIA)",
-        "voice_hint_sep": "Для Mel-Roformer нужен модуль .sep-venv; для Resemble — пакет resemble-enhance в .sep-venv. SGMSE+ и RE-USE пока недоступны в этой сборке.",
+        "voice_hint_sep": (
+            "Для Mel-Roformer нужен модуль separator; "
+            "для Resemble — пакет resemble-enhance в том же окружении."
+        ),
         "tl_badge": "ПРЕДВАРИТЕЛЬНАЯ РАССТАНОВКА",
         "tl_title": "Найденные материалы на таймлайне",
         "tl_sub": "Разложено по именам файлов и метаданным (дата/время создания). Это не эталон синхронизации — можно двигать клипы вручную, чтобы подсказать порядок.",
@@ -251,7 +251,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "mod_separator_desc": "Mel-Roformer шумоподавление, де-реверберация, эмбиент и Resemble Enhance.",
         "roughcut_review_title": "Ревью чернового монтажа",
         "roughcut_review_empty": "Вырезок пока нет. Запустите мультикам-обработку с черновым монтажом.",
-        "btn_preview_cut": "▶ До / После",
+        "btn_preview_cut": "▶ До",
+        "btn_preview_cut_after": "▶ После",
         "btn_proxy_preview": "Прокси-превью",
         "tracks_title": "Дорожки рекордера",
         "tracks_empty": "Дорожки рекордера не найдены.",
@@ -353,10 +354,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "voice_denoise": "Denoise (Mel-Roformer)",
         "voice_dereverb": "Denoise + De-reverb (Mel-Roformer)",
         "voice_resemble": "Resemble Enhance",
-        "voice_sgmse_denoise": "SGMSE+ Denoise",
-        "voice_sgmse_dereverb": "SGMSE+ De-reverb",
-        "voice_reuse": "RE-USE (NVIDIA)",
-        "voice_hint_sep": "Mel-Roformer needs the .sep-venv environment; Resemble needs resemble-enhance in .sep-venv. SGMSE+ and RE-USE are not yet wired up in this build.",
+        "voice_hint_sep": (
+            "Mel-Roformer needs the separator module; "
+            "Resemble needs resemble-enhance in the same environment."
+        ),
         "tl_badge": "PRELIMINARY LAYOUT",
         "tl_title": "Detected material on timeline",
         "tl_sub": "Placed by filenames and metadata (creation date/time). Not a sync ground truth — move clips manually to hint their order.",
@@ -456,7 +457,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "mod_separator_desc": "Mel-Roformer denoise, de-reverb, room ambience, and Resemble Enhance.",
         "roughcut_review_title": "Rough-Cut Review",
         "roughcut_review_empty": "No cuts yet. Run multicam processing with rough cut enabled.",
-        "btn_preview_cut": "▶ Before / After",
+        "btn_preview_cut": "▶ Before",
+        "btn_preview_cut_after": "▶ After",
         "btn_proxy_preview": "Proxy Preview",
         "tracks_title": "Recorder Tracks",
         "tracks_empty": "No recorder tracks found.",

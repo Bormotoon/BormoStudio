@@ -389,13 +389,20 @@
       if (!path) return '';
       const esc = path.replace(/"/g, '\\"');
       if (/^(https?:|data:|file:|\/)/i.test(path)) return `url("${esc}")`;
-      // Known depth first (so the normal case costs no 404), the rest as a
-      // self-healing fallback if these files ever get moved.
+      // BormoStudio packages fonts under studio/resources/fonts/, which is
+      // ../fonts/<file> relative to studio/resources/subtitle_editor/subtitles.html.
+      const urls = [];
+      const fontMatch = path.match(/^(?:assets\/)?fonts\/(.+)$/i);
+      if (fontMatch) {
+        const nameEsc = fontMatch[1].replace(/"/g, '\\"');
+        urls.push(`../fonts/${nameEsc}`);
+      }
       const prefixes = [repoRootPrefix(), '../', '../../', ''];
+      for (const p of prefixes) urls.push(`${p}${esc}`);
       const seen = new Set();
-      return prefixes
-        .filter(p => !seen.has(p) && seen.add(p))
-        .map(p => `url("${p}${esc}")`)
+      return urls
+        .filter(u => !seen.has(u) && seen.add(u))
+        .map(u => `url("${u}")`)
         .join(', ');
     }
 

@@ -105,3 +105,13 @@ def test_subtitle_editor_is_standalone_and_clean() -> None:
     defined_tokens = set(re.findall(r"(--md-[a-z0-9-]+)\s*:", css))
     missing = used_tokens - defined_tokens
     assert not missing, f"undefined CSS tokens in subtitle_editor: {sorted(missing)}"
+
+    # Every fontPath declared in subtitle-presets.js must exist in studio/resources/fonts/
+    # and editor.js must map assets/fonts/ -> ../fonts/ relative to subtitles.html.
+    assert "../fonts/" in js and "fonts\\/" in js
+    fonts_dir = ROOT / "studio" / "resources" / "fonts"
+    font_paths = set(re.findall(r'"fontPath"\s*:\s*"([^"]+)"', presets))
+    assert font_paths, "subtitle-presets.js must declare fontPath entries"
+    for fp in sorted(font_paths):
+        font_name = Path(fp).name
+        assert (fonts_dir / font_name).is_file(), f"missing packaged font {font_name} for {fp}"

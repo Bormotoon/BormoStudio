@@ -252,6 +252,7 @@ export component StudioWindow inherits Window {
     callback update-setting-bool(string, bool);
     callback update-setting-choice(string, string);
     callback update-setting-text(string, string);
+    callback update-setting-text-live(string, string);
     callback save-all-settings();
     callback reset-all-settings();
     pure callback pack-drag-clip(string) -> data-transfer;
@@ -262,6 +263,7 @@ export component StudioWindow inherits Window {
     callback preview-reset-order();
     callback toggle-cut-accepted(string, bool);
     callback preview-cut-audio(string);
+    callback preview-cut-after-audio(string);
     callback build-proxy-preview();
     callback update-track(string, string, string, bool);
     callback update-speaker-camera(string, string);
@@ -1663,6 +1665,11 @@ export component StudioWindow inherits Window {
                                             variant: "chip";
                                             clicked => { root.preview-cut-audio(cut.cut-id); }
                                         }
+                                        StudioButton {
+                                            text: I18n.btn-preview-cut-after;
+                                            variant: "chip";
+                                            clicked => { root.preview-cut-after-audio(cut.cut-id); }
+                                        }
                                         StudioSwitch {
                                             label: "";
                                             checked: cut.accepted;
@@ -1704,6 +1711,11 @@ export component StudioWindow inherits Window {
                                         text: trk.speaker;
                                         placeholder-text: I18n.tracks-speaker-placeholder;
                                         accepted(txt) => { root.update-track(trk.asset-id, trk.channels-label, txt, trk.enabled); }
+                                        changed has-focus => {
+                                            if (!self.has-focus && self.text != trk.speaker) {
+                                                root.update-track(trk.asset-id, trk.channels-label, self.text, trk.enabled);
+                                            }
+                                        }
                                     }
                                     StudioSwitch {
                                         label: "";
@@ -1726,6 +1738,11 @@ export component StudioWindow inherits Window {
                                         text: sc.camera;
                                         placeholder-text: I18n.cameras-cam-placeholder;
                                         accepted(txt) => { root.update-speaker-camera(sc.speaker, txt); }
+                                        changed has-focus => {
+                                            if (!self.has-focus && self.text != sc.camera) {
+                                                root.update-speaker-camera(sc.speaker, self.text);
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -2049,14 +2066,20 @@ export component StudioWindow inherits Window {
                                         Text { text: row.label; font-size: Theme.font-body; font-weight: 600; color: Theme.text-primary; }
                                         Text { text: row.key; font-size: Theme.font-xs; color: Theme.primary; }
                                     }
-                                    HorizontalLayout {
-                                        spacing: 6px * Theme.scale;
-                                        for opt in row.choices: OptionChip {
-                                            text: opt == "" ? "auto/empty" : opt;
-                                            selected: row.text-val == opt;
-                                            clicked => { root.update-setting-choice(row.key, opt); }
+                                    ScrollView {
+                                        height: 42px * Theme.scale;
+                                        horizontal-scrollbar-policy: as-needed;
+                                        vertical-scrollbar-policy: always-off;
+                                        HorizontalLayout {
+                                            padding-bottom: 4px;
+                                            spacing: 6px * Theme.scale;
+                                            alignment: start;
+                                            for opt in row.choices: OptionChip {
+                                                text: opt == "" ? "auto/empty" : opt;
+                                                selected: row.text-val == opt;
+                                                clicked => { root.update-setting-choice(row.key, opt); }
+                                            }
                                         }
-                                        Rectangle { horizontal-stretch: 1; }
                                     }
                                 }
 
@@ -2076,7 +2099,13 @@ export component StudioWindow inherits Window {
                                     LineEdit {
                                         width: 240px * Theme.scale;
                                         text: row.text-val;
-                                        edited(v) => { root.update-setting-text(row.key, v); }
+                                        edited(v) => { root.update-setting-text-live(row.key, v); }
+                                        accepted(v) => { root.update-setting-text(row.key, v); }
+                                        changed has-focus => {
+                                            if (!self.has-focus && self.text != row.text-val) {
+                                                root.update-setting-text(row.key, self.text);
+                                            }
+                                        }
                                     }
                                 }
 

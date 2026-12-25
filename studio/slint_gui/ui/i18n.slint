@@ -93,10 +93,7 @@ export global I18n {
     in-out property <string> voice-denoise: "Шумоподавление (Mel-Roformer)";
     in-out property <string> voice-dereverb: "Шум + эхо (Mel-Roformer)";
     in-out property <string> voice-resemble: "Resemble Enhance";
-    in-out property <string> voice-sgmse-denoise: "SGMSE+ Denoise";
-    in-out property <string> voice-sgmse-dereverb: "SGMSE+ De-reverb";
-    in-out property <string> voice-reuse: "RE-USE (NVIDIA)";
-    in-out property <string> voice-hint-sep: "Для Mel-Roformer нужен модуль .sep-venv; для Resemble — пакет resemble-enhance в .sep-venv. SGMSE+ и RE-USE пока недоступны в этой сборке.";
+    in-out property <string> voice-hint-sep: "Для Mel-Roformer нужен модуль separator; для Resemble — пакет resemble-enhance в том же окружении.";
     in-out property <string> tl-badge: "ПРЕДВАРИТЕЛЬНАЯ РАССТАНОВКА";
     in-out property <string> tl-title: "Найденные материалы на таймлайне";
     in-out property <string> tl-sub: "Разложено по именам файлов и метаданным (дата/время создания). Это не эталон синхронизации — можно двигать клипы вручную, чтобы подсказать порядок.";
@@ -199,7 +196,8 @@ export global I18n {
 
     in-out property <string> roughcut-review-title: "Ревью чернового монтажа";
     in-out property <string> roughcut-review-empty: "Вырезок пока нет. Запустите мультикам-обработку с черновым монтажом.";
-    in-out property <string> btn-preview-cut: "▶ До / После";
+    in-out property <string> btn-preview-cut: "▶ До";
+    in-out property <string> btn-preview-cut-after: "▶ После";
     in-out property <string> btn-proxy-preview: "Прокси-превью";
     in-out property <string> tracks-title: "Дорожки рекордера";
     in-out property <string> tracks-empty: "Дорожки рекордера не найдены.";
