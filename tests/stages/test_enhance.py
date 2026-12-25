@@ -165,6 +165,8 @@ def _fake_resemble(monkeypatch, tmp_path: Path, produce: bool = True):
         stderr = ""
 
     def fake_run(cmd, **kw):
+        if cmd and "nvidia-smi" in str(cmd[0]):
+            return _Proc()
         seen.append(cmd)
         in_dir, out_dir = Path(cmd[2]), Path(cmd[3])  # python runner in_dir out_dir
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -229,6 +231,8 @@ def test_resemble_staging_links_actually_open(tmp_path: Path, monkeypatch) -> No
         stderr = ""
 
     def fake_run(cmd, **kw):
+        if cmd and "nvidia-smi" in str(cmd[0]):
+            return _Proc()
         in_dir, out_dir = Path(cmd[2]), Path(cmd[3])
         out_dir.mkdir(parents=True, exist_ok=True)
         for staged in sorted(in_dir.glob("*.wav")):
@@ -284,6 +288,8 @@ def test_resemble_batch_passes_gpu_device_env(tmp_path: Path, monkeypatch) -> No
         stderr = ""
 
     def fake_run(cmd, **kw):
+        if cmd and "nvidia-smi" in str(cmd[0]):
+            return _Proc()
         captured_env.append(kw.get("env"))
         in_dir, out_dir = Path(cmd[2]), Path(cmd[3])
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -307,7 +313,7 @@ def test_resemble_runner_streams_chunks_and_crossfades(tmp_path: Path) -> None:
     import subprocess
     import sys
 
-    assert "CHUNK_S = 15.0" in enhance._RESEMBLE_RUNNER
+    assert "CHUNK_S = float(sys.argv[7])" in enhance._RESEMBLE_RUNNER
     assert "torch.inference_mode()" in enhance._RESEMBLE_RUNNER
 
     repo_root = Path(__file__).resolve().parents[2]
@@ -405,3 +411,96 @@ def test_resemble_runner_streams_chunks_and_crossfades(tmp_path: Path) -> None:
         check=False,
     )
     assert check_wav.returncode == 0, check_wav.stderr
+
+
+def test_resemble_runner_retries_on_cuda_oom(tmp_path: Path) -> None:
+    """When enhance() raises CUDA OOM on a 15s chunk, runner halves chunk_s and succeeds."""
+    import importlib.util
+    import subprocess
+    import sys
+
+    repo_root = Path(__file__).resolve().parents[2]
+    py = (
+        Path(sys.executable)
+        if importlib.util.find_spec("soundfile") is not None
+        else enhance.separation.separator_python(repo_root)
+    )
+    if py is None:
+        pytest.skip("Neither current venv nor .sep-venv provides soundfile")
+
+    stubs = tmp_path / "stubs"
+    (stubs / "resemble_enhance" / "enhancer").mkdir(parents=True)
+    (stubs / "resemble_enhance" / "__init__.py").write_text("")
+    (stubs / "resemble_enhance" / "enhancer" / "__init__.py").write_text("")
+    (stubs / "resemble_enhance" / "enhancer" / "download.py").write_text(
+        f"from pathlib import Path\nREPO_DIR = Path({str(tmp_path)!r})\n"
+    )
+    (stubs / "resemble_enhance" / "enhancer" / "inference.py").write_text(
+        "def enhance(dwav, sr, device, nfe, solver, lambd, tau, run_dir=None):\n"
+        "    if len(dwav.numpy()) > 1000:\n"
+        "        raise RuntimeError('CUDA out of memory')\n"
+        "    return dwav, sr\n"
+    )
+    (stubs / "torch.py").write_text(
+        "import contextlib\n"
+        "class _Cuda:\n"
+        "    @staticmethod\n"
+        "    def is_available(): return False\n"
+        "    @staticmethod\n"
+        "    def empty_cache(): pass\n"
+        "cuda = _Cuda()\n"
+        "class _Tensor:\n"
+        "    def __init__(self, arr): self._arr = arr\n"
+        "    def detach(self): return self\n"
+        "    def cpu(self): return self\n"
+        "    def numpy(self): return self._arr\n"
+        "def from_numpy(arr): return _Tensor(arr)\n"
+        "@contextlib.contextmanager\n"
+        "def inference_mode(): yield\n"
+    )
+
+    in_dir = tmp_path / "in"
+    out_dir = tmp_path / "out"
+    in_dir.mkdir()
+    sr = 100
+    total_samples = 20 * sr  # 20s -> first 15s chunk (1500) OOMs, halves to 7.5s (750) -> OK!
+    mk_wav = subprocess.run(
+        [
+            str(py),
+            "-c",
+            (
+                "import numpy as np, soundfile as sf, sys; "
+                f"sf.write(sys.argv[1], np.full(({total_samples}, 1), 0.25, dtype='float32'), "
+                f"{sr}, subtype='FLOAT')"
+            ),
+            str(in_dir / "0000_oom.wav"),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert mk_wav.returncode == 0, mk_wav.stderr
+
+    runner_script = tmp_path / "_resemble_runner.py"
+    runner_script.write_text(enhance._RESEMBLE_RUNNER)
+
+    res = subprocess.run(
+        [
+            str(py),
+            str(runner_script),
+            str(in_dir),
+            str(out_dir),
+            "64",
+            "midpoint",
+            "1.0",
+            "0.5",
+            "15.0",
+        ],
+        env={"PYTHONPATH": str(stubs), "PATH": ""},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res.returncode == 0, res.stderr
+    assert "CUDA OOM, retrying with chunk=7.5s" in res.stderr
+    assert (out_dir / "0000_oom.wav").exists()

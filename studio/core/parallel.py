@@ -1,15 +1,31 @@
-"""How many CPU processes heavy CPU-bound steps may use."""
+"""Memory- and CPU-aware worker counts for parallel pipeline stages."""
 
 from __future__ import annotations
 
-import os
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from studio.core.budget import ResourceBudget
 
 
-def cpu_workers(settings: dict[str, Any]) -> int:
-    """``compute.cpu_workers``, or 75% of host CPU cores when it is 0 (auto)."""
+def cpu_workers(
+    settings: dict[str, Any],
+    *,
+    kind: str = "default",
+    budget: ResourceBudget | None = None,
+) -> int:
+    """Return ``compute.cpu_workers`` when explicitly set, or a RAM-safe auto count.
+
+    ``kind`` selects the per-worker RAM and I/O concurrency profile from
+    ``studio.core.budget.TASK_MEMORY_PROFILES`` (e.g. ``"probe"``,
+    ``"audio_decode"``, ``"ffmpeg_render"``, ``"default"``).
+    """
     compute = settings.get("compute", {}) if isinstance(settings, dict) else {}
     value = compute.get("cpu_workers", 0) if isinstance(compute, dict) else 0
     if isinstance(value, int) and not isinstance(value, bool) and value > 0:
         return value
-    return max(1, ((os.cpu_count() or 2) * 3) // 4)
+    if budget is None:
+        from studio.core.budget import current_budget
+
+        budget = current_budget()
+    return budget.workers_for(kind)

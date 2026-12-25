@@ -104,18 +104,18 @@ def _systemd_user_scope_available() -> bool:
 def cpu_quota_command(
     cmd: Sequence[str],
     *,
-    fraction: float = 0.50,
-    memory_high: str = "10G",
-    memory_max: str = "12G",
+    fraction: float | None = None,
+    memory_high: str | None = None,
+    memory_max: str | None = None,
     memory_swap_max: str = "0",
     unit_name: str | None = None,
 ) -> list[str]:
     """Wrap ``cmd`` in a Linux user systemd scope capping CPU, I/O weight, and RAM.
 
-    ``CPUWeight=20`` and ``IOWeight=20`` keep interactive desktop apps responsive
-    even while workers run. ``MemoryHigh`` throttles early, while ``MemoryMax``
-    with ``MemorySwapMax=0`` ensures a runaway worker is OOM-killed inside its
-    scope instead of pushing the desktop into swap thrashing.
+    When ``memory_high``, ``memory_max``, or ``fraction`` are omitted, they are
+    computed dynamically from ``studio.core.budget.current_budget()`` based on
+    the host's actual total and available RAM so the same binary adapts safely
+    from an 8 GiB laptop to a 128 GiB workstation.
     """
     args = list(cmd)
     if not _systemd_user_scope_available():
@@ -123,6 +123,16 @@ def cpu_quota_command(
     systemd_run = shutil.which("systemd-run")
     if not systemd_run:
         return args
+    if memory_high is None or memory_max is None or fraction is None:
+        from studio.core.budget import current_budget
+
+        budget = current_budget()
+        if memory_high is None:
+            memory_high = budget.memory_high_arg
+        if memory_max is None:
+            memory_max = budget.memory_max_arg
+        if fraction is None:
+            fraction = budget.cpu_quota_fraction
     cores = os.cpu_count() or 2
     quota_pct = max(100, int(round(cores * 100 * max(0.25, min(0.75, fraction)))))
     prefix = [
@@ -169,11 +179,30 @@ def stop_systemd_scope(unit_name: str | None, *, timeout: float = 5.0) -> None:
         )
 
 
-def gpu_device_env(base_env: dict[str, str] | None = None) -> dict[str, str]:
-    """Return env pinned to GPU 0 (PCI_BUS_ID order) with bundled NVIDIA CUDA libs."""
+def gpu_device_env(
+    base_env: dict[str, str] | None = None,
+    *,
+    gpu_index: int | None = None,
+) -> dict[str, str]:
+    """Return env pinned to the best available GPU (PCI_BUS_ID order) with NVIDIA CUDA libs.
+
+    If ``CUDA_VISIBLE_DEVICES`` is already set in ``base_env`` (or ``os.environ``),
+    it is preserved. Otherwise ``gpu_index`` (if given) or the GPU with the most
+    free VRAM reported by ``studio.core.hardware`` is selected automatically.
+    """
     env = dict(os.environ if base_env is None else base_env)
     env.setdefault("CUDA_DEVICE_ORDER", "PCI_BUS_ID")
-    env.setdefault("CUDA_VISIBLE_DEVICES", "0")
+    if gpu_index is not None:
+        env["CUDA_VISIBLE_DEVICES"] = str(gpu_index)
+    elif "CUDA_VISIBLE_DEVICES" not in env:
+        selected = "0"
+        with contextlib.suppress(Exception):
+            from studio.core.hardware import probe_machine, select_best_gpu
+
+            best = select_best_gpu(probe_machine(), env=env)
+            if best is not None and best.vendor == "nvidia":
+                selected = str(best.index)
+        env["CUDA_VISIBLE_DEVICES"] = selected
     if sys.platform.startswith("linux"):
         extra_dirs: list[str] = []
         for root in sys.path:

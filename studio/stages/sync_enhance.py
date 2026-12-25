@@ -29,6 +29,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from studio.core.budget import current_budget
 from studio.core.proc import gpu_device_env, run_logged
 from studio.stages import sync_separation as separation
 from studio.stages.sync_media import pcm_codec_for, probe
@@ -87,6 +88,9 @@ from resemble_enhance.enhancer.inference import enhance
 
 in_dir, out_dir = Path(sys.argv[1]), Path(sys.argv[2])
 nfe, solver, lambd, tau = int(sys.argv[3]), sys.argv[4], float(sys.argv[5]), float(sys.argv[6])
+CHUNK_S = float(sys.argv[7]) if len(sys.argv) > 7 else 15.0
+MIN_CHUNK_S = 4.0
+OVERLAP_S = 1.0
 
 # Prefer the weights already on disk. resemble_enhance's own download() runs a
 # `git pull` on every call and raises if it fails, which would make an offline
@@ -95,20 +99,21 @@ run_dir = _download.REPO_DIR / "enhancer_stage2"
 if not (run_dir / "ds" / "G" / "default" / "mp_rank_00_model_states.pt").exists():
     run_dir = None
 
-# Stream each file in small overlapping CHUNKS directly from/to disk.
-# 15 s keeps diffusion peak VRAM around ~2-4 GiB (60 s blew past 12-16 GiB and
-# spilled into host RAM/swap), and streaming read+write bounds host RAM to a
-# single chunk plus the 1 s crossfade tail regardless of clip length.
-CHUNK_S = 15.0
-OVERLAP_S = 1.0
-
 device = "cuda" if torch.cuda.is_available() else "cpu"
 
 
+def _is_cuda_oom(exc):
+    oom_cls = getattr(getattr(torch, "cuda", None), "OutOfMemoryError", None)
+    if oom_cls is not None and isinstance(exc, oom_cls):
+        return True
+    return "out of memory" in str(exc).lower()
+
+
 def enhance_file(src_path, dst_path):
-    """Stream a WAV file through Resemble Enhance with bounded VRAM and RAM."""
+    """Stream a WAV file through Resemble Enhance with bounded VRAM, RAM, and OOM retry."""
     tmp_dst = dst_path.with_name(dst_path.name + ".tmp")
     out_fh = None
+    cur_chunk_s = max(MIN_CHUNK_S, float(CHUNK_S))
     try:
         with sf.SoundFile(str(src_path), "r") as in_fh:
             sr = int(in_fh.samplerate)
@@ -116,15 +121,15 @@ def enhance_file(src_path, dst_path):
             if total_frames <= 0:
                 raise RuntimeError("Empty audio file")
 
-            chunk_n = max(1, int(CHUNK_S * sr))
-            overlap_n = max(1, int(OVERLAP_S * sr))
-            if overlap_n >= chunk_n:
-                overlap_n = max(1, chunk_n // 4)
-
             prev_tail = None
             fade_n = 1
             pos = 0
             while pos < total_frames:
+                chunk_n = max(1, int(cur_chunk_s * sr))
+                overlap_n = max(1, int(OVERLAP_S * sr))
+                if overlap_n >= chunk_n:
+                    overlap_n = max(1, chunk_n // 4)
+
                 in_fh.seek(pos)
                 to_read = min(chunk_n, total_frames - pos)
                 block = in_fh.read(to_read, dtype="float32", always_2d=True)
@@ -133,17 +138,32 @@ def enhance_file(src_path, dst_path):
                 mono = block.mean(axis=1).astype("float32", copy=False)
                 del block
 
-                with torch.inference_mode():
-                    hwav, out_sr = enhance(
-                        dwav=torch.from_numpy(mono),
-                        sr=sr,
-                        device=device,
-                        nfe=nfe,
-                        solver=solver,
-                        lambd=lambd,
-                        tau=tau,
-                        run_dir=run_dir,
-                    )
+                try:
+                    with torch.inference_mode():
+                        hwav, out_sr = enhance(
+                            dwav=torch.from_numpy(mono),
+                            sr=sr,
+                            device=device,
+                            nfe=nfe,
+                            solver=solver,
+                            lambd=lambd,
+                            tau=tau,
+                            run_dir=run_dir,
+                        )
+                except RuntimeError as exc:
+                    del mono
+                    if device == "cuda":
+                        torch.cuda.empty_cache()
+                    if _is_cuda_oom(exc) and cur_chunk_s > MIN_CHUNK_S:
+                        cur_chunk_s = max(MIN_CHUNK_S, cur_chunk_s / 2.0)
+                        print(
+                            f"WARN {src_path.name}: CUDA OOM, retrying "
+                            f"with chunk={cur_chunk_s:.1f}s",
+                            file=sys.stderr,
+                            flush=True,
+                        )
+                        continue
+                    raise
                 piece = hwav.detach().cpu().numpy().astype("float32", copy=False)
                 del hwav, mono
                 if device == "cuda":
@@ -401,6 +421,13 @@ def _resemble_batch(paths: list[Path], out_dir: Path, repo_root: Path) -> dict[P
             total_s += probe(src).duration
     timeout = max(1800, int(total_s * 20))
 
+    budget = current_budget()
+    chunk_s = budget.resemble_chunk_s
+    gpu_idx = (
+        budget.selected_gpu.index
+        if budget.selected_gpu is not None and budget.selected_gpu.vendor == "nvidia"
+        else None
+    )
     cmd = [
         str(python),
         str(runner),
@@ -410,11 +437,13 @@ def _resemble_batch(paths: list[Path], out_dir: Path, repo_root: Path) -> dict[P
         _RESEMBLE_SOLVER,
         str(_RESEMBLE_LAMBD),
         str(_RESEMBLE_TAU),
+        f"{chunk_s:.1f}",
     ]
     logger.info(
-        "Voice enhancement (resemble) on %d file(s), %.0f s of audio, timeout %d s",
+        "Voice enhancement (resemble) on %d file(s), %.0f s of audio, chunk %.1f s, timeout %d s",
         len(paths),
         total_s,
+        chunk_s,
         timeout,
     )
     try:
@@ -425,7 +454,7 @@ def _resemble_batch(paths: list[Path], out_dir: Path, repo_root: Path) -> dict[P
             cmd,
             timeout=timeout,
             log_dir=work_root,
-            env=gpu_device_env(),
+            env=gpu_device_env(gpu_index=gpu_idx),
         )
     except subprocess.TimeoutExpired as e:
         # Normalised to RuntimeError so the pipeline's optional-stage fallback
