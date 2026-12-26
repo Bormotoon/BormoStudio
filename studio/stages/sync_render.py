@@ -802,12 +802,14 @@ def mix_clips_on_timeline(
         "aformat=sample_fmts=fltp,"
         "alimiter=level_in=1:level_out=1:limit=1.0:attack=5:release=50:"
         "level=disabled:latency=1,"
-        f"apad,atrim=0:{total_duration:.6f},asetpts=PTS-STARTPTS[out]"
+        f"apad=whole_dur={total_duration + 0.1:.6f},"
+        f"atrim=0:{total_duration:.6f},asetpts=PTS-STARTPTS[out]"
     )
     filter_complex = ";".join(filter_parts)
 
     cmd = [
         "ffmpeg",
+        "-nostdin",
         "-y",
         *inputs,
         "-filter_complex",
@@ -824,10 +826,14 @@ def mix_clips_on_timeline(
         str(output_path),
     ]
     logger.info("Mixing %d clip(s) onto master timeline -> %s", len(clips), output_path)
-    result = subprocess.run(cmd, capture_output=True, text=True, timeout=1800)
+    result = subprocess.run(
+        cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=1800
+    )
     if result.returncode != 0 and ":resampler=soxr" in filter_complex:
         cmd[cmd.index("-filter_complex") + 1] = filter_complex.replace(":resampler=soxr", "")
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=1800)
+        result = subprocess.run(
+            cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=1800
+        )
     if result.returncode != 0:
         raise RuntimeError(f"ffmpeg master-timeline mix failed: {result.stderr[-800:]}")
     return output_path
