@@ -63,16 +63,21 @@ def make_llm_translator(
         if not batch:
             return []
         try:
-            from studio.llm.providers import role_provider
+            from studio.llm.roles import role_provider
 
-            provider = role_provider(settings, "text", work_dir=work_dir)
+            provider = role_provider(
+                settings,
+                "text",
+                "text",
+                (work_dir / "cache" / "llm") if work_dir is not None else None,
+            )
             prompt = (
                 f"Translate each subtitle cue into {target_language}. "
                 "Keep timing ids unchanged and preserve concise spoken style. "
                 "Return JSON matching the schema.\n"
                 f"Input: {json.dumps(batch, ensure_ascii=False)}"
             )
-            result = provider.complete(prompt, schema=TRANSLATE_CUES_SCHEMA)
+            result = provider.complete(prompt, schemas=(TRANSLATE_CUES_SCHEMA,))
             if isinstance(result, str):
                 data = json.loads(result)
             elif isinstance(result, dict):

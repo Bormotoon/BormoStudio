@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import tempfile
 import urllib.error
@@ -171,7 +172,8 @@ def fetch_stock_broll_clips(
                 continue
             dl_url = ""
             if provider == "pexels":
-                files = hit.get("video_files") if isinstance(hit.get("video_files"), list) else []
+                raw_files = hit.get("video_files")
+                files = raw_files if isinstance(raw_files, list) else []
                 mp4s = [
                     f for f in files
                     if isinstance(f, dict) and str(f.get("file_type", "")).startswith("video/mp4")
@@ -181,7 +183,8 @@ def fetch_stock_broll_clips(
                     mp4s.sort(key=lambda f: int(f.get("width") or 0))
                     dl_url = str(mp4s[0]["link"])
             else:
-                vids = hit.get("videos") if isinstance(hit.get("videos"), dict) else {}
+                raw_vids = hit.get("videos")
+                vids = raw_vids if isinstance(raw_vids, dict) else {}
                 for tier in ("medium", "small", "tiny"):
                     info = vids.get(tier)
                     if isinstance(info, dict) and info.get("url"):
@@ -200,7 +203,7 @@ def fetch_stock_broll_clips(
                 except (urllib.error.URLError, TimeoutError, OSError):
                     continue
             seen_ids.add(hit_id)
-            downloaded.append(BrollAsset(path=dest, tags=tuple(words[:3])))
+            downloaded.append(BrollAsset(path=dest, tags_text=" ".join(words[:3])))
     return downloaded
 
 

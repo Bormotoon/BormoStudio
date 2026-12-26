@@ -23,13 +23,17 @@ def test_t01_from_ass_file_with_default_settings_keeps_positive_fontsize(tmp_pat
         "BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
         "Style: Default,Arial,84,&H00FFFFFF,&H0000FFFF,&H00000000,&H64000000,"
         "-1,0,0,0,100,100,0,0,1,4,0,2,40,40,120,1\n\n"
-        "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
+        "[Events]\nFormat: Layer, Start, End, Style, Name, "
+        "MarginL, MarginR, MarginV, Effect, Text\n",
         encoding="utf-8",
     )
     reels = Settings().to_dict()["reels"]
     reels["caption_font_size"] = 0
 
-    words = [TimedWord(text="Привет", start=0.0, end=0.5), TimedWord(text="мир", start=0.5, end=1.0)]
+    words = [
+        TimedWord(text="Привет", start=0.0, end=0.5),
+        TimedWord(text="мир", start=0.5, end=1.0),
+    ]
     opts_916 = CaptionOptions.from_ass_file(ass_path, reels, play_res=(1080, 1920))
     assert opts_916.font_size > 0
     ass_916 = to_styled_ass(build_cues(words, opts_916), opts_916)

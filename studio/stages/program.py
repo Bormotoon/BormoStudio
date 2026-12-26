@@ -19,6 +19,7 @@ from studio.core.branding import (
     burn_ass_overlay,
     compute_punch_in_scales,
     concat_intro_outro,
+    escape_ffmpeg_filter_path,
     extract_lower_thirds,
     punch_in_crop_filter,
     resolve_optional_path,
@@ -59,8 +60,6 @@ class ProgramStage:
         return Decision.run() if enabled else Decision.skip("program render is disabled")
 
     def fingerprint(self, project: Project, settings: dict[str, Any]) -> str:
-        from studio.core.branding import resolve_optional_path
-
         edit_path = _edit_path(project)
         edit = edit_path.read_text(encoding="utf-8") if edit_path.is_file() else ""
         conf = settings.get("program", {})
@@ -181,7 +180,10 @@ class ProgramStage:
                         "-i", str(bumper_src),
                     ]
                     if b_info.audio_codec:
-                        b_cmd.extend(["-vf", vf, "-af", "aresample=48000,aformat=channel_layouts=stereo"])
+                        b_cmd.extend([
+                            "-vf", vf,
+                            "-af", "aresample=48000,aformat=channel_layouts=stereo",
+                        ])
                     else:
                         b_cmd.extend([
                             "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
@@ -548,7 +550,7 @@ def build_cold_open_ranges(
                     if e - s >= clip_min_s:
                         target_e = min(e, s + clip_target_s)
                         if e > s + clip_target_s:
-                            # Snap truncated clip end to nearest word/sentence boundary within ±1.5s.
+                            # Snap truncated clip end to nearest word boundary within ±1.5s.
                             best_e = target_e
                             best_dist = 1.5
                             for seg in transcript.segments:
@@ -830,15 +832,42 @@ def render_project_program(
             lut_part = ""
             prog_conf = settings_program if settings_program is not None else {}
             cam_luts = prog_conf.get("camera_luts")
-            if piece.video is not None and isinstance(cam_luts, dict):
-                asset_id = getattr(piece, "camera_id", None) or piece.asset_id
+            path_to_id = {
+                (project.source_dir / a.path): a.id
+                for a in project.assets
+                if a.role is AssetRole.CAMERA
+            }
+            asset_id = path_to_id.get(piece.video, "") if piece.video is not None else ""
+            video_src = piece.video
+            stab_cams = prog_conf.get("stabilize_cameras") or ()
+            if (
+                video_src is not None
+                and isinstance(stab_cams, (list, tuple))
+                and asset_id in stab_cams
+            ):
+                from studio.core.color_match import stabilize_video
+
+                stab_out = project.work_dir / "cache" / "stabilized" / f"{asset_id}.mp4"
+                stab_res, _warn = stabilize_video(
+                    video_src, stab_out, project.work_dir / "cache" / "vidstab"
+                )
+                video_src = stab_res
+            if video_src is not None and isinstance(cam_luts, dict):
                 lut_raw = str(cam_luts.get(asset_id, "") or "").strip()
                 if lut_raw:
-                    from studio.core.branding import escape_ffmpeg_filter_path, resolve_optional_path
-
                     lut_file = resolve_optional_path(lut_raw, project.work_dir, project.source_dir)
                     if lut_file is not None:
-                        lut_part = f",lut3d=file='{escape_ffmpeg_filter_path(lut_file)}':interp=tetrahedral"
+                        esc_lut = escape_ffmpeg_filter_path(lut_file)
+                        lut_part = f",lut3d=file='{esc_lut}':interp=tetrahedral"
+            if (
+                not lut_part
+                and video_src is not None
+                and bool(prog_conf.get("color_match", False))
+            ):
+                auto_lut = project.work_dir / "cache" / "luts" / f"{asset_id}.cube"
+                if auto_lut.is_file():
+                    esc_lut = escape_ffmpeg_filter_path(auto_lut)
+                    lut_part = f",lut3d=file='{esc_lut}':interp=tetrahedral"
             punch_filter = punch_in_crop_filter(punch_scales[index], width, height)
             punch_part = f",{punch_filter}" if punch_filter else ""
             vaapi_tail = f",{choice.vf_suffix}" if choice.vf_suffix else ""

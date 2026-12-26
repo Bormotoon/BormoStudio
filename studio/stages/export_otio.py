@@ -92,7 +92,10 @@ def write_otio(
             if isinstance(moments_data, list):
                 extra_meta["reel_sequences"] = [
                     {
-                        "name": f"Reel {idx:02d} — {str(m.get('title') or f'Reel {idx:02d}').strip()}",
+                        "name": (
+                            f"Reel {idx:02d} — "
+                            f"{str(m.get('title') or f'Reel {idx:02d}').strip()}"
+                        ),
                         "start_s": float(m.get("start", 0.0)),
                         "end_s": float(m.get("end", 0.0)),
                     }

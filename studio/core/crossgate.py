@@ -226,14 +226,17 @@ def apply_crossgate_wav_files(
     if offsets_s:
         min_offset = min(float(offsets_s.get(k, 0.0)) for k in decoded)
         for k, arr in decoded.items():
-            start_samples[k] = max(0, round((float(offsets_s.get(k, 0.0)) - min_offset) * sample_rate))
+            off_s = float(offsets_s.get(k, 0.0)) - min_offset
+            start_samples[k] = max(0, round(off_s * sample_rate))
             orig_lengths[k] = arr.shape[0]
         total_len = max(start_samples[k] + orig_lengths[k] for k in decoded)
         aligned: dict[str, np.ndarray] = {}
         for k, arr in decoded.items():
             s = start_samples[k]
-            if arr.ndim == 2:
-                canvas = np.zeros((total_len, arr.shape[1]), dtype=np.float32)
+            canvas: np.ndarray[Any, Any]
+            ch_k = channels_map[k]
+            if ch_k > 1:
+                canvas = np.zeros((total_len, ch_k), dtype=np.float32)
                 canvas[s : s + arr.shape[0]] = arr
             else:
                 canvas = np.zeros(total_len, dtype=np.float32)

@@ -376,6 +376,17 @@ class ReelRenderStage:
                 local_artifacts.append(frame)
                 source_size = list(program_size) if program_size is not None else None
                 framing = str(reel.get("framing", "source"))
+                zoom_amt = float(reel.get("faceless_zoom", 0.0) or 0.0)
+                if zoom_amt > 0.0 and framing == "fit" and layout == "video":
+                    from studio.stages.reel_layout import faceless_zoom_filter
+
+                    framing_report["faceless_zoom_filter"] = faceless_zoom_filter(
+                        int(reel.get("width", 1080)),
+                        int(reel.get("height", 1920)),
+                        duration,
+                        zoom=zoom_amt,
+                        fps=str(fps),
+                    )
                 area = ({**reel, "height": int(reel.get("height", 1920))
                          - title_band_height(reel)} if layout == "title" else reel)
                 if layout == "title" and framing == "source":
@@ -407,6 +418,17 @@ class ReelRenderStage:
                 except (OSError, RuntimeError, ValueError):
                     source_size = None
                 framing = str(reel.get("framing", "source"))
+                zoom_amt = float(reel.get("faceless_zoom", 0.0) or 0.0)
+                if zoom_amt > 0.0 and framing == "fit" and layout == "video":
+                    from studio.stages.reel_layout import faceless_zoom_filter
+
+                    framing_report["faceless_zoom_filter"] = faceless_zoom_filter(
+                        int(reel.get("width", 1080)),
+                        int(reel.get("height", 1920)),
+                        duration,
+                        zoom=zoom_amt,
+                        fps=str(fps),
+                    )
                 area = ({**reel, "height": int(reel.get("height", 1920))
                          - title_band_height(reel)} if layout == "title" else reel)
                 if layout == "title" and framing == "source":
@@ -442,6 +464,17 @@ class ReelRenderStage:
                 info = probe(video)
                 source_size = [info.width, info.height]
                 framing = str(reel.get("framing", "source"))
+                zoom_amt = float(reel.get("faceless_zoom", 0.0) or 0.0)
+                if zoom_amt > 0.0 and framing == "fit" and layout == "video":
+                    from studio.stages.reel_layout import faceless_zoom_filter
+
+                    framing_report["faceless_zoom_filter"] = faceless_zoom_filter(
+                        int(reel.get("width", 1080)),
+                        int(reel.get("height", 1920)),
+                        duration,
+                        zoom=zoom_amt,
+                        fps=str(fps),
+                    )
                 if layout == "screencast":
                     from studio.stages.reel_layout import compose_screencast
 
@@ -588,30 +621,36 @@ class ReelRenderStage:
                                 break
                     if b_dir.is_dir():
                         broll_assets.extend(index_local_broll(b_dir))
+                from studio.core.semantic_search import SearchSegment
+
                 broll_segs = [
-                    (float(s.start), float(s.end), s.text)
-                    for s in local.segments
+                    SearchSegment(
+                        index=idx,
+                        start_s=float(s.start),
+                        end_s=float(s.end),
+                        text=s.text,
+                    )
+                    for idx, s in enumerate(local.segments)
                     if s.text.strip()
                 ]
                 if not broll_assets and broll_stock in {"pexels", "pixabay"}:
                     broll_assets.extend(
                         fetch_stock_broll_clips(
-                            broll_segs,
+                            [(s.start_s, s.end_s, s.text) for s in broll_segs],
                             broll_stock,
                             context.project.work_dir / "cache" / "broll",
                         )
                     )
                 if broll_assets and broll_segs:
-                    inserts = select_broll_inserts(broll_segs, broll_assets)
+                    inserts = select_broll_inserts(
+                        broll_segs,
+                        broll_assets,
+                        max_inserts=int(settings.get("broll_max_inserts", 3)),
+                        clip_s=float(settings.get("broll_clip_s", 3.0)),
+                    )
                     if inserts:
                         broll_out = folder / f"{stem}-broll.mp4"
-                        apply_broll_overlays(
-                            video,
-                            inserts,
-                            broll_out,
-                            width=int(reel.get("width", 1080)),
-                            height=int(reel.get("height", 1920)),
-                        )
+                        apply_broll_overlays(video, inserts, broll_out, settings=reel)
                         broll_out.replace(video)
             edited = edit_path(context.project.work_dir, stem).is_file()
             captions_from = local

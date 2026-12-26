@@ -216,22 +216,23 @@ class RoughcutStage:
                 manual_raw = raw_ov.get("manual_cuts")
                 if isinstance(manual_raw, list):
                     extra_cuts: list[Cut] = []
-                    for idx, item in enumerate(manual_raw, 1):
+                    for _idx, item in enumerate(manual_raw, 1):
                         if not isinstance(item, dict):
                             continue
                         try:
-                            ms = max(0.0, float(item.get("start_s", item.get("start", 0.0))))
+                            raw_s = item.get("start_s", item.get("start", 0.0))
+                            raw_e = item.get("end_s", item.get("end", raw_s))
+                            ms = max(0.0, float(raw_s if raw_s is not None else 0.0))
                             me = min(
                                 float(transcript.duration),
-                                float(item.get("end_s", item.get("end", ms))),
+                                float(raw_e if raw_e is not None else ms),
                             )
                         except (TypeError, ValueError):
                             continue
                         if me <= ms:
                             continue
-                        cid = str(item.get("id") or f"manual-{idx:03d}")
                         note = str(item.get("note") or "manual cut")
-                        extra_cuts.append(Cut(cid, ms, me, "manual", note, True))
+                        extra_cuts.append(Cut(ms, me, "manual", 1.0, note, True))
                     if extra_cuts:
                         edit = EditList(
                             edit.mode,

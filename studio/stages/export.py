@@ -632,12 +632,12 @@ def write_fcpxml(
             # A keyword collection gathers what sync could not place.
             ET.SubElement(element, "keyword", start="0s", duration=_fraction_time(length),
                           value="Not synchronized")
-    project = ET.SubElement(event, "project", name=sequence.name)
+    project_el = ET.SubElement(event, "project", name=sequence.name)
     duration = max(
         clip.timeline_start_s + clip.duration_s for clip in sequence.clips
     )
     sequence_el = ET.SubElement(
-        project,
+        project_el,
         "sequence",
         format="r1",
         duration=_frame_time(duration, sequence.fps),

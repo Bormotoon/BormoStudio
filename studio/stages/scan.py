@@ -158,8 +158,7 @@ def scan(
                     stream_index=info.audio_stream_index,
                     duration_s=min(5.0, float(info.duration_s)),
                 )
-                ltc_fps = info.fps or "25"
-                tc = decode_ltc_timecode(samples, 48000, fps=ltc_fps)
+                tc = decode_ltc_timecode(samples, 48000)
             except (OSError, RuntimeError, ValueError):
                 tc = None
         asset = Asset(
