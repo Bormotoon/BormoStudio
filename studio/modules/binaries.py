@@ -190,3 +190,86 @@ def recommend_gguf_for_hardware(vram_gb: float) -> dict[str, Any]:
         "recommended_ctx": 32768,
         "note": "Studio-grade 27B-32B Q4_K_M model for 24+ GB VRAM.",
     }
+
+
+BINARY_CATALOG: dict[tuple[str, str], BinarySpec] = {
+    ("llama-server", "linux-x86_64"): BinarySpec(
+        name="llama-server",
+        platform_key="linux-x86_64",
+        version="b4700",
+        url="",
+        sha256="",
+        executable_name="llama-server",
+    ),
+    ("llama-server", "macos-arm64"): BinarySpec(
+        name="llama-server",
+        platform_key="macos-arm64",
+        version="b4700",
+        url="",
+        sha256="",
+        executable_name="llama-server",
+    ),
+    ("llama-server", "windows-x86_64"): BinarySpec(
+        name="llama-server",
+        platform_key="windows-x86_64",
+        version="b4700",
+        url="",
+        sha256="",
+        executable_name="llama-server.exe",
+    ),
+    ("ffmpeg", "linux-x86_64"): BinarySpec(
+        name="ffmpeg",
+        platform_key="linux-x86_64",
+        version="7.1",
+        url="",
+        sha256="",
+        executable_name="ffmpeg",
+    ),
+    ("ffmpeg", "macos-arm64"): BinarySpec(
+        name="ffmpeg",
+        platform_key="macos-arm64",
+        version="7.1",
+        url="",
+        sha256="",
+        executable_name="ffmpeg",
+    ),
+    ("ffmpeg", "windows-x86_64"): BinarySpec(
+        name="ffmpeg",
+        platform_key="windows-x86_64",
+        version="7.1",
+        url="",
+        sha256="",
+        executable_name="ffmpeg.exe",
+    ),
+}
+
+
+def resolve_binary_spec(
+    name: str,
+    platform_key: str | None = None,
+    *,
+    manifest_path: Path | None = None,
+) -> BinarySpec | None:
+    """Resolve a ``BinarySpec`` from a local JSON manifest, env override, or built-in catalog."""
+    import json
+
+    plat = platform_key or current_platform_key()
+    env_url = os.environ.get("BORMOCATALOG_URL", "").strip()
+    source: Any = None
+    if manifest_path is not None and manifest_path.is_file():
+        source = json.loads(manifest_path.read_text(encoding="utf-8"))
+    elif env_url and Path(env_url).is_file():
+        source = json.loads(Path(env_url).read_text(encoding="utf-8"))
+    if isinstance(source, dict):
+        entry = source.get(f"{name}:{plat}")
+        if isinstance(entry, dict):
+            return BinarySpec(
+                name=str(entry.get("name", name)),
+                platform_key=str(entry.get("platform_key", plat)),
+                version=str(entry.get("version", "")),
+                url=str(entry.get("url", "")),
+                sha256=str(entry.get("sha256", "")),
+                executable_name=str(entry.get("executable_name", name)),
+                archive_member=str(entry.get("archive_member", "")),
+            )
+    return BINARY_CATALOG.get((name, plat))

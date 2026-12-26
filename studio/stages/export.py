@@ -172,10 +172,15 @@ class ExportStage:
                 camera_plan=multicam_camera_plan(context.project, context.settings,
                                                 bool(use_edit), uncut),
             ))
+        want_reel_seqs = bool(conf.get("reel_sequences", False))
+        want_subs = bool(conf.get("subtitles", False))
         if "fcpxml" in targets:
             write_fcpxml(
                 sequence, fcpxml, media_base=context.project.source_dir,
                 version=str(conf.get("fcpxml_version", "1.9")), published_dir=published,
+                project=context.project if (want_reel_seqs or want_subs) else None,
+                include_reel_sequences=want_reel_seqs,
+                include_subtitles=want_subs,
             )
             artifacts.append(fcpxml)
         if "xmeml" in targets:
@@ -184,7 +189,13 @@ class ExportStage:
         if "otio" in targets:
             from studio.stages.export_otio import write_otio
 
-            artifacts.append(write_otio(sequence, fcpxml.with_suffix(".otio")))
+            artifacts.append(write_otio(
+                sequence,
+                fcpxml.with_suffix(".otio"),
+                project=context.project if (want_reel_seqs or want_subs) else None,
+                include_reel_sequences=want_reel_seqs,
+                include_subtitles=want_subs,
+            ))
         outputs = {**context.project.outputs, "export": artifacts}
         return StageOutput(tuple(artifacts), {"outputs": outputs})
 
@@ -394,6 +405,19 @@ def build_sequence(project: Project, name: str = "Studio", *, use_edit: bool = T
     # Enrich sequence with YouTube chapters and reel range markers when present.
     from studio.core.project import find_project_artifact
 
+    prog_rep_path = find_project_artifact(project, "program", "report.json")
+    if marker_kinds != "none" and prog_rep_path is not None:
+        try:
+            prog_rep = json.loads(prog_rep_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            prog_rep = {}
+        co_info = prog_rep.get("cold_open") if isinstance(prog_rep, dict) else None
+        if isinstance(co_info, dict) and co_info.get("enabled"):
+            co_dur = max(0.0, float(co_info.get("duration_s", 0.0) or 0.0))
+            markers.append(
+                SequenceMarker(co_dur, "Cold Open End / Episode Start", "cold_open_end")
+            )
+
     pub_path = find_project_artifact(project, "publish_pack", "publish_pack.json")
     if marker_kinds != "none" and pub_path is not None:
         try:
@@ -530,6 +554,9 @@ def audio_metadata(clip: SequenceClip) -> SequenceClip:
 def write_fcpxml(
     sequence: Sequence, output: Path, *, media_base: Path, version: str = "1.9",
     published_dir: Path | None = None,
+    project: Project | None = None,
+    include_reel_sequences: bool = False,
+    include_subtitles: bool = False,
 ) -> Path:
     """``published_dir``: where the document ends up, when not beside ``output``;
     relative media links start there."""
@@ -653,6 +680,92 @@ def write_fcpxml(
                           value=_rational(clip.source_in_s + clip.duration_s / clip.rate,
                                           1_000_000), interp="linear")
             element.insert(0, time_map)
+    if include_subtitles and project is not None:
+        from studio.core.transcript import Transcript
+
+        tx_path = project.transcripts.get("edited") or project.transcripts.get("timeline")
+        if tx_path is not None and tx_path.is_file():
+            try:
+                tx = Transcript.load(tx_path)
+            except (OSError, ValueError):
+                tx = None
+            if tx is not None:
+                for idx, seg in enumerate(tx.segments, 1):
+                    text = seg.text.strip()
+                    if not text:
+                        continue
+                    dur_s = max(1 / float(sequence.fps), float(seg.end) - float(seg.start))
+                    title_el = ET.SubElement(
+                        bed,
+                        "title",
+                        name=f"Sub {idx:03d}",
+                        offset=_frame_time(float(seg.start), sequence.fps),
+                        start="0s",
+                        duration=_frame_time(dur_s, sequence.fps),
+                        lane="2",
+                    )
+                    text_el = ET.SubElement(title_el, "text")
+                    ET.SubElement(text_el, "text-style").text = text
+    if include_reel_sequences and project is not None:
+        from studio.core.project import find_project_artifact
+
+        moments_path = find_project_artifact(project, "reels", "moments.json")
+        if moments_path is not None:
+            try:
+                moments_data = json.loads(moments_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                moments_data = []
+            if isinstance(moments_data, list):
+                event_el = root.find("./library/event")
+                if event_el is not None:
+                    for m_idx, moment in enumerate(moments_data, 1):
+                        if not isinstance(moment, dict):
+                            continue
+                        try:
+                            ms = max(0.0, float(moment.get("start", 0.0)))
+                            me = max(ms, float(moment.get("end", ms)))
+                        except (TypeError, ValueError):
+                            continue
+                        if me <= ms:
+                            continue
+                        m_title = str(moment.get("title") or f"Reel {m_idx:02d}").strip()
+                        r_proj = ET.SubElement(
+                            event_el, "project", name=f"Reel {m_idx:02d} — {m_title}"
+                        )
+                        r_seq = ET.SubElement(
+                            r_proj,
+                            "sequence",
+                            format="r1",
+                            duration=_frame_time(me - ms, sequence.fps),
+                            tcStart="0s",
+                            tcFormat="NDF",
+                            audioLayout="stereo",
+                            audioRate="48k",
+                        )
+                        r_spine = ET.SubElement(r_seq, "spine")
+                        r_gap = ET.SubElement(
+                            r_spine, "gap", name=m_title, offset="0s", start="0s",
+                            duration=_frame_time(me - ms, sequence.fps),
+                        )
+                        for clip in sequence.clips:
+                            if not clip.has_video:
+                                continue
+                            cs = max(ms, clip.timeline_start_s)
+                            ce = min(me, clip.timeline_start_s + clip.duration_s)
+                            if ce <= cs:
+                                continue
+                            ET.SubElement(
+                                r_gap,
+                                "asset-clip",
+                                ref=resource_ids[clip.asset_id],
+                                name=clip.name,
+                                offset=_frame_time(cs - ms, sequence.fps),
+                                start=_frame_time(
+                                    clip.source_in_s + (cs - clip.timeline_start_s) / clip.rate,
+                                    sequence.fps,
+                                ),
+                                duration=_frame_time(ce - cs, sequence.fps),
+                            )
     for marker in sequence.markers:
         tag = "chapter-marker" if marker.kind == "chapter" else "marker"
         dur_s = marker.duration_s if marker.duration_s > 0 else 1 / float(sequence.fps)

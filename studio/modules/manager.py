@@ -44,6 +44,9 @@ RECIPES = {
     "mossformer": ModuleRecipe(
         "mossformer", ("clearvoice>=0.1.2", "soundfile", "numpy")
     ),
+    "dub": ModuleRecipe(
+        "dub", ("piper-tts>=1.2.0", "soundfile", "numpy")
+    ),
 }
 
 

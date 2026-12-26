@@ -148,15 +148,64 @@ class ProgramStage:
                 encoder=encoder_name, fps=fps_name, crossfade_ms=xfade_ms,
                 max_height=max_h, picture_shift=pic_shifts, hdr_to_sdr=hdr_mode,
                 auto_punch_in=auto_punch_in, punch_in_scale=punch_in_scale,
+                settings_program=conf,
                 progress=context.progress,
             )
+            from studio.core.branding import resolve_optional_path
+
+            bumper_raw = str(conf.get("cold_open_bumper") or "")
+            bumper_src = resolve_optional_path(
+                bumper_raw, context.work_dir, context.project.source_dir
+            )
+            bumper_norm: Path | None = None
+            bumper_dur = 0.0
+            if bumper_src is not None:
+                from studio.core.media import probe as _probe_media
+
+                ep_info = _probe_media(ep_file)
+                b_info = _probe_media(bumper_src)
+                bw = int(ep_info.width or 1280)
+                bh = int(ep_info.height or 720)
+                bfps = str(ep_info.fps or fps_name or "25")
+                if bfps == "auto":
+                    bfps = "25"
+                bumper_dur = max(0.0, float(b_info.duration_s or 0.0))
+                if bumper_dur > 0.0:
+                    bumper_norm = output.with_name(".cold_open_bumper_norm.mp4")
+                    vf = (
+                        f"scale={bw}:{bh}:force_original_aspect_ratio=decrease,"
+                        f"pad={bw}:{bh}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={bfps}"
+                    )
+                    b_cmd = [
+                        "ffmpeg", "-nostdin", "-v", "error", "-y",
+                        "-i", str(bumper_src),
+                    ]
+                    if b_info.audio_codec:
+                        b_cmd.extend(["-vf", vf, "-af", "aresample=48000,aformat=channel_layouts=stereo"])
+                    else:
+                        b_cmd.extend([
+                            "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
+                            "-vf", vf, "-map", "0:v:0", "-map", "1:a:0", "-shortest",
+                        ])
+                    b_cmd.extend([
+                        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+                        "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
+                        "-ar", "48000", "-ac", "2", "-movflags", "+faststart",
+                        str(bumper_norm),
+                    ])
+                    b_res = subprocess.run(b_cmd, capture_output=True, text=True, check=False)
+                    if b_res.returncode:
+                        bumper_norm.unlink(missing_ok=True)
+                        bumper_norm = None
+                        bumper_dur = 0.0
+
             concat_list = output.with_name(".cold_open_concat.txt")
             q = "'"
             esc = q + "\\" + q + q
-            concat_lines = [
-                f"file '{co_file.resolve().as_posix().replace(q, esc)}'",
-                f"file '{ep_file.resolve().as_posix().replace(q, esc)}'",
-            ]
+            concat_lines = [f"file '{co_file.resolve().as_posix().replace(q, esc)}'"]
+            if bumper_norm is not None:
+                concat_lines.append(f"file '{bumper_norm.resolve().as_posix().replace(q, esc)}'")
+            concat_lines.append(f"file '{ep_file.resolve().as_posix().replace(q, esc)}'")
             concat_list.write_text("\n".join(concat_lines) + "\n", encoding="utf-8")
             try:
                 res = subprocess.run(
@@ -171,10 +220,12 @@ class ProgramStage:
                     raise RuntimeError(f"cold open concat failed: {res.stderr.strip()}")
             finally:
                 co_file.unlink(missing_ok=True)
+                if bumper_norm is not None:
+                    bumper_norm.unlink(missing_ok=True)
                 ep_file.unlink(missing_ok=True)
                 concat_list.unlink(missing_ok=True)
 
-            co_dur = float(co_report["duration_s"])  # type: ignore[arg-type]
+            co_dur = float(co_report["duration_s"]) + bumper_dur  # type: ignore[arg-type]
             ep_dur = float(ep_report["duration_s"])  # type: ignore[arg-type]
             co_edited = align_transcript_to_frames(
                 map_transcript_to_edited(timeline, co_edit), co_report
@@ -247,6 +298,7 @@ class ProgramStage:
                 hdr_to_sdr=hdr_mode,
                 auto_punch_in=auto_punch_in,
                 punch_in_scale=punch_in_scale,
+                settings_program=conf,
                 progress=context.progress,
             )
             transcript_ranges: list[KeepRange] = []
@@ -494,7 +546,23 @@ def build_cold_open_ranges(
                     except (TypeError, ValueError):
                         continue
                     if e - s >= clip_min_s:
-                        raw_candidates.append((score, s, min(e, s + clip_target_s)))
+                        target_e = min(e, s + clip_target_s)
+                        if e > s + clip_target_s:
+                            # Snap truncated clip end to nearest word/sentence boundary within ±1.5s.
+                            best_e = target_e
+                            best_dist = 1.5
+                            for seg in transcript.segments:
+                                for w in seg.words:
+                                    dist = abs(float(w.end) - target_e)
+                                    if dist < best_dist and s + clip_min_s <= float(w.end) <= e:
+                                        if w.text.rstrip().endswith((".", "!", "?", "…")):
+                                            best_e = float(w.end)
+                                            best_dist = dist * 0.5
+                                        elif dist < best_dist:
+                                            best_e = float(w.end)
+                                            best_dist = dist
+                            target_e = best_e
+                        raw_candidates.append((score, s, target_e))
             break
 
     # Fallback: pick punchy transcript segments away from the very start.
@@ -700,6 +768,7 @@ def render_project_program(
     hdr_to_sdr: str = "auto",
     auto_punch_in: bool = False,
     punch_in_scale: float = 1.12,
+    settings_program: dict[str, Any] | None = None,
     progress: Any = None,
 ) -> dict[str, object]:
     """Render ``edit``; ``max_height`` makes a fast low-resolution proxy;
@@ -758,12 +827,24 @@ def render_project_program(
                 ["-f", "lavfi", "-i", f"color=c=black:s={width}x{height}:r={fps}"])]
             tonemap = should_tonemap(piece.video, hdr_to_sdr) if piece.video is not None else None
             tonemap_part = f",{tonemap}" if tonemap else ""
+            lut_part = ""
+            prog_conf = settings_program if settings_program is not None else {}
+            cam_luts = prog_conf.get("camera_luts")
+            if piece.video is not None and isinstance(cam_luts, dict):
+                asset_id = getattr(piece, "camera_id", None) or piece.asset_id
+                lut_raw = str(cam_luts.get(asset_id, "") or "").strip()
+                if lut_raw:
+                    from studio.core.branding import escape_ffmpeg_filter_path, resolve_optional_path
+
+                    lut_file = resolve_optional_path(lut_raw, project.work_dir, project.source_dir)
+                    if lut_file is not None:
+                        lut_part = f",lut3d=file='{escape_ffmpeg_filter_path(lut_file)}':interp=tetrahedral"
             punch_filter = punch_in_crop_filter(punch_scales[index], width, height)
             punch_part = f",{punch_filter}" if punch_filter else ""
             vaapi_tail = f",{choice.vf_suffix}" if choice.vf_suffix else ""
             video = (
                 f"[0:v]trim=start={video_in}:duration={duration},"
-                f"setpts={piece.rate}*(PTS-STARTPTS){tonemap_part},"
+                f"setpts={piece.rate}*(PTS-STARTPTS){tonemap_part}{lut_part},"
                 f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
                 f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1{punch_part},"
                 f"fps={fps},tpad=stop_mode=clone:stop_duration={rendered_duration},"

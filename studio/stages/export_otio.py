@@ -14,10 +14,18 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from studio.core.project import Project
     from studio.stages.export import Sequence, SequenceClip
 
 
-def write_otio(sequence: Sequence, output: Path) -> Path:
+def write_otio(
+    sequence: Sequence,
+    output: Path,
+    *,
+    project: Project | None = None,
+    include_reel_sequences: bool = False,
+    include_subtitles: bool = False,
+) -> Path:
     rate = float(sequence.fps)
     tracks: list[dict[str, Any]] = []
     video_number = audio_number = 0
@@ -35,10 +43,67 @@ def write_otio(sequence: Sequence, output: Path) -> Path:
         else:
             audio_number += 1
             tracks.append(_track(f"A{audio_number}", "Audio", clips, sequence.fps))
+    extra_meta: dict[str, Any] = {}
+    if include_subtitles and project is not None:
+        from studio.core.transcript import Transcript
+
+        tx_path = project.transcripts.get("edited") or project.transcripts.get("timeline")
+        if tx_path is not None and tx_path.is_file():
+            try:
+                tx = Transcript.load(tx_path)
+            except (OSError, ValueError):
+                tx = None
+            if tx is not None:
+                sub_markers = [
+                    {
+                        "OTIO_SCHEMA": "Marker.1",
+                        "metadata": {"kind": "subtitle"},
+                        "name": seg.text.strip(),
+                        "color": "CYAN",
+                        "marked_range": _range(
+                            _frames(float(seg.start), sequence.fps),
+                            max(1, _frames(float(seg.end) - float(seg.start), sequence.fps)),
+                            rate,
+                        ),
+                    }
+                    for seg in tx.segments
+                    if seg.text.strip()
+                ]
+                tracks.append({
+                    "OTIO_SCHEMA": "Track.1",
+                    "metadata": {"kind": "subtitles"},
+                    "name": "Subtitles",
+                    "source_range": None,
+                    "effects": [],
+                    "markers": sub_markers,
+                    "enabled": True,
+                    "kind": "Video",
+                    "children": [],
+                })
+    if include_reel_sequences and project is not None:
+        from studio.core.project import find_project_artifact
+
+        moments_path = find_project_artifact(project, "reels", "moments.json")
+        if moments_path is not None:
+            try:
+                moments_data = json.loads(moments_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                moments_data = []
+            if isinstance(moments_data, list):
+                extra_meta["reel_sequences"] = [
+                    {
+                        "name": f"Reel {idx:02d} — {str(m.get('title') or f'Reel {idx:02d}').strip()}",
+                        "start_s": float(m.get("start", 0.0)),
+                        "end_s": float(m.get("end", 0.0)),
+                    }
+                    for idx, m in enumerate(moments_data, 1)
+                    if isinstance(m, dict)
+                ]
     timeline = {
         "OTIO_SCHEMA": "Timeline.1",
         "metadata": {"bormostudio": {"width": sequence.width,
-                                              "height": sequence.height}},
+                                              "height": sequence.height,
+                                              **extra_meta}},
         "name": sequence.name,
         "global_start_time": _time(0, rate),
         "tracks": {

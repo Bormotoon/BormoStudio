@@ -142,6 +142,7 @@ class MediaInfo:
     color_primaries: str | None = None
     color_space: str | None = None
     pix_fmt: str | None = None
+    timecode: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -185,6 +186,8 @@ def probe(path: Path, timeout_s: float = 30.0) -> MediaInfo:
         for source in (data.get("format", {}).get("tags", {}), (video or {}).get("tags", {}))
         for key, value in source.items()
     }
+    from studio.core.timecode import extract_media_timecode
+
     return MediaInfo(
         duration_s=picture_duration,
         container_duration_s=container_duration,
@@ -207,6 +210,7 @@ def probe(path: Path, timeout_s: float = 30.0) -> MediaInfo:
         color_primaries=((video or {}).get("color_primaries") or None),
         color_space=((video or {}).get("color_space") or None),
         pix_fmt=((video or {}).get("pix_fmt") or None),
+        timecode=extract_media_timecode(tags),
     )
 
 

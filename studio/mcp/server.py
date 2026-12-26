@@ -180,9 +180,39 @@ class McpServer:
             if method == "tools/list":
                 return self._ok(req_id, {"tools": TOOLS_SPEC})
             if method == "resources/list":
-                return self._ok(req_id, {"resources": []})
+                resources: list[dict[str, str]] = []
+                for fname, mime in (
+                    ("project.json", "application/json"),
+                    ("MANIFEST.txt", "text/plain"),
+                    ("publish_pack.md", "text/markdown"),
+                ):
+                    for found in sorted(self.root.rglob(fname)):
+                        if found.is_file():
+                            rel = found.relative_to(self.root).as_posix()
+                            resources.append({
+                                "uri": f"file://{rel}",
+                                "name": rel,
+                                "mimeType": mime,
+                            })
+                return self._ok(req_id, {"resources": resources})
             if method == "resources/read":
-                return self._ok(req_id, {"contents": []})
+                uri = str(params.get("uri") or "")
+                raw_rel = uri.removeprefix("file://").lstrip("/")
+                target = self._safe_path(raw_rel)
+                if not target.is_file():
+                    return self._error(req_id, -32002, f"resource not found: {uri}")
+                mime = (
+                    "application/json" if target.suffix == ".json"
+                    else "text/markdown" if target.suffix == ".md"
+                    else "text/plain"
+                )
+                return self._ok(req_id, {
+                    "contents": [{
+                        "uri": uri,
+                        "mimeType": mime,
+                        "text": target.read_text(encoding="utf-8", errors="replace"),
+                    }]
+                })
             if method == "tools/call":
                 name = str(params.get("name") or "")
                 arguments = params.get("arguments") or {}
@@ -228,15 +258,46 @@ class McpServer:
                 ],
             }
         if name == "studio_run":
+            from studio.stages.runner import run_stage_process
+
             project = self._load_project(str(args["project"]))
-            requested = args.get("stages") or []
-            settings = load_settings([project.work_dir / "settings.yaml"]).to_dict()
-            plan = build_plan(stage_registry().values(), project, settings)
+            requested = [str(s) for s in (args.get("stages") or [])]
+            dry_run = bool(args.get("dry_run", False))
+            settings_path = project.work_dir / "settings.yaml"
+            settings = load_settings([settings_path]).to_dict()
+            registry = stage_registry()
+            plan = build_plan(registry.values(), project, settings)
             selected = [
-                s.stage_id for s in plan.stages
+                s for s in plan.stages
                 if (not requested or s.stage_id in requested) and s.decision.kind.value == "run"
             ]
-            return {"project": str(project.work_dir), "runnable_stages": selected}
+            if dry_run:
+                return {
+                    "project": str(project.work_dir),
+                    "dry_run": True,
+                    "runnable_stages": [s.stage_id for s in selected],
+                }
+            executed: list[dict[str, Any]] = []
+            for item in selected:
+                res = run_stage_process(
+                    item.stage_id,
+                    project.work_dir / "project.json",
+                    settings_path,
+                    item.fingerprint,
+                    effective_settings=settings,
+                )
+                executed.append({
+                    "stage": item.stage_id,
+                    "status": res.manifest.status.value,
+                    "artifacts": [str(a.path) for a in res.manifest.artifacts],
+                })
+                project = Project.load(project.work_dir / "project.json")
+            return {
+                "project": str(project.work_dir),
+                "dry_run": False,
+                "executed": executed,
+                "outputs": {k: [str(p) for p in v] for k, v in project.outputs.items()},
+            }
         if name == "studio_get_transcript":
             project = self._load_project(str(args["project"]))
             tl_path = project.transcripts.get("edited") or project.transcripts.get("timeline")

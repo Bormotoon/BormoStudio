@@ -84,6 +84,7 @@ class CaptionOptions:
     # share of the frame height pushed away from the anchored edge.
     vertical_align: str = "style"
     vertical_offset: float = 0.0
+    emojis: bool = False
     look: dict[str, Any] = field(default_factory=dict)
     # Looks are designed for 9:16; a landscape reel scales them by its height.
     play_res: tuple[int, int] = PLAY_RES
@@ -131,6 +132,7 @@ class CaptionOptions:
             speaker_colors=tuple(str(item) for item in reels.get("caption_speaker_colors", [])),
             vertical_align=str(reels.get("caption_vertical_align", "style")),
             vertical_offset=float(reels.get("caption_vertical_offset", 0.0)),
+            emojis=bool(reels.get("caption_emojis", False)),
             look={**data["lookDefaults"], **preset.get("look", {})},
         )
 
@@ -486,7 +488,20 @@ def build_cues(words: list[TimedWord], options: CaptionOptions) -> list[CaptionC
             end = max(end, start + options.min_duration_s)
         if following is not None:
             end = min(end, following - options.min_gap_s)
-        cues.append(CaptionCue(start, max(end, start + 0.05), tuple(group)))
+        cue_words = list(group)
+        if options.emojis and cue_words:
+            from studio.stages.reel_layout import apply_caption_emoji
+
+            full_text = " ".join(w.text for w in cue_words)
+            with_emoji = apply_caption_emoji(full_text)
+            if with_emoji != full_text:
+                suffix = with_emoji[len(full_text):].strip()
+                if suffix:
+                    last = cue_words[-1]
+                    cue_words[-1] = TimedWord(
+                        f"{last.text} {suffix}", last.start, last.end, last.speaker
+                    )
+        cues.append(CaptionCue(start, max(end, start + 0.05), tuple(cue_words)))
     return cues
 
 

@@ -1218,8 +1218,16 @@ def _main(argv: Sequence[str] | None = None) -> int:
         from studio.cli.notify import NotifyOptions
         from studio.cli.notify import send as notify_send
         from studio.cli.watch import watch_folder
+        from studio.core.profiles import apply_profile_to_settings
+        from studio.core.settings_store import save_settings
 
         def _process_item(item_path: Path) -> int:
+            if args.profile:
+                target_dir = item_path if item_path.is_dir() else item_path.parent
+                proj_obj, _p_path, s_path = _project(target_dir)
+                current = _settings(s_path, [])
+                merged = apply_profile_to_settings(args.profile, current)
+                save_settings(proj_obj.work_dir, merged)
             sub_argv = ["auto", str(item_path)]
             if args.profile:
                 sub_argv.extend(["--set", f'speakers.profile="{args.profile}"'])

@@ -74,11 +74,17 @@ class SyncStage:
         }
         from studio.stages.transcribe import _sha256
 
+        prog_cfg = settings.get("program", {})
+        prog_cfg = prog_cfg if isinstance(prog_cfg, dict) else {}
         return stable_fingerprint(
-            "sync-v7", transcripts, project.assets,
+            "sync-v8", transcripts, project.assets,
             {asset.id: _sha256(project.source_dir / asset.path, project.work_dir)
              for asset in project.assets if asset.role in {AssetRole.CAMERA, AssetRole.RECORDER}},
             fingerprint_view("sync", settings.get("sync", {})),
+            {
+                "audio_master": prog_cfg.get("audio_master", "off"),
+                "loudness_lufs": prog_cfg.get("loudness_lufs", 0.0),
+            },
             settings.get("transcribe", {}).get("audio_streams", {}),
         )
 
@@ -487,10 +493,16 @@ def _render_complex(context: StageContext,
             artifacts.extend(segments)
             outputs[f"voice-segments:{camera.id}"] = list(segments)
     if sync.get("master_wav"):
+        prog_cfg = context.settings.get("program", {})
+        prog_cfg = prog_cfg if isinstance(prog_cfg, dict) else {}
         master = render_voice_master(
             placements, {camera.id: outputs[f"sync:{camera.id}"][0] for camera in cameras},
             context.work_dir / "export" / "voice-master.wav",
             crossfade_ms=float(sync.get("master_crossfade_ms", 10.0)),
+            audio_master=str(prog_cfg.get("audio_master", "off")),
+            target_lufs=float(prog_cfg.get("loudness_lufs", 0.0) or 0.0),
+            crossgate=str(sync.get("crossgate", "off")),
+            crossgate_db=float(sync.get("crossgate_db", -15.0)),
         )
         artifacts.append(master)
         outputs["master_wav"] = [master]

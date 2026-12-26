@@ -11,7 +11,7 @@ from typing import Any
 
 import numpy as np
 
-from studio.core.media import decode_audio_f32
+from studio.core.media import decode_audio_f32, probe
 
 CROSSGATE_MODES = ("auto", "on", "off")
 MOUTH_NOISE_MIN_S = 0.05
@@ -163,13 +163,20 @@ def apply_crossgate_wav_files(
     silence_floor_db: float = -60.0,
     attack_ms: float = 30.0,
     release_ms: float = 180.0,
+    offsets_s: dict[str, float] | None = None,
+    split_stereo_mics: bool = False,
 ) -> dict[str, Path]:
-    """Decode aligned WAV tracks, apply Crossgate, and write gated 24-bit WAVs."""
-    if len(track_paths) < 2:
+    """Decode WAV tracks (including 32-bit float), align by offset, apply Crossgate, write WAV."""
+    if not track_paths:
+        return {}
+    if len(track_paths) < 2 and not split_stereo_mics:
         return dict(track_paths)
+
     decoded: dict[str, np.ndarray] = {}
     channels_map: dict[str, int] = {}
     for key, path in track_paths.items():
+        info = probe(path)
+        ch = max(1, int(info.audio_channels or 1))
         raw = subprocess.run(
             [
                 "ffmpeg", "-nostdin", "-v", "error", "-i", str(path),
@@ -178,23 +185,84 @@ def apply_crossgate_wav_files(
             capture_output=True,
             check=True,
         ).stdout
-        ch = 1
-        with wave.open(str(path), "rb") as wf:
-            ch = max(1, wf.getnchannels())
         arr = np.frombuffer(raw, dtype="<f4")
         usable = (arr.size // ch) * ch
         decoded[key] = arr[:usable].reshape(-1, ch) if ch > 1 else arr[:usable]
         channels_map[key] = ch
 
-    gated = apply_crossgate_to_tracks(
-        decoded,
-        sample_rate,
-        duck_db=duck_db,
-        margin_db=margin_db,
-        silence_floor_db=silence_floor_db,
-        attack_ms=attack_ms,
-        release_ms=release_ms,
-    )
+    # Single stereo file with 2 separate mic channels (L/R)
+    if len(track_paths) == 1 and split_stereo_mics:
+        only_key = next(iter(track_paths))
+        if channels_map[only_key] != 2:
+            return dict(track_paths)
+        stereo = decoded[only_key]
+        gated_lr = apply_crossgate_to_tracks(
+            {"L": stereo[:, 0], "R": stereo[:, 1]},
+            sample_rate,
+            duck_db=duck_db,
+            margin_db=margin_db,
+            silence_floor_db=silence_floor_db,
+            attack_ms=attack_ms,
+            release_ms=release_ms,
+        )
+        output_dir.mkdir(parents=True, exist_ok=True)
+        src_path = track_paths[only_key]
+        out_path = output_dir / f"{src_path.stem}_crossgated.wav"
+        data = np.column_stack([gated_lr["L"], gated_lr["R"]])
+        pcm16 = np.clip(data, -1.0, 32767.0 / 32768.0)
+        with wave.open(str(out_path), "wb") as wf:
+            wf.setnchannels(2)
+            wf.setsampwidth(2)
+            wf.setframerate(sample_rate)
+            wf.writeframes((pcm16 * 32768.0).astype("<i2").tobytes())
+        return {only_key: out_path}
+
+    if len(track_paths) < 2:
+        return dict(track_paths)
+
+    # Align tracks on a common timeline when placement offsets are supplied.
+    start_samples: dict[str, int] = {}
+    orig_lengths: dict[str, int] = {}
+    if offsets_s:
+        min_offset = min(float(offsets_s.get(k, 0.0)) for k in decoded)
+        for k, arr in decoded.items():
+            start_samples[k] = max(0, round((float(offsets_s.get(k, 0.0)) - min_offset) * sample_rate))
+            orig_lengths[k] = arr.shape[0]
+        total_len = max(start_samples[k] + orig_lengths[k] for k in decoded)
+        aligned: dict[str, np.ndarray] = {}
+        for k, arr in decoded.items():
+            s = start_samples[k]
+            if arr.ndim == 2:
+                canvas = np.zeros((total_len, arr.shape[1]), dtype=np.float32)
+                canvas[s : s + arr.shape[0]] = arr
+            else:
+                canvas = np.zeros(total_len, dtype=np.float32)
+                canvas[s : s + arr.shape[0]] = arr
+            aligned[k] = canvas
+        gated_aligned = apply_crossgate_to_tracks(
+            aligned,
+            sample_rate,
+            duck_db=duck_db,
+            margin_db=margin_db,
+            silence_floor_db=silence_floor_db,
+            attack_ms=attack_ms,
+            release_ms=release_ms,
+        )
+        gated = {
+            k: gated_aligned[k][start_samples[k] : start_samples[k] + orig_lengths[k]]
+            for k in decoded
+        }
+    else:
+        gated = apply_crossgate_to_tracks(
+            decoded,
+            sample_rate,
+            duck_db=duck_db,
+            margin_db=margin_db,
+            silence_floor_db=silence_floor_db,
+            attack_ms=attack_ms,
+            release_ms=release_ms,
+        )
+
     output_dir.mkdir(parents=True, exist_ok=True)
     result: dict[str, Path] = {}
     for key, arr in gated.items():

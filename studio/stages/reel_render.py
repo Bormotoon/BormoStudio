@@ -150,6 +150,19 @@ class ReelRenderStage:
                 model_dir / name
                 for name in ("face_detection_yunet_2023mar.onnx", "light_asd_talkset.model")
             )
+        broll_raw = str(_settings(settings).get("broll_dir") or "").strip()
+        if broll_raw:
+            broll_dir = Path(broll_raw).expanduser()
+            if not broll_dir.is_absolute():
+                for base in (project.work_dir, project.source_dir):
+                    if (base / broll_dir).is_dir():
+                        broll_dir = base / broll_dir
+                        break
+            if broll_dir.is_dir():
+                inputs.extend(sorted(p for p in broll_dir.iterdir() if p.is_file()))
+        custom_moments = project.work_dir / "custom_moments.json"
+        if custom_moments.is_file():
+            inputs.append(custom_moments)
         return stable_fingerprint(
             "reel-render-v7",
             fingerprint_view("reels", _settings(settings)),
@@ -319,6 +332,11 @@ class ReelRenderStage:
             key = str(moment.get("candidate_id") or stem)
             override = overrides.get(key, overrides.get(stem))
             reel = reel_settings(settings, override)
+            if str(reel.get("aspect", "custom")) != "custom":
+                from studio.stages.reel_layout import resolve_aspect_size
+
+                asp_w, asp_h = resolve_aspect_size(reel)
+                reel = {**reel, "width": asp_w, "height": asp_h}
             layout = str(reel.get("layout", "video"))
             title_override = (override or {}).get("title")
             title = reel_title(moment, reel, str(title_override) if title_override else None)
@@ -424,7 +442,14 @@ class ReelRenderStage:
                 info = probe(video)
                 source_size = [info.width, info.height]
                 framing = str(reel.get("framing", "source"))
-                if layout == "title" or framing != "source":
+                if layout == "screencast":
+                    from studio.stages.reel_layout import compose_screencast
+
+                    framed = folder / f"{stem}-framed.mp4"
+                    compose_screencast(video, framed, duration, reel)
+                    framed.replace(video)
+                    framing_report = {"tracking": "screencast"}
+                elif layout == "title" or framing != "source":
                     framed = folder / f"{stem}-framed.mp4"
                     area = ({**reel, "height": int(reel.get("height", 1920))
                              - title_band_height(reel)} if layout == "title" else reel)
@@ -536,6 +561,58 @@ class ReelRenderStage:
                     )
                 else:
                     local_warnings.append(f"{stem}: watermark file not found: {wm_raw}")
+            hook_sfx = str(reel.get("hook_sfx", "off") or "off")
+            if hook_sfx != "off" and not reasons:
+                from studio.stages.reel_layout import mix_hook_sfx
+
+                mix_hook_sfx(video, video, hook_sfx)
+            # Auto B-roll overlays strictly BEFORE subtitle burning so captions stay on top.
+            broll_raw = str(settings.get("broll_dir", "") or "").strip()
+            broll_stock = str(settings.get("broll_stock", "off") or "off")
+            if (broll_raw or broll_stock != "off") and not reasons:
+                from studio.reels.broll import (
+                    BrollAsset,
+                    apply_broll_overlays,
+                    fetch_stock_broll_clips,
+                    index_local_broll,
+                    select_broll_inserts,
+                )
+
+                broll_assets: list[BrollAsset] = []
+                if broll_raw:
+                    b_dir = Path(broll_raw).expanduser()
+                    if not b_dir.is_absolute():
+                        for base in (context.project.work_dir, context.project.source_dir):
+                            if (base / b_dir).is_dir():
+                                b_dir = base / b_dir
+                                break
+                    if b_dir.is_dir():
+                        broll_assets.extend(index_local_broll(b_dir))
+                broll_segs = [
+                    (float(s.start), float(s.end), s.text)
+                    for s in local.segments
+                    if s.text.strip()
+                ]
+                if not broll_assets and broll_stock in {"pexels", "pixabay"}:
+                    broll_assets.extend(
+                        fetch_stock_broll_clips(
+                            broll_segs,
+                            broll_stock,
+                            context.project.work_dir / "cache" / "broll",
+                        )
+                    )
+                if broll_assets and broll_segs:
+                    inserts = select_broll_inserts(broll_segs, broll_assets)
+                    if inserts:
+                        broll_out = folder / f"{stem}-broll.mp4"
+                        apply_broll_overlays(
+                            video,
+                            inserts,
+                            broll_out,
+                            width=int(reel.get("width", 1080)),
+                            height=int(reel.get("height", 1920)),
+                        )
+                        broll_out.replace(video)
             edited = edit_path(context.project.work_dir, stem).is_file()
             captions_from = local
             # A second Whisper pass over the reel's own sound fixes drifted
@@ -605,11 +682,54 @@ class ReelRenderStage:
             srt_path.write_text(to_srt(subtitle_transcript), encoding="utf-8")
             local_artifacts.extend((video, json_path, srt_path))
             ass_path = folder / f"{stem}.ass"
-            ass_path.write_text(
-                to_styled_ass(caption_cues, options) if styled and options is not None
-                else to_ass(cues, style, portrait=portrait),
-                encoding="utf-8",
-            )
+            translate_to = str(settings.get("subtitle_translate_to", "") or "").strip()
+            bilingual = bool(settings.get("subtitle_bilingual", False))
+            if translate_to and cues:
+                from studio.core.translate import (
+                    SourceCue,
+                    build_bilingual_ass,
+                    make_llm_translator,
+                    translate_cues,
+                )
+
+                src_cues = [
+                    SourceCue(idx, float(c.start), float(c.end), c.text)
+                    for idx, c in enumerate(cues, 1)
+                ]
+                translated = translate_cues(
+                    src_cues,
+                    translate_to,
+                    translator=make_llm_translator(context.settings, context.project.work_dir),
+                    cache_path=context.project.work_dir / "cache" / "translations.json",
+                )
+                if bilingual:
+                    ass_path.write_text(
+                        build_bilingual_ass(
+                            translated,
+                            width=int(reel.get("width", 1080)),
+                            height=int(reel.get("height", 1920)),
+                        ),
+                        encoding="utf-8",
+                    )
+                else:
+                    tr_transcript = replace(
+                        local,
+                        segments=[
+                            Segment(tc.start_s, tc.end_s, text_override=tc.translated)
+                            for tc in translated
+                        ],
+                    )
+                    srt_path.write_text(to_srt(tr_transcript), encoding="utf-8")
+                    tr_cues = [Cue(tc.start_s, tc.end_s, tc.translated) for tc in translated]
+                    ass_path.write_text(
+                        to_ass(tr_cues, style, portrait=portrait), encoding="utf-8"
+                    )
+            else:
+                ass_path.write_text(
+                    to_styled_ass(caption_cues, options) if styled and options is not None
+                    else to_ass(cues, style, portrait=portrait),
+                    encoding="utf-8",
+                )
             local_artifacts.append(ass_path)
             captioned = None
             # Rejected reels are kept for review only, so they skip captions.

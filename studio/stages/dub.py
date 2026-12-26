@@ -127,7 +127,13 @@ class DubStage:
         tl_text = tl.read_text(encoding="utf-8") if (tl and tl.is_file()) else ""
         return stable_fingerprint("dub-v1", tl_text, settings.get("dub", {}))
 
-    def run(self, context: StageContext) -> StageOutput:
+    def run(
+        self,
+        context: StageContext,
+        *,
+        synthesize_fn: Any = None,
+        translator_fn: Any = None,
+    ) -> StageOutput:
         conf = context.settings.get("dub", {})
         conf = conf if isinstance(conf, dict) else {}
         lang = str(conf.get("target_language", "") or "en").strip() or "en"
@@ -141,12 +147,82 @@ class DubStage:
             "timeline"
         )
         duration_s = 1.0
+        segments: list[Any] = []
         if tl_path is not None and tl_path.is_file():
             from studio.core.transcript import Transcript
 
-            duration_s = max(0.5, float(Transcript.load(tl_path).duration))
+            tx = Transcript.load(tl_path)
+            duration_s = max(0.5, float(tx.duration))
+            segments = [s for s in tx.segments if s.text.strip()]
 
-        assemble_dub_track([], duration_s, out_wav)
+        from studio.core.translate import SourceCue, make_llm_translator, translate_cues
+
+        src_cues = [
+            SourceCue(idx, float(s.start), float(s.end), s.text.strip())
+            for idx, s in enumerate(segments, 1)
+        ]
+        translator = (
+            translator_fn
+            if callable(translator_fn)
+            else make_llm_translator(context.settings, context.project.work_dir)
+        )
+        translated = translate_cues(
+            src_cues,
+            lang,
+            translator=translator,
+            cache_path=context.project.work_dir / "cache" / "translations.json",
+        )
+        context.progress(0.4, f"synthesizing {len(translated)} segment(s)")
+
+        warnings: list[str] = []
+        clips: list[DubClip] = []
+        synth = synthesize_fn
+        if synth is None:
+            from studio.modules.manager import ModuleManager
+
+            mgr = ModuleManager()
+            if not mgr.installed("dub"):
+                warnings.append(
+                    "optional module 'dub' is not installed; install it via Modules & LLM "
+                    "to synthesize speech"
+                )
+        if callable(synth):
+            with tempfile.TemporaryDirectory(prefix=".dub-synth-", dir=dub_dir) as tmp_dir:
+                tmp = Path(tmp_dir)
+                for cue in translated:
+                    wav_out = tmp / f"seg_{cue.id:04d}.wav"
+                    produced = synth(cue.translated, lang, wav_out)
+                    if produced is not None and Path(produced).is_file():
+                        clips.append(DubClip(Path(produced), cue.start_s, cue.end_s))
+                assemble_dub_track(clips, duration_s, out_wav)
+        else:
+            assemble_dub_track([], duration_s, out_wav)
+
+        artifacts: list[Path] = [out_wav, report_path]
+        prog_mp4 = next(
+            (p for p in context.project.outputs.get("program", ())
+             if p.is_file() and p.suffix.lower() == ".mp4"),
+            None,
+        )
+        dub_video: Path | None = None
+        if prog_mp4 is not None and clips:
+            candidate = dub_dir / f"Episode_{lang}.mp4"
+            res = subprocess.run(
+                [
+                    "ffmpeg", "-nostdin", "-v", "error", "-y",
+                    "-i", str(prog_mp4), "-i", str(out_wav),
+                    "-map", "0:v:0", "-map", "1:a:0",
+                    "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+                    "-shortest", "-movflags", "+faststart", str(candidate),
+                ],
+                capture_output=True, text=True, check=False,
+            )
+            if not res.returncode and candidate.is_file():
+                dub_video = candidate
+                artifacts.append(dub_video)
+            else:
+                warnings.append(f"dub video mux failed: {res.stderr.strip()}")
+
         report_path.write_text(
             json.dumps(
                 {
@@ -154,7 +230,9 @@ class DubStage:
                     "target_language": lang,
                     "duration_s": round(duration_s, 3),
                     "audio_path": str(out_wav),
-                    "tts_module": "optional",
+                    "video_path": str(dub_video) if dub_video is not None else None,
+                    "segments_total": len(translated),
+                    "segments_synthesized": len(clips),
                 },
                 ensure_ascii=False,
                 indent=2,
@@ -162,5 +240,5 @@ class DubStage:
             encoding="utf-8",
         )
         context.progress(1.0, "dubbing report ready")
-        outputs = {**context.project.outputs, "dub": [out_wav, report_path]}
-        return StageOutput((out_wav, report_path), {"outputs": outputs})
+        outputs = {**context.project.outputs, "dub": artifacts}
+        return StageOutput(tuple(artifacts), {"outputs": outputs}, warnings=tuple(warnings))

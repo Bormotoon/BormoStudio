@@ -84,11 +84,16 @@ def render_voice_master(
             ))
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".master-", dir=output.parent) as temporary:
-        if crossgate in {"auto", "on"} and len(voices) >= 2:
+        if crossgate in {"auto", "on"} and len(voices) >= 1:
             from studio.core.crossgate import apply_crossgate_wav_files
 
+            offsets = {p.asset_id: float(p.offset_s) for p in placements if p.asset_id in voices}
             active_voices = apply_crossgate_wav_files(
-                voices, Path(temporary) / "crossgate", duck_db=crossgate_db
+                voices,
+                Path(temporary) / "crossgate",
+                duck_db=crossgate_db,
+                offsets_s=offsets,
+                split_stereo_mics=(len(voices) == 1 and crossgate == "on"),
             )
         else:
             active_voices = voices

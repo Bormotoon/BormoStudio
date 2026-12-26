@@ -33,6 +33,62 @@ def _cache_key(target_language: str, text: str) -> str:
     return hashlib.sha256(f"{target_language}\0{text}".encode()).hexdigest()[:20]
 
 
+TRANSLATE_CUES_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "cues": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "integer"},
+                    "text": {"type": "string"},
+                },
+                "required": ["id", "text"],
+                "additionalProperties": False,
+            },
+        }
+    },
+    "required": ["cues"],
+    "additionalProperties": False,
+}
+
+
+def make_llm_translator(
+    settings: dict[str, Any],
+    work_dir: Path | None = None,
+) -> Callable[[list[dict[str, Any]], str], list[dict[str, Any]]]:
+    """Build a batch subtitle translator backed by the configured LLM provider."""
+    def _translate(batch: list[dict[str, Any]], target_language: str) -> list[dict[str, Any]]:
+        if not batch:
+            return []
+        try:
+            from studio.llm.providers import role_provider
+
+            provider = role_provider(settings, "text", work_dir=work_dir)
+            prompt = (
+                f"Translate each subtitle cue into {target_language}. "
+                "Keep timing ids unchanged and preserve concise spoken style. "
+                "Return JSON matching the schema.\n"
+                f"Input: {json.dumps(batch, ensure_ascii=False)}"
+            )
+            result = provider.complete(prompt, schema=TRANSLATE_CUES_SCHEMA)
+            if isinstance(result, str):
+                data = json.loads(result)
+            elif isinstance(result, dict):
+                data = result
+            else:
+                return batch
+            cues_out = data.get("cues") if isinstance(data, dict) else None
+            if isinstance(cues_out, list):
+                return [item for item in cues_out if isinstance(item, dict)]
+        except Exception:
+            return batch
+        return batch
+
+    return _translate
+
+
 def translate_cues(
     cues: Sequence[SourceCue],
     target_language: str,

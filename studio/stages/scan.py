@@ -145,6 +145,23 @@ def scan(
         chapter_of = chapter_roots.setdefault(chapter_key, ids[path]) if chapter_key else None
         if chapter_of == ids[path]:
             chapter_of = None
+        tc = info.timecode
+        if not tc and info.audio_codec and info.duration_s >= 1.0:
+            try:
+                from studio.core.media import decode_audio_f32
+                from studio.core.timecode import decode_ltc_timecode
+
+                samples = decode_audio_f32(
+                    path,
+                    sample_rate=48000,
+                    channels=1,
+                    stream_index=info.audio_stream_index,
+                    duration_s=min(5.0, float(info.duration_s)),
+                )
+                ltc_fps = info.fps or "25"
+                tc = decode_ltc_timecode(samples, 48000, fps=ltc_fps)
+            except (OSError, RuntimeError, ValueError):
+                tc = None
         asset = Asset(
             ids[path],
             relative,
@@ -155,6 +172,7 @@ def scan(
             chapter_of,
             {"media_info": {
                 **info.to_dict(),
+                **({"timecode": tc} if tc else {}),
                 "recorded_at": recorded_at(path, info.tags, info.duration_s,
                                            info.audio_sample_rate),
             }},

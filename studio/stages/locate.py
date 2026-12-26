@@ -164,9 +164,57 @@ def locate_project(
         pan = effective_audio(recorder).pan
         stream = info.get("audio_stream_index")
         found: dict[str, Located] = {}
+        # SMPTE / LTC timecode match when both recorder and camera carry timecode.
+        rec_tc = info.get("timecode")
+        rec_fps = info.get("fps") or "25"
+        if isinstance(rec_tc, str) and rec_tc.strip():
+            from studio.core.timecode import parse_smpte_timecode
+
+            try:
+                rec_tc_s = parse_smpte_timecode(rec_tc, rec_fps)
+            except ValueError:
+                rec_tc_s = None
+            if rec_tc_s is not None:
+                for camera in cameras:
+                    cam_info = camera.manual.get("media_info", {})
+                    cam_tc = cam_info.get("timecode")
+                    if not isinstance(cam_tc, str) or not cam_tc.strip():
+                        continue
+                    try:
+                        cam_tc_s = parse_smpte_timecode(cam_tc, cam_info.get("fps") or rec_fps)
+                    except ValueError:
+                        continue
+                    predicted = cam_tc_s - rec_tc_s
+                    if not (-2.0 <= predicted <= duration + 2.0):
+                        continue
+                    clamped = max(0.0, min(duration, predicted))
+                    if camera.id in windows and windows[camera.id]:
+                        span = (
+                            max(0.0, clamped - 5.0),
+                            min(duration, clamped + _duration(camera) + 5.0),
+                        )
+                        result = (
+                            search_many(
+                                source,
+                                {camera.id: windows[camera.id]},
+                                span,
+                                pan=pan,
+                                stream=stream,
+                                workers=workers,
+                                strict=True,
+                            ).get(camera.id)
+                            if span[1] > span[0]
+                            else None
+                        )
+                        if result is not None:
+                            found[camera.id] = Located(result[0], result[1], "timecode")
+                            continue
+                    found[camera.id] = Located(clamped, 100.0, "timecode")
         # A clock offset learned on an earlier run narrows the search per camera:
         # the clip's own one first, else one its group agreed on.
         for camera in cameras:
+            if camera.id in found:
+                continue
             own = previous_positions.get(camera.id, {}).get(recorder.id, {}).get("delta_s")
             delta = own if own is not None else group_hints.get(
                 f"{_group(camera)}|{recorder.id}")

@@ -137,9 +137,16 @@ class ReelsStage:
             for language in ("ru", "en")
             for name in ("chunk", "cleanup", "judge", "context")
         ]
+        custom_moments_path = project.work_dir / "custom_moments.json"
+        custom_digest = (
+            custom_moments_path.read_text(encoding="utf-8")
+            if custom_moments_path.is_file()
+            else ""
+        )
         return stable_fingerprint(
-            "reels-select-v12",
+            "reels-select-v13",
             content,
+            custom_digest,
             fingerprint_view("reels", reels),
             prompts,
             model_identity(settings),
@@ -583,9 +590,35 @@ class ReelsStage:
         summary = directory / "reels_summary.md"
         report = directory / "report.json"
         rejected_path = directory / "rejected_candidates.json"
+        serialized = [record.to_dict() for record in final]
+        custom_path = context.project.work_dir / "custom_moments.json"
+        if custom_path.is_file():
+            try:
+                custom_items = json.loads(custom_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                custom_items = []
+            if isinstance(custom_items, list):
+                for idx, item in enumerate(custom_items, 1):
+                    if not isinstance(item, dict):
+                        continue
+                    try:
+                        cs = float(item["start"])
+                        ce = float(item["end"])
+                    except (KeyError, TypeError, ValueError):
+                        continue
+                    if ce <= cs:
+                        continue
+                    serialized.append({
+                        "candidate_id": f"custom-{idx:03d}",
+                        "start": cs,
+                        "end": ce,
+                        "title": str(item.get("title") or f"Custom {idx}"),
+                        "hook": str(item.get("hook") or item.get("title") or ""),
+                        "score": float(item.get("score") or 10.0),
+                        "source": "custom",
+                    })
         moments.write_text(
-            json.dumps([record.to_dict() for record in final], ensure_ascii=False, indent=2)
-            + "\n",
+            json.dumps(serialized, ensure_ascii=False, indent=2) + "\n",
             encoding="utf-8",
         )
         summary.write_text(_summary(final), encoding="utf-8")

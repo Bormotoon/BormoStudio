@@ -124,8 +124,12 @@ class RoughcutStage:
                  for language in ("ru", "en")],
                 task_texts(),
             )
+        overrides_path = project.work_dir / "edit-overrides.json"
+        overrides_digest = (
+            overrides_path.read_text(encoding="utf-8") if overrides_path.is_file() else ""
+        )
         return stable_fingerprint(
-            "roughcut-v6", content, project.placements,
+            "roughcut-v7", content, overrides_digest, project.placements,
             _sha256(source, project.work_dir) if source and source.is_file() else "missing",
             fingerprint_view("roughcut", settings.get("roughcut", {})), llm_identity,
         )
@@ -204,8 +208,38 @@ class RoughcutStage:
         )
         overrides = context.project.work_dir / "edit-overrides.json"
         if overrides.is_file():
-            decisions = json.loads(overrides.read_text(encoding="utf-8"))
-            edit = apply_cut_overrides(edit, transcript.duration, decisions)
+            raw_ov = json.loads(overrides.read_text(encoding="utf-8"))
+            if isinstance(raw_ov, dict):
+                bool_decisions = {
+                    k: v for k, v in raw_ov.items() if isinstance(k, str) and isinstance(v, bool)
+                }
+                manual_raw = raw_ov.get("manual_cuts")
+                if isinstance(manual_raw, list):
+                    extra_cuts: list[Cut] = []
+                    for idx, item in enumerate(manual_raw, 1):
+                        if not isinstance(item, dict):
+                            continue
+                        try:
+                            ms = max(0.0, float(item.get("start_s", item.get("start", 0.0))))
+                            me = min(
+                                float(transcript.duration),
+                                float(item.get("end_s", item.get("end", ms))),
+                            )
+                        except (TypeError, ValueError):
+                            continue
+                        if me <= ms:
+                            continue
+                        cid = str(item.get("id") or f"manual-{idx:03d}")
+                        note = str(item.get("note") or "manual cut")
+                        extra_cuts.append(Cut(cid, ms, me, "manual", note, True))
+                    if extra_cuts:
+                        edit = EditList(
+                            edit.mode,
+                            edit.keep,
+                            (*edit.cuts, *extra_cuts),
+                            edit.markers,
+                        )
+                edit = apply_cut_overrides(edit, transcript.duration, bool_decisions)
         output = context.work_dir / "stages" / "roughcut" / "edit.json"
         edit.save(output)
         outputs = {**context.project.outputs, "roughcut": [output]}

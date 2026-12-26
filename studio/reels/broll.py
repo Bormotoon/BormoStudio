@@ -138,6 +138,72 @@ def search_stock_broll(
     return []
 
 
+def fetch_stock_broll_clips(
+    segments: Sequence[tuple[float, float, str]],
+    provider: str,
+    cache_dir: Path,
+    *,
+    max_clips: int = 3,
+    timeout_s: float = 10.0,
+) -> list[BrollAsset]:
+    """Opt-in downloader for Pexels/Pixabay B-roll clips cached under ``cache_dir``.
+
+    Never logs API keys. Returns an empty list when ``provider == 'off'`` or no key is set.
+    """
+    if provider not in {"pexels", "pixabay"} or not segments:
+        return []
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    downloaded: list[BrollAsset] = []
+    seen_ids: set[str] = set()
+    for _start, _end, text in segments:
+        if len(downloaded) >= max_clips:
+            break
+        words = [w for w in re.findall(r"[^\W\d_]+", text.lower(), flags=re.UNICODE) if len(w) >= 4]
+        if not words:
+            continue
+        query = " ".join(words[:3])
+        hits = search_stock_broll(query, provider, timeout_s=timeout_s)
+        for hit in hits:
+            if len(downloaded) >= max_clips:
+                break
+            hit_id = str(hit.get("id") or "").strip()
+            if not hit_id or hit_id in seen_ids:
+                continue
+            dl_url = ""
+            if provider == "pexels":
+                files = hit.get("video_files") if isinstance(hit.get("video_files"), list) else []
+                mp4s = [
+                    f for f in files
+                    if isinstance(f, dict) and str(f.get("file_type", "")).startswith("video/mp4")
+                    and f.get("link")
+                ]
+                if mp4s:
+                    mp4s.sort(key=lambda f: int(f.get("width") or 0))
+                    dl_url = str(mp4s[0]["link"])
+            else:
+                vids = hit.get("videos") if isinstance(hit.get("videos"), dict) else {}
+                for tier in ("medium", "small", "tiny"):
+                    info = vids.get(tier)
+                    if isinstance(info, dict) and info.get("url"):
+                        dl_url = str(info["url"])
+                        break
+            if not dl_url:
+                continue
+            safe_id = re.sub(r"[^A-Za-z0-9_-]+", "_", hit_id)
+            dest = cache_dir / f"{provider}_{safe_id}.mp4"
+            if not dest.is_file():
+                try:
+                    with urllib.request.urlopen(dl_url, timeout=timeout_s) as resp:
+                        tmp = dest.with_suffix(".mp4.tmp")
+                        tmp.write_bytes(resp.read())
+                        tmp.replace(dest)
+                except (urllib.error.URLError, TimeoutError, OSError):
+                    continue
+            seen_ids.add(hit_id)
+            downloaded.append(BrollAsset(path=dest, tags=tuple(words[:3])))
+    return downloaded
+
+
 def apply_broll_overlays(
     video_path: Path,
     inserts: Sequence[BrollInsert],

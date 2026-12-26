@@ -181,3 +181,66 @@ def has_vidstab(ffmpeg_bin: str = "ffmpeg") -> bool:
         return False
     text = res.stdout or ""
     return "vidstabdetect" in text and "vidstabtransform" in text
+
+
+def stabilize_video(
+    video_path: Path,
+    output_path: Path,
+    cache_dir: Path,
+    *,
+    shakiness: int = 5,
+    smoothing: int = 10,
+) -> tuple[Path, str | None]:
+    """Two-pass vidstab stabilization with cached ``.trf`` motion vectors.
+
+    Returns ``(result_path, warning_or_none)``. Falls back gracefully to
+    ``video_path`` when ffmpeg lacks ``vidstabdetect``/``vidstabtransform``.
+    """
+    if not has_vidstab():
+        return video_path, "ffmpeg lacks vidstab filters; skipping stabilization"
+    if not video_path.is_file():
+        return video_path, f"video not found for stabilization: {video_path}"
+
+    from studio.core.digest import file_digest
+
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    digest = file_digest(video_path)[:16]
+    trf_path = cache_dir / f"{video_path.stem}_{digest}.trf"
+    if not trf_path.is_file():
+        with tempfile.TemporaryDirectory(prefix=".vidstab-", dir=cache_dir) as tmp_dir:
+            tmp_trf = Path(tmp_dir) / "transforms.trf"
+            detect_cmd = [
+                "ffmpeg", "-nostdin", "-v", "error", "-y",
+                "-i", str(video_path.resolve()),
+                "-vf", f"vidstabdetect=shakiness={int(shakiness)}:result=transforms.trf",
+                "-f", "null", "-",
+            ]
+            res = subprocess.run(
+                detect_cmd, cwd=tmp_dir, capture_output=True, text=True, check=False
+            )
+            if res.returncode or not tmp_trf.is_file():
+                return video_path, f"vidstabdetect failed: {res.stderr.strip()}"
+            tmp_trf.replace(trf_path)
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".vidstab-out-", dir=output_path.parent) as tmp_dir:
+        tmp = Path(tmp_dir)
+        local_trf = tmp / "transforms.trf"
+        local_trf.write_bytes(trf_path.read_bytes())
+        tmp_out = tmp / f"out{output_path.suffix or '.mp4'}"
+        trans_cmd = [
+            "ffmpeg", "-nostdin", "-v", "error", "-y",
+            "-i", str(video_path.resolve()),
+            "-vf", f"vidstabtransform=input=transforms.trf:smoothing={int(smoothing)}",
+            "-c:v", "libx264", "-preset", "fast", "-crf", "18", "-pix_fmt", "yuv420p",
+            "-c:a", "copy",
+            "-movflags", "+faststart",
+            str(tmp_out),
+        ]
+        res = subprocess.run(
+            trans_cmd, cwd=tmp_dir, capture_output=True, text=True, check=False
+        )
+        if res.returncode:
+            return video_path, f"vidstabtransform failed: {res.stderr.strip()}"
+        tmp_out.replace(output_path)
+    return output_path, None
