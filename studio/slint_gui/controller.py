@@ -2150,7 +2150,12 @@ class StudioController:
         if self.source is None:
             return
         studio_dir = self.source / "_studio"
-        if getattr(self, "workflow", "") == "clips":
+        deliver_cfg = getattr(getattr(self, "_project_settings", None), "deliver", None)
+        ready_name = str(deliver_cfg.folder_name) if deliver_cfg is not None else "READY"
+        ready_dir = self.source / ready_name
+        if ready_dir.is_dir():
+            target = ready_dir
+        elif getattr(self, "workflow", "") == "clips":
             reels_dir = studio_dir / "stages" / "reel_render"
             fallback = studio_dir if studio_dir.exists() else self.source
             target = reels_dir if reels_dir.exists() else fallback

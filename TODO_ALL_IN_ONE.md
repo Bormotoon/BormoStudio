@@ -137,7 +137,8 @@
     - Обеспечить консистентный сдвиг `edited`-транскрипта, субтитров и YouTube-глав (`00:00 Тизер`, затем основное вступление).
   - **Критерий приёмки и тесты:** реальный рендер `program.mp4` с `cold_open=True`: длительность увеличивается ровно на длину тизера, `edited`-транскрипт и `program_report` (`timeline_to_rendered`) точно соответствуют кадрам тизера + выпуска; FCPXML/XMEML содержат клипы тизера в начале и маркер перехода.
 
-- [~] **T09. Стадия финальной доставки `deliver` — чистая папка `READY/` с человеческими именами**
+- [x] **T09. Стадия финальной доставки `deliver` — чистая папка `READY/` с человеческими именами**
+  - Evidence: `studio/stages/deliver.py`, `studio/stages/worker.py`, `studio/core/settings.py`, `studio/core/settings_schema.py`, `studio/slint_gui/controller.py`, `tests/stages/test_deliver.py`. `pytest -q` -> 35 passed (structure, Cyrillic collision-free reel names ≤80 UTF-8 bytes, FCPXML valid ref & broken XMEML ref warning, stale file cleanup, idempotent re-run, 0 JSON pollution in READY/); `ruff` clean; `mypy` clean (5 files); 0 forbidden markers.
   - **Файлы:** `[NEW] studio/stages/deliver.py`, `studio/stages/worker.py`, `studio/stages/runner.py`, `studio/cli/main.py`, `studio/core/settings.py`, `studio/core/settings_schema.py`, `studio/slint_gui/controller.py`, `tests/stages/test_deliver.py`.
   - **Реализация:**
     - Новая стадия `DeliverStage` (`id = "deliver"`, `after = ("export", "program", "program_subtitles", "reel_render", "text", "publish_pack")`, все в `optional_after`, `gpu = GpuUse.NONE`).
@@ -150,7 +151,7 @@
       - `MANIFEST.txt` — краткая человекочитаемая сводка что готово, где лежит и какие предупреждения (если были).
     - Кнопка «Открыть папку экспорта» в Slint GUI (`_open_export_folder`) открывает `READY/` (если она существует).
   - **Критерий приёмки и тесты:** проверка структуры `READY/`, человеческих кириллических имён рилсов без коллизий, валидности всех путей в FCPXML/XMEML из `02_Edit_Projects/` (ни одной битой ссылки на медиа!), идемпотентности при повторном запуске и отсутствии старых удалённых файлов.
-  - [ ] **T10. Единый сквозной UX «Одна кнопка» и «Drop Anything» в Slint GUI + `bstudio auto`**
+  - [~] **T10. Единый сквозной UX «Одна кнопка» и «Drop Anything» в Slint GUI + `bstudio auto`**
   - **Файлы:** `[NEW] studio/core/recipes.py`, `studio/slint_gui/ui/app.slint`, `studio/slint_gui/controller.py`, `studio/slint_gui/i18n.py`, `studio/slint_gui/ui/i18n.slint`, `studio/cli/main.py`, `tests/core/test_recipes.py`, `tests/gui/test_slint_gui.py`.
   - **Реализация:**
     - Создать `studio/core/recipes.py` — детерминированный детектор сценария `detect_recipe(source_paths) -> DetectedRecipe`:

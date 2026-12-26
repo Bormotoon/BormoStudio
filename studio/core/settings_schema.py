@@ -580,6 +580,15 @@ SECTIONS: tuple[Section, ...] = (
             Item("prompt_language", "Prompt language"),
         )),
     )),
+    Section("deliver", "Delivery folder", (
+        Group("Output", (
+            Item("enabled", "Assemble READY delivery folder",
+                 "Links/copies final videos, NLE projects, reels, texts and thumbnails into "
+                 "a clean human-named folder without intermediate JSON files."),
+            Item("folder_name", "Delivery folder name",
+                 "Relative to the source folder (e.g. READY) or an absolute path."),
+        )),
+    )),
     Section("llm", "Local LLM server", (
         Group("Owned llama-server", (
             Item("managed", "Launch owned llama-server for LLM processing"),

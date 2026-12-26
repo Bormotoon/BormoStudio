@@ -556,6 +556,12 @@ class PublishSettings:
 
 
 @dataclass(slots=True)
+class DeliverSettings:
+    enabled: bool = True
+    folder_name: str = "READY"
+
+
+@dataclass(slots=True)
 class Settings:
     llm: LlmSettings = field(default_factory=LlmSettings)
     scan: ScanSettings = field(default_factory=ScanSettings)
@@ -569,6 +575,7 @@ class Settings:
     text: TextSettings = field(default_factory=TextSettings)
     reels: ReelsSettings = field(default_factory=ReelsSettings)
     publish: PublishSettings = field(default_factory=PublishSettings)
+    deliver: DeliverSettings = field(default_factory=DeliverSettings)
     fetch: FetchSettings = field(default_factory=FetchSettings)
     batch: BatchSettings = field(default_factory=BatchSettings)
 
@@ -624,6 +631,8 @@ LATER_DEFAULTS: dict[str, Any] = {
     "program.cold_open_clips": 2,
     "program.cold_open_max_s": 20.0,
     "program.cold_open_bumper": "",
+    "deliver.enabled": True,
+    "deliver.folder_name": "READY",
     "reels.censor_audio": "off",
     "reels.music_path": "",
     "sync.crossgate": "auto",
@@ -854,6 +863,11 @@ def validate_settings(settings: Settings) -> None:
         raise SettingsError("batch.notify_webhook must be an http(s) URL")
     if not 1 <= settings.publish.thumbnail_count <= 24:
         raise SettingsError("publish.thumbnail_count must be between 1 and 24")
+    folder = settings.deliver.folder_name.strip()
+    if not folder or "\x00" in folder or "\n" in folder:
+        raise SettingsError("deliver.folder_name must be a non-empty single-line path")
+    if ".." in Path(folder).parts:
+        raise SettingsError("deliver.folder_name must not contain '..'")
     _non_negative("batch.min_free_disk_gb", settings.batch.min_free_disk_gb)
     for name in ("cut_lead_s", "max_switches", "switch_window_s", "max_shot_s"):
         _non_negative(f"program.{name}", getattr(settings.program, name))
@@ -1210,6 +1224,7 @@ def _construct(data: dict[str, Any]) -> Settings:
             text=TextSettings(**_section(data, "text")),
             reels=ReelsSettings(**_section(data, "reels")),
             publish=PublishSettings(**_section(data, "publish")),
+            deliver=DeliverSettings(**_section(data, "deliver")),
             fetch=FetchSettings(**_section(data, "fetch")),
             batch=BatchSettings(**_section(data, "batch")),
         )
