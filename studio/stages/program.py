@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from studio.core.av_calibration import calibration_view, picture_placement, picture_shifts
-from studio.core.media import build_atempo_chain, seek_input
+from studio.core.media import BT709_TAG_ARGS, build_atempo_chain, seek_input, should_tonemap
 from studio.core.project import AssetRole, Project, describe_artifact, stable_fingerprint
 from studio.core.timeline import (
     EditMap,
@@ -101,6 +101,7 @@ class ProgramStage:
             crossfade_ms=float(conf.get("crossfade_ms", 10.0)),
             max_height=max_height_raw if max_height_raw > 0 else None,
             picture_shift=picture_shifts(context.project, context.settings),
+            hdr_to_sdr=str(conf.get("hdr_to_sdr", "auto")),
             progress=context.progress,
         )
         transcript_ranges: list[KeepRange] = []
@@ -291,6 +292,7 @@ def render_project_program(
     crossfade_ms: float = 0.0,
     max_height: int | None = None,
     picture_shift: Mapping[str, float] | None = None,
+    hdr_to_sdr: str = "auto",
     progress: Any = None,
 ) -> dict[str, object]:
     """Render ``edit``; ``max_height`` makes a fast low-resolution proxy;
@@ -342,10 +344,12 @@ def render_project_program(
             command = ["ffmpeg", "-nostdin", "-v", "error", "-y", *choice.input_options, *(
                 [*video_seek, "-i", str(piece.video)] if piece.video is not None else
                 ["-f", "lavfi", "-i", f"color=c=black:s={width}x{height}:r={fps}"])]
+            tonemap = should_tonemap(piece.video, hdr_to_sdr) if piece.video is not None else None
+            tonemap_part = f",{tonemap}" if tonemap else ""
             vaapi_tail = f",{choice.vf_suffix}" if choice.vf_suffix else ""
             video = (
                 f"[0:v]trim=start={video_in}:duration={duration},"
-                f"setpts={piece.rate}*(PTS-STARTPTS),"
+                f"setpts={piece.rate}*(PTS-STARTPTS){tonemap_part},"
                 f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
                 f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,"
                 f"fps={fps},tpad=stop_mode=clone:stop_duration={rendered_duration},"
@@ -378,6 +382,7 @@ def render_project_program(
                     *(["-preset", "ultrafast", "-crf", "30"]
                       if max_height is not None and codec == "libx264" else []),
                     *([] if codec == "h264_vaapi" else ["-pix_fmt", "yuv420p"]),
+                    *(BT709_TAG_ARGS if tonemap else ()),
                     *map_args,
                     "-t",
                     str(rendered_duration),

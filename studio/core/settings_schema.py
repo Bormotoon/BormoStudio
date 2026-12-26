@@ -322,6 +322,9 @@ SECTIONS: tuple[Section, ...] = (
             Item("burn_subtitles", "Burn subtitles"),
             Item("encoder", "Video encoder",
                  "auto tries NVENC / VideoToolbox and falls back to the CPU."),
+            Item("hdr_to_sdr", "HDR to SDR tone-mapping",
+                 "auto detects HLG / PQ / BT.2020 and converts to Rec.709 SDR; on forces "
+                 "conversion; off disables it."),
             Item("max_height", "Draft height, px",
                  "360, 540, 720 or 1080 (0 = keep source resolution)."),
             Item("fps", "Frame rate", "auto, or a rate such as 25 or 30000/1001."),

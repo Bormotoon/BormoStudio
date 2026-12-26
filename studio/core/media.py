@@ -9,6 +9,7 @@ import tempfile
 from collections.abc import Iterator
 from dataclasses import asdict, dataclass
 from fractions import Fraction
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -137,6 +138,10 @@ class MediaInfo:
     tags: dict[str, str]
     audio_bits_per_sample: int | None = None
     audio_sample_fmt: str | None = None
+    color_transfer: str | None = None
+    color_primaries: str | None = None
+    color_space: str | None = None
+    pix_fmt: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -198,7 +203,95 @@ def probe(path: Path, timeout_s: float = 30.0) -> MediaInfo:
             or _int((audio or {}).get("bits_per_sample"))
         ),
         audio_sample_fmt=(audio or {}).get("sample_fmt"),
+        color_transfer=((video or {}).get("color_transfer") or None),
+        color_primaries=((video or {}).get("color_primaries") or None),
+        color_space=((video or {}).get("color_space") or None),
+        pix_fmt=((video or {}).get("pix_fmt") or None),
     )
+
+
+HDR_TRANSFERS = frozenset({"arib-std-b67", "smpte2084"})
+HDR_SPACES = frozenset({"bt2020nc", "bt2020c", "bt2020-10", "bt2020-12"})
+HDR_PRIMARIES = frozenset({"bt2020"})
+ZSCALE_TONEMAP_FILTER = (
+    "zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,"
+    "tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p"
+)
+COLORSPACE_FALLBACK_FILTER = "colorspace=all=bt709:iall=bt2020:fast=1,format=yuv420p"
+BT709_TAG_ARGS = ("-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709")
+
+
+def is_hdr(info: MediaInfo) -> bool:
+    """Return True when ``info`` describes HLG, PQ/HDR10, or BT.2020 HDR video."""
+    transfer = (info.color_transfer or "").strip().lower()
+    primaries = (info.color_primaries or "").strip().lower()
+    space = (info.color_space or "").strip().lower()
+    if transfer in HDR_TRANSFERS:
+        return True
+    if primaries in HDR_PRIMARIES or space in HDR_SPACES:
+        return True
+    return False
+
+
+@lru_cache(maxsize=8)
+def _ffmpeg_filters(ffmpeg_bin: str = "ffmpeg") -> frozenset[str]:
+    """Cached set of video/audio filter names compiled into ``ffmpeg_bin``."""
+    try:
+        result = subprocess.run(
+            [ffmpeg_bin, "-nostdin", "-hide_banner", "-filters"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return frozenset()
+    names: set[str] = set()
+    for line in (result.stdout or "").splitlines():
+        parts = line.split()
+        if len(parts) >= 3 and "->" in parts[2]:
+            names.add(parts[1])
+    return frozenset(names)
+
+
+def hdr_to_sdr_filter(
+    ffmpeg_bin: str = "ffmpeg",
+    *,
+    mode: str = "auto",
+    info: MediaInfo | None = None,
+) -> str | None:
+    """Return an ffmpeg HDR→SDR Rec.709 filter expression, or ``None`` when not needed."""
+    normalized = mode.strip().lower()
+    if normalized == "off":
+        return None
+    if normalized == "auto" and (info is None or not is_hdr(info)):
+        return None
+    available = _ffmpeg_filters(ffmpeg_bin)
+    if "zscale" in available and "tonemap" in available:
+        return ZSCALE_TONEMAP_FILTER
+    if "colorspace" in available:
+        return COLORSPACE_FALLBACK_FILTER
+    return "format=yuv420p"
+
+
+def should_tonemap(
+    path: Path | None,
+    mode: str = "auto",
+    *,
+    ffmpeg_bin: str = "ffmpeg",
+) -> str | None:
+    """Probe ``path`` (when ``mode == 'auto'``) and return the tone-map filter or ``None``."""
+    normalized = mode.strip().lower()
+    if normalized == "off":
+        return None
+    if normalized == "on":
+        return hdr_to_sdr_filter(ffmpeg_bin, mode="on")
+    if path is None or not path.is_file():
+        return None
+    try:
+        info = probe(path)
+    except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired):
+        return None
+    return hdr_to_sdr_filter(ffmpeg_bin, mode="auto", info=info)
 
 
 def _video_rate(video: dict[str, Any] | None) -> tuple[Fraction | None, bool]:

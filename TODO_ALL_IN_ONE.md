@@ -70,7 +70,8 @@
     - Обновить `video_codec_args()` в `reel_codec.py` и `CHOICES` для `program.encoder` и `reels.encoder`.
     - Обновить `inspect_compute()` в `capabilities.py` и `bstudio doctor`.
   - **Тесты:** unit-тесты для всех 5 аппаратных веток, fallback при ошибке/таймауте, явный выбор vs `auto`, тест `test_program_encoder.py` и `test_reel_codec`.
-  - [~] **T03. Автоматический HDR (10-bit HLG / PQ / Dolby Vision) → SDR Rec.709 Tone-Mapping**
+  - [x] **T03. Автоматический HDR (10-bit HLG / PQ / Dolby Vision) → SDR Rec.709 Tone-Mapping**
+    - Evidence: `studio/core/media.py`, `studio/core/settings.py`, `studio/core/settings_schema.py`, `studio/stages/program.py`, `studio/stages/reel_render.py`, `studio/stages/reel_finish.py`, `tests/stages/test_hdr_tonemap.py`. `pytest -q` -> 13 passed (real ffmpeg 10-bit HLG `arib-std-b67` & PQ `smpte2084` -> `yuv420p`/`bt709`, SDR skipped, zscale & colorspace fallback verified); `ruff` clean; `mypy` clean (6 files); 0 forbidden markers. Audit fixed: duplicate local import in `reel_render.py:1218` and YAML 1.1 quoting for `on`/`off` in CLI overrides test.
   - **Файлы:** `studio/core/media.py`, `studio/stages/scan.py`, `studio/stages/program.py`, `studio/stages/reel_render.py`, `studio/core/settings.py`, `studio/core/settings_schema.py`, `tests/stages/test_hdr_tonemap.py`.
   - **Реализация:**
     - В `MediaInfo` (`studio/core/media.py`) извлекать из видеопотока `color_transfer`, `color_primaries`, `color_space`, `pix_fmt`.
@@ -79,7 +80,7 @@
     - Применять автоматически в `program.py` и `reel_render.py` (включая single-pass, обложки и стоп-кадры) только когда источник HDR (или `on`), не затрагивая SDR-файлы.
   - **Критерий приёмки и тесты:** реальный синтетический 10-bit HLG и PQ файл через `ffmpeg` → `probe()` определяет HDR → `program.mp4` и `reel-001.mp4` выходят в `yuv420p` / `bt709` без провала контраста; SDR-исходник фильтр не получает.
 
-- [ ] **T04. Студийный аудио-мастеринг «Broadcast Sound», авто-запикивание и музыка с авто-дакингом**
+- [~] **T04. Студийный аудио-мастеринг «Broadcast Sound», авто-запикивание и музыка с авто-дакингом**
   - **Файлы:** `[NEW] studio/core/audio_master.py`, `studio/stages/program.py`, `studio/stages/program_audio.py`, `studio/stages/sync_outputs.py`, `studio/stages/reel_render.py`, `studio/stages/reel_finish.py`, `studio/core/settings.py`, `studio/core/settings_schema.py`, `tests/core/test_audio_master.py`.
   - **Реализация:**
     - Создать единый модуль `studio/core/audio_master.py` со студийной цепочкой FFmpeg:

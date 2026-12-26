@@ -25,7 +25,7 @@ from studio.core.caption_styles import (
 from studio.core.digest import file_digest
 from studio.core.framing import load_reel_overrides, overrides_path, reel_settings
 from studio.core.launch import frozen_root
-from studio.core.media import probe
+from studio.core.media import BT709_TAG_ARGS, probe, should_tonemap
 from studio.core.names import models_dir
 from studio.core.proc import run_logged
 from studio.core.project import Project, stable_fingerprint
@@ -263,6 +263,11 @@ class ReelRenderStage:
             if len(batch_items) > 1:
                 context.progress(0.05, f"tracking {len(batch_items)} reels")
                 batch_tracking = tracking_filter_batch(batch_items, settings)
+        hdr_mode = str(
+            (context.settings.get("program") or {}).get("hdr_to_sdr", "auto")
+            if isinstance(context.settings.get("program"), dict)
+            else "auto"
+        )
         total_moments = max(1, len(moments))
         sync_lock = threading.Lock()
         progress_lock = threading.Lock()
@@ -365,6 +370,7 @@ class ReelRenderStage:
                     title=title if layout == "title" else "",
                     title_settings=reel if layout == "title" else None,
                     precomputed_tracking=precomputed,
+                    hdr_to_sdr=hdr_mode,
                 )
             elif (
                 transcript.time_domain is TimeDomain.TIMELINE
@@ -404,6 +410,7 @@ class ReelRenderStage:
                     precomputed_tracking=precomputed,
                     audio_source=tl_piece.audio if separate_audio else None,
                     audio_start=tl_piece.audio_in_s if separate_audio else None,
+                    hdr_to_sdr=hdr_mode,
                 )
             else:
                 render_reel_source(context.project, context.settings, transcript,
@@ -429,6 +436,7 @@ class ReelRenderStage:
                         title_duration=duration,
                         title_settings=reel if layout == "title" else None,
                         precomputed_tracking=precomputed,
+                        hdr_to_sdr=hdr_mode,
                     )
                     framed.replace(video)
             if layout != "audiogram":
@@ -467,7 +475,7 @@ class ReelRenderStage:
             cover = None
             if settings.get("covers", True):
                 cover = folder / f"{stem}-cover.jpg"
-                render_cover(video, cover, duration / 3)
+                render_cover(video, cover, duration / 3, hdr_to_sdr=hdr_mode)
                 local_artifacts.append(cover)
             published_video = context.project.work_dir / video.relative_to(context.work_dir)
             local = clip_transcript(transcript, start, end, published_video)
@@ -982,12 +990,16 @@ def render_edited_reel_single_pass(
     precomputed_tracking: dict[str, Any] | None = None,
     audio_source: Path | None = None,
     audio_start: float | None = None,
+    hdr_to_sdr: str = "auto",
 ) -> dict[str, object]:
     """Encode trim + fps + framing/tracking + optional title band in ONE ffmpeg pass."""
     frame_filter, tracking, found, width, height = _framing_filter_expr(
         source, area_settings, precomputed_tracking=precomputed_tracking
     )
+    tonemap = should_tonemap(source, hdr_to_sdr)
     chain = [f"fps={fps}"]
+    if tonemap:
+        chain.append(tonemap)
     if frame_filter:
         chain.append(frame_filter)
     codec_settings = title_settings if title_settings is not None else area_settings
@@ -1028,6 +1040,7 @@ def render_edited_reel_single_pass(
             "-vf",
             ",".join(chain),
             *video_codec_args(codec_settings),
+            *(BT709_TAG_ARGS if tonemap else ()),
             "-c:a",
             "aac",
             "-movflags",
@@ -1049,11 +1062,17 @@ def reframe_video(
     title_duration: float = 0.0,
     title_settings: dict[str, Any] | None = None,
     precomputed_tracking: dict[str, Any] | None = None,
+    hdr_to_sdr: str = "auto",
 ) -> dict[str, object]:
     frame_filter, tracking, found, width, height = _framing_filter_expr(
         video, settings, precomputed_tracking=precomputed_tracking
     )
-    chain = [frame_filter] if frame_filter else []
+    tonemap = should_tonemap(video, hdr_to_sdr)
+    chain: list[str] = []
+    if tonemap:
+        chain.append(tonemap)
+    if frame_filter:
+        chain.append(frame_filter)
     codec_settings = title_settings if title_settings is not None else settings
     with tempfile.TemporaryDirectory(prefix="bstudio-reframe-") as temporary:
         if title_settings is not None:
@@ -1084,6 +1103,7 @@ def reframe_video(
                 "-map",
                 "0:a:0?",
                 *video_codec_args(codec_settings),
+                *(BT709_TAG_ARGS if tonemap else ()),
                 "-c:a",
                 "copy",
                 "-movflags",

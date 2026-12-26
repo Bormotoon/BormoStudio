@@ -196,6 +196,7 @@ class ProgramSettings:
     encoder: str = "auto"
     fps: str = "auto"
     max_height: int = 720
+    hdr_to_sdr: str = "auto"
     speaker_cameras: dict[str, str] = field(default_factory=dict)
     min_shot_s: float = 1.0
     cut_lead_s: float = 0.2
@@ -588,6 +589,7 @@ LATER_DEFAULTS: dict[str, Any] = {
     "sync.pause_duck_min_pause_s": 0.6,
     "reels.faceless_shots": "fit",
     "reels.caption_ass_style": "",
+    "program.hdr_to_sdr": "auto",
     "speakers.cascade_confident": 0.95,
     "speakers.cascade_vision": True,
     "speakers.cascade_llm": True,
@@ -642,6 +644,7 @@ CHOICES: dict[str, tuple[str, ...]] = {
     "roughcut.llm_prompt_language": ("auto", "ru", "en"),
     "export.markers": ("cuts", "all", "none"),
     "program.encoder": ("auto", "nvenc", "videotoolbox", "qsv", "amf", "vaapi", "libx264", "cpu"),
+    "program.hdr_to_sdr": ("auto", "on", "off"),
     "speakers.method": ("auto", "mics", "pyannote", "cascade", "off"),
     "speakers.device": ("auto", "cuda", "mps", "cpu"),
     "text.prompt_language": ("auto", "ru", "en"),

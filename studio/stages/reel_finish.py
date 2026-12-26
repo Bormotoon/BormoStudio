@@ -9,7 +9,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from studio.core.media import probe
+from studio.core.media import BT709_TAG_ARGS, probe, should_tonemap
 from studio.core.proc import run_logged
 
 TRUE_PEAK_DB = -1.0
@@ -64,12 +64,16 @@ def normalize_loudness(
             "true_peak_db": TRUE_PEAK_DB, "input_lufs": measured["input_i"]}
 
 
-def render_cover(video: Path, output: Path, at_s: float) -> None:
-    result = run_logged(
-        ["ffmpeg", "-nostdin", "-v", "error", "-y", "-ss", f"{max(0.0, at_s):.3f}",
-         "-i", str(video), "-frames:v", "1", "-q:v", "2", str(output)],
-        timeout=120,
-    )
+def render_cover(
+    video: Path, output: Path, at_s: float, *, hdr_to_sdr: str = "auto"
+) -> None:
+    tonemap = should_tonemap(video, hdr_to_sdr)
+    cmd = ["ffmpeg", "-nostdin", "-v", "error", "-y", "-ss", f"{max(0.0, at_s):.3f}",
+           "-i", str(video)]
+    if tonemap:
+        cmd.extend(["-vf", tonemap, *BT709_TAG_ARGS])
+    cmd.extend(["-frames:v", "1", "-q:v", "2", str(output)])
+    result = run_logged(cmd, timeout=120)
     if result.returncode or not output.is_file():
         raise RuntimeError(result.stderr or "ffmpeg wrote no cover frame")
 
