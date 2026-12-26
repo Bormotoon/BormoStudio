@@ -80,7 +80,8 @@
     - Применять автоматически в `program.py` и `reel_render.py` (включая single-pass, обложки и стоп-кадры) только когда источник HDR (или `on`), не затрагивая SDR-файлы.
   - **Критерий приёмки и тесты:** реальный синтетический 10-bit HLG и PQ файл через `ffmpeg` → `probe()` определяет HDR → `program.mp4` и `reel-001.mp4` выходят в `yuv420p` / `bt709` без провала контраста; SDR-исходник фильтр не получает.
 
-- [~] **T04. Студийный аудио-мастеринг «Broadcast Sound», авто-запикивание и музыка с авто-дакингом**
+- [x] **T04. Студийный аудио-мастеринг «Broadcast Sound», авто-запикивание и музыка с авто-дакингом**
+  - Evidence: `studio/core/audio_master.py`, `studio/core/settings.py`, `studio/core/settings_schema.py`, `studio/stages/program.py`, `studio/stages/reel_render.py`, `studio/stages/reel_finish.py`, `studio/stages/sync_outputs.py`, `tests/core/test_audio_master.py`. `pytest -q` -> 14 passed (real ffmpeg: -28/-6 LUFS leveled to -14 ±1.5 LUFS & TP ≤ -1.0 dBTP, 1000 Hz censor beep FFT & mute verified, sidechain music ducking FFT verified, MP4 video copy); `ruff` clean; `mypy` clean (7 files); 0 forbidden markers. Audit fixed: unused imports/line lengths and added missing-music warning in `reel_render.py`.
   - **Файлы:** `[NEW] studio/core/audio_master.py`, `studio/stages/program.py`, `studio/stages/program_audio.py`, `studio/stages/sync_outputs.py`, `studio/stages/reel_render.py`, `studio/stages/reel_finish.py`, `studio/core/settings.py`, `studio/core/settings_schema.py`, `tests/core/test_audio_master.py`.
   - **Реализация:**
     - Создать единый модуль `studio/core/audio_master.py` со студийной цепочкой FFmpeg:
@@ -94,7 +95,7 @@
     - Протянуть настройки `program.audio_master`, `program.loudness_lufs`, `program.censor_audio`, `program.music_path`, `program.music_volume_db`, `reels.censor_audio`, `reels.music_path` в `settings.py`, `settings_schema.py`, `LATER_DEFAULTS`.
   - **Критерий приёмки и тесты:** реальный `ffmpeg` тест: тихий (-28 LUFS) и слишком громкий (-6 LUFS) сигналы в одном ролике выравниваются в пределах ±1.5 LU от `-14 LUFS`, True Peak ≤ `-1.0 dBTP`; цензурированное слово в тесте даёт чистый 1000 Гц пик в своём окне и не трогает соседние слова; подложка музыки реально снижает RMS под речью и поднимается в паузах.
 
-- [ ] **T05. Multitrack Crossgate (подавление проникновения микрофонов) и чистка артефактов дыхания/кашля**
+- [~] **T05. Multitrack Crossgate (подавление проникновения микрофонов) и чистка артефактов дыхания/кашля**
   - **Файлы:** `[NEW] studio/core/crossgate.py`, `studio/stages/speakers.py`, `studio/stages/sync.py`, `studio/stages/sync_outputs.py`, `studio/stages/roughcut.py`, `studio/core/settings.py`, `studio/core/settings_schema.py`, `tests/core/test_crossgate.py`.
   - **Реализация:**
     - **Crossgate** (как в Auphonic): когда в проекте ≥ 2 микрофонных дорожек (`recorder_tracks`), используя уже вычисленные в `speakers.py` RMS-огибающие, вычислять для каждой дорожки гладкую огибающую гейна: пока говорит активный спикер (и нет `overlap`), неактивные микрофоны мягко приглушаются на `sync.crossgate_db` (по умолчанию `-15 dB`) с плавной атакой 30 мс и релизом 180 мс. Применять при рендере сведённого мастера / синхронизированных дорожек (настройки `sync.crossgate: str = "auto" | "on" | "off"`, `sync.crossgate_db: float = -15.0`).

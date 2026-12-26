@@ -11,6 +11,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
+from studio.core.audio_master import find_censor_spans, master_audio_file
 from studio.core.av_calibration import calibration_view, picture_placement, picture_shifts
 from studio.core.media import BT709_TAG_ARGS, build_atempo_chain, seek_input, should_tonemap
 from studio.core.project import AssetRole, Project, describe_artifact, stable_fingerprint
@@ -112,6 +113,40 @@ class ProgramStage:
                 transcript_ranges.append(KeepRange(item.start_s, item.end_s))
         edited = map_transcript_to_edited(timeline, EditMap(edit.id, tuple(transcript_ranges)))
         edited = align_transcript_to_frames(edited, render_report)
+        master_profile = str(conf.get("audio_master", "off"))
+        target_lufs = float(conf.get("loudness_lufs", 0.0) or 0.0)
+        censor_mode = str(conf.get("censor_audio", "off"))
+        music_raw = str(conf.get("music_path", "") or "").strip()
+        music_file = Path(music_raw).expanduser() if music_raw else None
+        if music_file is not None and not music_file.is_absolute():
+            for base in (context.project.work_dir, context.project.source_dir):
+                if (base / music_file).is_file():
+                    music_file = base / music_file
+                    break
+        reels_cfg = context.settings.get("reels", {})
+        censor_patterns = (
+            list(reels_cfg.get("caption_censor", [])) if isinstance(reels_cfg, dict) else []
+        )
+        censor_spans = (
+            find_censor_spans(edited.words, censor_patterns)
+            if censor_mode != "off" and censor_patterns
+            else []
+        )
+        if master_profile != "off" or target_lufs or censor_spans or (
+            music_file is not None and music_file.is_file()
+        ):
+            render_report["audio_master"] = master_audio_file(
+                output,
+                output,
+                profile=master_profile,
+                target_lufs=target_lufs,
+                censor_spans=censor_spans,
+                censor_mode=censor_mode,
+                music_path=(
+                    music_file if (music_file is not None and music_file.is_file()) else None
+                ),
+                music_volume_db=float(conf.get("music_volume_db", -18.0)),
+            )
         render_report["timeline_to_rendered"] = rendered_timeline_map(edit, render_report)
         render_report["edited_timing_fingerprint"] = stable_fingerprint(
             edited.duration, [(word.start, word.end) for word in edited.words]

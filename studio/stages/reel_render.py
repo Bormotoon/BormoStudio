@@ -13,6 +13,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from studio.core.audio_master import find_censor_spans, master_audio_file
 from studio.core.av_calibration import calibration_view, picture_shifts
 from studio.core.budget import current_budget
 from studio.core.caption_styles import (
@@ -470,15 +471,52 @@ class ReelRenderStage:
                         frame = moved / frame.name
                     folder, video = moved, moved / video.name
             lufs = float(settings.get("loudness_lufs", -14.0))
-            loudness = (normalize_loudness(video, lufs, str(settings.get("audio_bitrate", "192k")))
-                        if lufs else {"status": "source"})
+            published_video = context.project.work_dir / video.relative_to(context.work_dir)
+            local = clip_transcript(transcript, start, end, published_video)
+            censor_mode = str(settings.get("censor_audio", "off"))
+            censor_patterns = [str(item) for item in settings.get("caption_censor", [])]
+            censor_spans = (
+                find_censor_spans(local.words, censor_patterns)
+                if censor_mode != "off" and censor_patterns
+                else []
+            )
+            music_raw = str(settings.get("music_path", "") or "").strip()
+            music_file = Path(music_raw).expanduser() if music_raw else None
+            if music_file is not None and not music_file.is_absolute():
+                for base in (context.project.work_dir, context.project.source_dir):
+                    if (base / music_file).is_file():
+                        music_file = base / music_file
+                        break
+            valid_music = music_file if (music_file is not None and music_file.is_file()) else None
+            if music_raw and valid_music is None:
+                local_warnings.append(f"{stem}: background music file not found: {music_raw}")
+            if censor_spans or valid_music is not None:
+                master_res = master_audio_file(
+                    video,
+                    video,
+                    profile="off",
+                    target_lufs=lufs,
+                    audio_bitrate=str(settings.get("audio_bitrate", "192k")),
+                    censor_spans=censor_spans,
+                    censor_mode=censor_mode,
+                    music_path=valid_music,
+                )
+                loudness = (
+                    master_res["loudness"]
+                    if isinstance(master_res.get("loudness"), dict)
+                    else {"status": str(master_res.get("status", "mastered"))}
+                )
+            else:
+                loudness = (
+                    normalize_loudness(video, lufs, str(settings.get("audio_bitrate", "192k")))
+                    if lufs
+                    else {"status": "source"}
+                )
             cover = None
             if settings.get("covers", True):
                 cover = folder / f"{stem}-cover.jpg"
                 render_cover(video, cover, duration / 3, hdr_to_sdr=hdr_mode)
                 local_artifacts.append(cover)
-            published_video = context.project.work_dir / video.relative_to(context.work_dir)
-            local = clip_transcript(transcript, start, end, published_video)
             edited = edit_path(context.project.work_dir, stem).is_file()
             captions_from = local
             # A second Whisper pass over the reel's own sound fixes drifted

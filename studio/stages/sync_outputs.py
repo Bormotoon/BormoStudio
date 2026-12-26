@@ -47,7 +47,7 @@ def segment_voice(source: Path, directory: Path, minutes: float) -> tuple[Path, 
 
 def render_voice_master(
     placements: list[SourcePlacement], voices: dict[str, Path], output: Path,
-    *, crossfade_ms: float = 10.0,
+    *, crossfade_ms: float = 10.0, audio_master: str = "off", target_lufs: float = 0.0,
 ) -> Path:
     if not math.isfinite(crossfade_ms) or crossfade_ms < 0:
         raise ValueError("master crossfade must be finite and non-negative")
@@ -125,4 +125,11 @@ def render_voice_master(
                 ], capture_output=True, text=True, check=True)
                 cut = faded
             clips.append((cut, start))
-        return mix_clips_on_timeline(clips, boundaries[-1], 48000, output, channels=2)
+        result_path = mix_clips_on_timeline(clips, boundaries[-1], 48000, output, channels=2)
+        if audio_master != "off" or target_lufs:
+            from studio.core.audio_master import master_audio_file
+
+            master_audio_file(
+                result_path, result_path, profile=audio_master, target_lufs=target_lufs
+            )
+        return result_path

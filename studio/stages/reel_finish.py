@@ -2,66 +2,46 @@
 
 from __future__ import annotations
 
-import json
 import re
-import shutil
 import tempfile
 from pathlib import Path
 from typing import Any
 
+from studio.core.audio_master import (
+    LOUDNESS_RANGE,
+    TRUE_PEAK_DB,
+    master_audio_file,
+)
+from studio.core.audio_master import (
+    measure_loudness as _measure_loudness,
+)
 from studio.core.media import BT709_TAG_ARGS, probe, should_tonemap
 from studio.core.proc import run_logged
-
-TRUE_PEAK_DB = -1.0
-LOUDNESS_RANGE = 11.0
 
 
 def measure_loudness(video: Path) -> dict[str, float] | None:
     """EBU R128 loudness of the first audio stream, or None without audio."""
-    result = run_logged(
-        ["ffmpeg", "-nostdin", "-hide_banner", "-i", str(video), "-map", "0:a:0?",
-         "-af", "loudnorm=print_format=json", "-f", "null", "-"],
-        timeout=600,
+    return _measure_loudness(
+        video, target_lufs=-14.0, true_peak_db=TRUE_PEAK_DB, lra=LOUDNESS_RANGE
     )
-    if result.returncode:
-        raise RuntimeError(result.stderr)
-    found = re.search(r"\{[^{}]*\"input_i\"[^{}]*\}", result.stderr, re.S)
-    if found is None:
-        return None
-    data = json.loads(found.group(0))
-    values = {key: float(data[key]) for key in
-              ("input_i", "input_tp", "input_lra", "input_thresh", "target_offset")}
-    # Digital silence measures as -inf; there is nothing to normalize.
-    return None if values["input_i"] == float("-inf") else values
 
 
 def normalize_loudness(
     video: Path, target_lufs: float, audio_bitrate: str = "192k"
 ) -> dict[str, Any]:
     """Two-pass loudnorm in place; video is copied, audio re-encoded once."""
-    measured = measure_loudness(video)
-    if measured is None:
-        return {"status": "no-audio"}
-    loudnorm = (
-        f"loudnorm=I={target_lufs}:TP={TRUE_PEAK_DB}:LRA={LOUDNESS_RANGE}"
-        f":measured_I={measured['input_i']}:measured_TP={measured['input_tp']}"
-        f":measured_LRA={measured['input_lra']}:measured_thresh={measured['input_thresh']}"
-        f":offset={measured['target_offset']}:linear=true"
+    result = master_audio_file(
+        video,
+        video,
+        profile="off",
+        target_lufs=target_lufs,
+        true_peak_db=TRUE_PEAK_DB,
+        audio_bitrate=audio_bitrate,
     )
-    with tempfile.TemporaryDirectory(prefix="bstudio-loudness-") as folder:
-        output = Path(folder) / video.name
-        result = run_logged(
-            ["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", str(video),
-             "-map", "0:v:0?", "-map", "0:a:0", "-c:v", "copy", "-af", loudnorm,
-             "-ar", "48000", "-c:a", "aac", "-b:a", audio_bitrate, "-movflags", "+faststart",
-             str(output)],
-            timeout=1200,
-        )
-        if result.returncode:
-            raise RuntimeError(result.stderr)
-        shutil.move(str(output), video)
-    return {"status": "normalized", "target_lufs": target_lufs,
-            "true_peak_db": TRUE_PEAK_DB, "input_lufs": measured["input_i"]}
+    loudness = result.get("loudness")
+    if isinstance(loudness, dict):
+        return loudness
+    return {"status": str(result.get("status", "source"))}
 
 
 def render_cover(

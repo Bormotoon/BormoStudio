@@ -197,6 +197,11 @@ class ProgramSettings:
     fps: str = "auto"
     max_height: int = 720
     hdr_to_sdr: str = "auto"
+    audio_master: str = "off"
+    loudness_lufs: float = 0.0
+    censor_audio: str = "off"
+    music_path: str = ""
+    music_volume_db: float = -18.0
     speaker_cameras: dict[str, str] = field(default_factory=dict)
     min_shot_s: float = 1.0
     cut_lead_s: float = 0.2
@@ -449,6 +454,8 @@ class ReelsSettings:
     caption_fade_min_gap_s: float = 0.3
     caption_censor: list[str] = field(default_factory=list)
     caption_censor_style: str = "middle"
+    censor_audio: str = "off"
+    music_path: str = ""
     # Styled captions: a new cue at each change of speaker, colours by speaker
     # in order of appearance (#RRGGBB), and the vertical placement.
     caption_split_on_speaker: bool = True
@@ -590,6 +597,13 @@ LATER_DEFAULTS: dict[str, Any] = {
     "reels.faceless_shots": "fit",
     "reels.caption_ass_style": "",
     "program.hdr_to_sdr": "auto",
+    "program.audio_master": "off",
+    "program.loudness_lufs": 0.0,
+    "program.censor_audio": "off",
+    "program.music_path": "",
+    "program.music_volume_db": -18.0,
+    "reels.censor_audio": "off",
+    "reels.music_path": "",
     "speakers.cascade_confident": 0.95,
     "speakers.cascade_vision": True,
     "speakers.cascade_llm": True,
@@ -645,12 +659,15 @@ CHOICES: dict[str, tuple[str, ...]] = {
     "export.markers": ("cuts", "all", "none"),
     "program.encoder": ("auto", "nvenc", "videotoolbox", "qsv", "amf", "vaapi", "libx264", "cpu"),
     "program.hdr_to_sdr": ("auto", "on", "off"),
+    "program.audio_master": ("off", "natural", "podcast", "broadcast"),
+    "program.censor_audio": ("off", "beep", "mute"),
     "speakers.method": ("auto", "mics", "pyannote", "cascade", "off"),
     "speakers.device": ("auto", "cuda", "mps", "cpu"),
     "text.prompt_language": ("auto", "ru", "en"),
     "reels.prompt_language": ("auto", "ru", "en"),
     "reels.framing": ("source", "crop", "fit"),
     "reels.encoder": ("auto", "nvenc", "videotoolbox", "qsv", "amf", "vaapi", "libx264", "cpu"),
+    "reels.censor_audio": ("off", "beep", "mute"),
     "reels.caption_vertical_align": ("style", "top", "center", "bottom"),
     "reels.two_speaker_layout": ("speaker", "split"),
     "reels.speaker_switch": ("cut", "pan"),
@@ -766,6 +783,19 @@ def validate_settings(settings: Settings) -> None:
         raise SettingsError("speakers.silence_floor_db must be between -100 and 0")
     _non_negative("program.min_shot_s", settings.program.min_shot_s)
     _non_negative("program.crossfade_ms", settings.program.crossfade_ms)
+    prog_lufs = settings.program.loudness_lufs
+    if not isinstance(prog_lufs, (int, float)) or isinstance(prog_lufs, bool) or not (
+        prog_lufs == 0 or -70 <= prog_lufs <= -5
+    ):
+        raise SettingsError("program.loudness_lufs must be 0 (off) or between -70 and -5")
+    if not math.isfinite(settings.program.music_volume_db) or not (
+        -60 <= settings.program.music_volume_db <= 0
+    ):
+        raise SettingsError("program.music_volume_db must be between -60 and 0")
+    if "\x00" in settings.program.music_path or "\n" in settings.program.music_path:
+        raise SettingsError("program.music_path must be a single-line path")
+    if "\x00" in settings.reels.music_path or "\n" in settings.reels.music_path:
+        raise SettingsError("reels.music_path must be a single-line path")
     lufs = settings.reels.loudness_lufs
     if not isinstance(lufs, (int, float)) or isinstance(lufs, bool) or not (
         lufs == 0 or -70 <= lufs <= -5
