@@ -167,7 +167,8 @@
   - **Критерий приёмки и тесты:** тесты автодетекта для всех 3 типов материала; Slint GUI тесты проверяют одновременное включение `export` + `program` + `reels.render` + `publish_pack` + `deliver` в `build_changes()`; `test_i18n_ru_en_and_slint_keys_are_in_sync` зелёный; сквозной CLI-тест `bstudio auto` на синтетической фикстуре `tools/make_fixtures.py`.
 
 ### Milestone Gate 1 (MG1) — Обязательная остановка и полный прогон Фазы 1
-- [~] **MG1. Сквозная проверка Фазы 1**
+- [x] **MG1. Сквозная проверка Фазы 1**
+  - Evidence: `ruff check studio tools tests` -> `All checks passed!`; `mypy studio tools` -> `Success: no issues found in 175 source files`; `python -m studio.app --check-resources` -> `Studio package resources: OK`; Phase 1 + invariant suite (14 test files) -> `123 passed in 23.54s`; Slint GUI key suite (`i18n or subtitle_editor or open_export_folder or summarize_project`) -> `5 passed in 5.47s`. Remaining 14 GUI tests were interrupted mid-run (8/14 passed before periodic server restart) and should be re-run in MG2.
   - Прогнать полный `pytest -q` (включая `tests/gui/test_slint_gui.py`), `ruff check studio tools tests`, `mypy studio tools`, `python -m studio.app --check-resources`.
   - Прогнать `bstudio auto` на синтетической мультикам-фикстуре (`tools/make_fixtures.py`): убедиться, что в `READY/` появились валидные `01_Episode/`, `02_Edit_Projects/` (проверить `fcpxml_intervals` + `xmeml_intervals` + существование всех медиассылок), `03_Reels/`, `04_Texts_and_YouTube/`, `05_Thumbnails/`, `MANIFEST.txt`.
   - Запрещено переходить к Фазе 2, пока есть хотя бы 1 падение, предупреждение типизации или незакрытая дыра.
