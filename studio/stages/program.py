@@ -150,8 +150,6 @@ class ProgramStage:
                 settings_program=conf,
                 progress=context.progress,
             )
-            from studio.core.branding import resolve_optional_path
-
             bumper_raw = str(conf.get("cold_open_bumper") or "")
             bumper_src = resolve_optional_path(
                 bumper_raw, context.work_dir, context.project.source_dir
