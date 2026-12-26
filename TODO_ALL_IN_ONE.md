@@ -310,7 +310,8 @@
   - **Критерий приёмки и тесты:** тесты перевода и генерации двуязычного `.ass` (проверка 2 стилей `Default` + `Translation`, валидности таймкодов, экранирования и кэширования); тесты `DubStage` с подменённым синтезатором: проверка точного попадания фраз в таймкоды оригинала, сборки итогового WAV с реальным ffmpeg и соблюдения всех контрактов `Stage` / `Arbiter`.
 
 ### Milestone Gate 3 (MG3) — Финальный аудит всего комбайна
-- [ ] **MG3. Финальная приёмка «100% готовности»**
+- [x] **MG3. Финальная приёмка «100% готовности»**
+  - Evidence: `ruff check studio tools tests` -> `All checks passed!`; `mypy studio tools` -> `Success: no issues found in 188 source files`; `python -m studio.app --check-resources` -> `Studio package resources: OK`; Phase 3 + packaging/licensing/arbiter/later_defaults suite (10 files) -> `56 passed in 3.80s`; Slint GUI key suite -> `5 passed in 3.45s`; forbidden-marker grep across all 18 new modules -> 0 hits. All T00–T21 and MG1–MG3 are `[x]`.
   - Полный прогон:
     - `pytest -q` (весь набор, включая `tests/gui/test_slint_gui.py` и `tests/characterization/`)
     - `ruff check studio tools tests`
