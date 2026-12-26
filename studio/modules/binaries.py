@@ -285,11 +285,19 @@ def auto_setup_plan_and_install(
     """Inspect missing binaries and optionally download/install them from catalog/manifest."""
     from studio.llm.discovery import find_llama_server_binary
 
+    exe_suffix = ".exe" if os.name == "nt" else ""
+    bin_root = managed_bin_dir(dest_dir)
     bin_states: dict[str, str] = {}
     checks = {
-        "ffmpeg": bool(shutil.which("ffmpeg") or (managed_bin_dir(dest_dir) / "ffmpeg").is_file()),
+        "ffmpeg": bool(
+            shutil.which("ffmpeg")
+            or (bin_root / f"ffmpeg{exe_suffix}").is_file()
+            or (bin_root / "ffmpeg").is_file()
+        ),
         "llama-server": bool(
-            find_llama_server_binary() or (managed_bin_dir(dest_dir) / "llama-server").is_file()
+            find_llama_server_binary()
+            or (bin_root / f"llama-server{exe_suffix}").is_file()
+            or (bin_root / "llama-server").is_file()
         ),
     }
     for name, present in checks.items():

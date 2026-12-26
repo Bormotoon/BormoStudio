@@ -8,7 +8,7 @@ import signal
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -130,7 +130,7 @@ def run_watch_once(
             "status": status,
             "exit_code": exit_code,
             "error": error_msg,
-            "processed_at": datetime.now(UTC).isoformat(timespec="seconds"),
+            "processed_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         }
         state[cand.name] = entry
         save_watch_state(inbox_dir, state)

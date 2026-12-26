@@ -76,7 +76,10 @@ def voice_signature(samples: np.ndarray, rate: int = SAMPLE_RATE) -> np.ndarray 
     ])
     loud = energy > max(1e-4, float(np.percentile(energy, 60)))
     # Bleed from other microphones is quieter: keep frames near this lane's peak.
-    loud &= 20 * np.log10(np.maximum(energy, 1e-12)) > 20 * np.log10(energy.max()) - 30
+    loud &= (
+        20 * np.log10(np.maximum(energy, 1e-12))
+        > 20 * np.log10(max(float(energy.max()), 1e-12)) - 30
+    )
     if loud.sum() < 20:
         return None
     filters = _mel_filters(bands, fft_size, rate)

@@ -10,6 +10,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlparse
+from urllib.request import url2pathname
 
 from studio.core.project import Project, stable_fingerprint
 from studio.core.settings import fingerprint_view
@@ -55,7 +56,7 @@ def _check_file_url(raw_url: str, base_dir: Path) -> tuple[str | None, bool]:
         return None, True
     if text.startswith("file://"):
         parsed = urlparse(text)
-        local = Path(unquote(parsed.path))
+        local = Path(url2pathname(unquote(parsed.path)))
         return None, local.exists()
     if "://" in text:
         return None, True
