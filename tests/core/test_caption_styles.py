@@ -163,3 +163,59 @@ def test_cue_events_uses_text_measurer_for_font_width() -> None:
     ev_narrow = cue_events(cues, narrow)
     ev_wide = cue_events(cues, wide)
     assert ev_wide[0].count("\\N") >= ev_narrow[0].count("\\N")
+
+
+def test_condensed_font_wraps_within_safe_pixel_width() -> None:
+    from dataclasses import replace
+
+    from studio.core.caption_styles import (
+        REFERENCE_FONT_SIZE,
+        CaptionCue,
+        CaptionOptions,
+        TextMeasurer,
+        TimedWord,
+        cue_events,
+    )
+
+    phrase = "Сегодня мы подробно разберём как субтитры помещаются внутри безопасной зоны кадра"
+    words = tuple(TimedWord(w, i * 0.25, (i + 1) * 0.25) for i, w in enumerate(phrase.split()))
+    cues = [CaptionCue(0.0, len(words) * 0.25, words)]
+    base = CaptionOptions.from_settings({"caption_max_chars": 0, "caption_max_lines": 4})
+    options = replace(
+        base,
+        play_res=(1080, 1920),
+        look={
+            **base.look,
+            "fontPath": "assets/fonts/OswaldBold.ttf",
+            "fontSizePx": 76,
+            "scaleX": 100,
+            "spacingPx": 0,
+            "outline": 4,
+        },
+    )
+    font_size_px = float(options.look.get("fontSizePx", REFERENCE_FONT_SIZE)) * options.scale
+    measurer = TextMeasurer(
+        "assets/fonts/OswaldBold.ttf",
+        font_size_px,
+        scale_x=float(options.look.get("scaleX", 100.0)),
+        spacing_px=float(options.look.get("spacingPx", 0.0)) * options.scale,
+    )
+    usable_px = (
+        options.play_res[0] * options.width_ratio
+        - 2.0 * float(options.look.get("outline", 0)) * options.scale
+    )
+
+    events = cue_events(cues, options)
+    assert events
+    import re
+
+    text_body = re.sub(r"\{[^}]*\}", "", events[0].split(",", 9)[9])
+    lines = text_body.split("\\N")
+    assert len(lines) >= 2
+    for line in lines:
+        assert measurer.width(line) <= usable_px + 1e-6
+
+    scaled = TextMeasurer("assets/fonts/OswaldBold.ttf", font_size_px, scale_x=120.0)
+    spaced = TextMeasurer("assets/fonts/OswaldBold.ttf", font_size_px, spacing_px=4.0)
+    assert scaled.width("Субтитры") > measurer.width("Субтитры")
+    assert spaced.width("Субтитры") > measurer.width("Субтитры")

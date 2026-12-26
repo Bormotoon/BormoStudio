@@ -284,8 +284,17 @@ def _load_pil_font(path: str, ass_size: float) -> Any:
 class TextMeasurer:
     """Measures pixel width of caption text using fontTools/Pillow with libass metrics."""
 
-    def __init__(self, font_path: str | None = None, font_size: float = REFERENCE_FONT_SIZE):
+    def __init__(
+        self,
+        font_path: str | None = None,
+        font_size: float = REFERENCE_FONT_SIZE,
+        *,
+        scale_x: float = 100.0,
+        spacing_px: float = 0.0,
+    ):
         self.font_size = float(font_size)
+        self.scale_x = float(scale_x)
+        self.spacing_px = float(spacing_px)
         self._font_scale = (
             FONTS.get(font_path, ("", 0.55))[1] / 0.55 if font_path else 1.0
         )
@@ -300,27 +309,35 @@ class TextMeasurer:
                 self._font = None
 
     def width(self, text: str) -> float:
+        base: float | None = None
         if self._font is not None:
             try:
-                return float(self._font.getlength(text))
+                base = float(self._font.getlength(text))
             except Exception:
                 try:
                     box = self._font.getbbox(text)
-                    return float(box[2] - box[0])
+                    base = float(box[2] - box[0])
                 except Exception:
-                    pass
-        # Proportional glyph heuristic when Pillow/font file is unavailable.
-        total = 0.0
-        for ch in text:
-            if ch in "ilIj1.,:;!'|()[] ":
-                total += 0.30
-            elif ch in "WMmwЖШЩЮФДЖжшщюф":
-                total += 0.85
-            elif ch.isupper():
-                total += 0.65
-            else:
-                total += 0.55
-        return total * self.font_size * self._font_scale
+                    base = None
+        if base is None:
+            # Proportional glyph heuristic when Pillow/font file is unavailable.
+            total = 0.0
+            for ch in text:
+                if ch in "ilIj1.,:;!'|()[] ":
+                    total += 0.30
+                elif ch in "WMmwЖШЩЮФДЖжшщюф":
+                    total += 0.85
+                elif ch.isupper():
+                    total += 0.65
+                else:
+                    total += 0.55
+            base = total * self.font_size * self._font_scale
+        tracking = max(0, len(text) - 1) * self.spacing_px
+        return (base + tracking) * (self.scale_x / 100.0)
+
+    def average_char_width(self) -> float:
+        sample = "оаеитнсрвл ОАЕИТНСРВЛ etaoinsrhld"
+        return max(1.0, self.width(sample) / len(sample))
 
 
 def _line_break_penalty(left_word: str) -> float:
@@ -345,6 +362,7 @@ def wrap(
     *,
     balance: str = "bottom_heavy",
     measurer: TextMeasurer | None = None,
+    max_width_px: float | None = None,
 ) -> set[int]:
     """Word indices that start a new line for ``max_lines`` 1..4.
 
@@ -355,7 +373,12 @@ def wrap(
     n = len(texts)
     if max_lines < 2 or n < 2:
         return set()
-    limit = float(per_line) if measurer is None else float(per_line) * measurer.font_size * 0.55
+    if max_width_px is not None:
+        limit = float(max_width_px)
+    elif measurer is None:
+        limit = float(per_line)
+    else:
+        limit = float(per_line) * measurer.average_char_width()
 
     def _w(start: int, end: int) -> float:
         segment = " ".join(texts[start:end])
@@ -535,7 +558,20 @@ def cue_events(cues: list[CaptionCue], options: CaptionOptions) -> list[str]:
     colours = speaker_colours(cues, options)
     per_line = chars_per_line(options)
     font_size_px = float(look.get("fontSizePx", REFERENCE_FONT_SIZE)) * options.scale
-    measurer = TextMeasurer(str(look.get("fontPath") or "") or None, font_size_px)
+    scale_x = float(look.get("scaleX", 100.0))
+    spacing_px = float(look.get("spacingPx", 0.0)) * options.scale
+    measurer = TextMeasurer(
+        str(look.get("fontPath") or "") or None,
+        font_size_px,
+        scale_x=scale_x,
+        spacing_px=spacing_px,
+    )
+    usable_px = (
+        options.play_res[0] * options.width_ratio
+        - 2.0 * float(look.get("outline", 0)) * options.scale
+    )
+    if options.max_chars > 0:
+        usable_px = min(usable_px, options.max_chars * measurer.average_char_width())
     blur = f"\\blur{options.blur:g}" if options.blur > 0 else ""
     has_highlight_style = bool(look.get("hlEnabled"))
     if has_highlight_style:
@@ -559,7 +595,13 @@ def cue_events(cues: list[CaptionCue], options: CaptionOptions) -> list[str]:
         colour = colours.get(cue.words[0].speaker, "") if cue.words else ""
         inactive = base_inactive + (_override(colour) if colour else "")
         texts = [_escape(word.text) for word in cue.words]
-        breaks = wrap(texts, per_line, options.max_lines, measurer=measurer)
+        breaks = wrap(
+            texts,
+            per_line,
+            options.max_lines,
+            measurer=measurer,
+            max_width_px=usable_px,
+        )
         fade_in, fade_out = _fades(cues, index, options)
         fade = f"\\fad({fade_in},{fade_out})" if fade_in or fade_out else ""
         mode = options.highlight
