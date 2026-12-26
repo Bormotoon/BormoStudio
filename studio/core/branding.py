@@ -434,9 +434,17 @@ def concat_intro_outro(
                 f"[v{idx}]"
             )
             if has_audio:
+                fade_filters: list[str] = []
+                fade_s = min(0.25, max(0.0, part_dur * 0.25))
+                if idx > 0 and fade_s >= 0.02:
+                    fade_filters.append(f"afade=t=in:st=0:d={fade_s:.4f}")
+                if idx < len(parts) - 1 and fade_s >= 0.02:
+                    fade_out_st = max(0.0, part_dur - fade_s)
+                    fade_filters.append(f"afade=t=out:st={fade_out_st:.4f}:d={fade_s:.4f}")
+                fade_tail = ("," + ",".join(fade_filters)) if fade_filters else ""
                 filter_parts.append(
                     f"[{idx}:a]aresample=48000,aformat=channel_layouts=stereo,"
-                    f"asetpts=PTS-STARTPTS[a{idx}]"
+                    f"asetpts=PTS-STARTPTS{fade_tail}[a{idx}]"
                 )
             else:
                 dur = max(0.05, part_dur)

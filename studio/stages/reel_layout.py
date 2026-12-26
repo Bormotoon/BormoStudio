@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from studio.core.proc import run_logged
-from studio.stages.reel_codec import video_codec_args
+from studio.stages.reel_codec import codec_input_args, codec_vf_suffix, video_codec_args
 
 
 def title_band_height(settings: dict[str, Any]) -> int:
@@ -75,8 +75,25 @@ def _escape(path: Path) -> str:
 
 
 def _encode(command: list[str], output: Path, timeout: float, settings: dict[str, Any]) -> None:
+    in_args = codec_input_args(settings)
+    vf_suffix = codec_vf_suffix(settings)
+    patched = list(command)
+    if in_args and "-y" in patched:
+        pos = patched.index("-y") + 1
+        patched[pos:pos] = in_args
+    if vf_suffix:
+        if "-vf" in patched:
+            idx = patched.index("-vf") + 1
+            patched[idx] = f"{patched[idx]},{vf_suffix}"
+        elif "-filter_complex" in patched:
+            idx = patched.index("-filter_complex") + 1
+            graph = patched[idx]
+            if graph.endswith("[v]"):
+                patched[idx] = f"{graph[:-3]},{vf_suffix}[v]"
+            else:
+                patched[idx] = f"{graph},{vf_suffix}"
     result = run_logged(
-        [*command, *video_codec_args(settings), "-movflags", "+faststart", str(output)],
+        [*patched, *video_codec_args(settings), "-movflags", "+faststart", str(output)],
         timeout=timeout,
     )
     if result.returncode:

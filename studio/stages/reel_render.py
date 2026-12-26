@@ -72,7 +72,7 @@ class ReelRenderStage:
     title = "Render reels"
     after: tuple[str, ...] = ("reels", "program")
     # Settings that can change this stage's result; they alone enter its fingerprint.
-    settings_keys: tuple[str, ...] = ("reels", "program",
+    settings_keys: tuple[str, ...] = ("reels", "program", "program.hdr_to_sdr",
                                      "sync.camera_av_offset_ms",
                                      "sync.camera_av_offset_ms_by_camera")
     optional_after = ("program",)
@@ -153,6 +153,7 @@ class ReelRenderStage:
         return stable_fingerprint(
             "reel-render-v7",
             fingerprint_view("reels", _settings(settings)),
+            (settings.get("program") or {}).get("hdr_to_sdr", "auto"),
             settings.get("program", {}), project.speaker_cameras,
             project.to_dict()["assets"],
             [str(placement) for placement in project.placements],

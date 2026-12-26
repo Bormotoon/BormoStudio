@@ -1305,7 +1305,7 @@ def _main(argv: Sequence[str] | None = None) -> int:
                 print(f"{recipe.title_en} ({recipe.id}): {recipe.summary_en}")
             return 0
         _project_obj, _project_path, _settings_path = _project(target_dir)
-        save_settings(target_dir / "_studio", overlay)
+        save_settings(_project_obj.work_dir, overlay)
         project = _run_pipeline(
             target_dir,
             args.set,
@@ -1468,7 +1468,7 @@ def _handle_profile(args: argparse.Namespace) -> int:
         settings_file = work_dir / "settings.yaml"
         current = _settings(settings_file, [])
         merged = apply_profile_to_settings(args.profile, current)
-        save_settings(settings_file, merged)
+        save_settings(work_dir, merged)
         print(f"applied profile {args.profile} to {settings_file}")
         return 0
 

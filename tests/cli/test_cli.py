@@ -33,6 +33,9 @@ def test_scan_and_plan_fixture_through_workers(tmp_path: Path, capsys) -> None: 
         "reel_render",
         "export",
         "program_subtitles",
+        "publish_pack",
+        "deliver",
+        "dub",
     ]
     assert all(stage["reuse"] for stage in plan["stages"][:3])
     assert plan["stages"][3]["decision"] == "run"

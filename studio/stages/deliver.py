@@ -215,19 +215,27 @@ class DeliverStage:
         return Decision.run({})
 
     def fingerprint(self, project: Project, settings: dict[str, Any]) -> str:
-        outputs = {
-            key: [str(p) for p in project.outputs.get(key, ())]
-            for key in (
-                "export",
-                "program",
-                "program_subtitles",
-                "reel_render",
-                "text",
-                "publish_pack",
-            )
-        }
+        from studio.core.digest import file_digest
+
+        outputs: dict[str, list[list[Any]]] = {}
+        for key in (
+            "export",
+            "program",
+            "program_subtitles",
+            "reel_render",
+            "text",
+            "publish_pack",
+        ):
+            entries: list[list[Any]] = []
+            for p in project.outputs.get(key, ()):
+                if p.is_file():
+                    st = p.stat()
+                    entries.append([str(p), st.st_size, st.st_mtime_ns, file_digest(p)])
+                else:
+                    entries.append([str(p), None, None, None])
+            outputs[key] = entries
         return stable_fingerprint(
-            "deliver-v1",
+            "deliver-v2",
             fingerprint_view("deliver", settings.get("deliver", {})),
             _project_label(project, settings),
             outputs,
@@ -265,18 +273,29 @@ class DeliverStage:
 
         context.progress(0.3, "collecting and verifying NLE projects")
         # 02_Edit_Projects
+        used_nle_names: set[str] = set()
         for path in project.outputs.get("export", ()):
             if not path.is_file():
                 continue
             suf = path.suffix.lower()
+            stem_lower = path.stem.lower()
             if suf == ".fcpxml":
-                name = f"{label}_FinalCut.fcpxml"
+                if "multicam" in stem_lower:
+                    name = f"{label}_FinalCut_Multicam.fcpxml"
+                else:
+                    name = f"{label}_FinalCut.fcpxml"
             elif suf == ".xml":
-                name = f"{label}_Premiere.xml"
+                if "multicam" in stem_lower:
+                    name = f"{label}_Premiere_Multicam.xml"
+                else:
+                    name = f"{label}_Premiere.xml"
             elif suf == ".otio":
                 name = f"{label}_Resolve.otio"
             else:
                 continue
+            if name in used_nle_names:
+                name = f"{label}_{safe_filename(path.stem, max_bytes=40)}{suf}"
+            used_nle_names.add(name)
             dst = target / "02_Edit_Projects" / name
             broken = _copy_and_verify_nle(path, dst)
             expected.add(dst)

@@ -103,6 +103,7 @@ _STAGE_ARBITER_PROFILES = {
     "program_subtitles": "studio-render",
     "reel_render": "studio-render",
     "publish_pack": "studio-render",
+    "deliver": "studio-render",
     "dub": "studio-render",
 }
 

@@ -392,8 +392,10 @@ def build_sequence(project: Project, name: str = "Studio", *, use_edit: bool = T
                       for keep in edit.keep) if edit is not None else start)
             markers.append(SequenceMarker(at, cut["note"], cut["reason"]))
     # Enrich sequence with YouTube chapters and reel range markers when present.
-    pub_path = project.work_dir / "publish" / "publish_pack.json"
-    if marker_kinds != "none" and pub_path.is_file():
+    from studio.core.project import find_project_artifact
+
+    pub_path = find_project_artifact(project, "publish_pack", "publish_pack.json")
+    if marker_kinds != "none" and pub_path is not None:
         try:
             pub_data = json.loads(pub_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -411,8 +413,8 @@ def build_sequence(project: Project, name: str = "Studio", *, use_edit: bool = T
                 c_title = str(chap.get("title") or "").strip()
                 if c_title:
                     markers.append(SequenceMarker(c_start, c_title, "chapter"))
-    moments_path = project.work_dir / "reels" / "moments.json"
-    if marker_kinds != "none" and moments_path.is_file():
+    moments_path = find_project_artifact(project, "reels", "moments.json")
+    if marker_kinds != "none" and moments_path is not None:
         try:
             moments_data = json.loads(moments_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):

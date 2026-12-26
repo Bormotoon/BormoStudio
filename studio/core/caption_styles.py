@@ -148,7 +148,7 @@ class CaptionOptions:
         merged_look = {**base.look, **parsed_look}
         # Respect explicit font size override only if the caller changed it from default;
         # otherwise keep the ASS file's Fontsize verbatim.
-        font_size = int(reels.get("caption_font_size", REFERENCE_FONT_SIZE))
+        font_size = base.font_size if base.font_size > 0 else REFERENCE_FONT_SIZE
         return cls(
             preset="custom_ass",
             highlight=base.highlight,

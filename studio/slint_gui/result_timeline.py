@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from studio.core.project import Project
+from studio.core.project import Project, find_project_artifact
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,7 +65,8 @@ def _load_json(path: Path) -> Any:
 
 def build_result_timeline(project: Project) -> ResultTimelineModel:
     """Build a visual post-sync timeline model from project artifacts."""
-    verify_data = _load_json(project.work_dir / "sync" / "verify.json")
+    verify_path = find_project_artifact(project, "sync", "verify.json")
+    verify_data = _load_json(verify_path) if verify_path is not None else None
     drift_by_asset: dict[str, float] = {}
     if isinstance(verify_data, dict):
         items = verify_data.get("clips") or verify_data.get("assets") or {}
@@ -101,7 +102,8 @@ def build_result_timeline(project: Project) -> ResultTimelineModel:
 
     markers: list[TimelineMarker] = []
     # Recorder repair markers.
-    sync_out = _load_json(project.work_dir / "sync" / "output.json")
+    sync_out_path = find_project_artifact(project, "sync", "output.json")
+    sync_out = _load_json(sync_out_path) if sync_out_path is not None else None
     if isinstance(sync_out, dict):
         repairs = sync_out.get("repairs", [])
         for repair in repairs if isinstance(repairs, list) else ():
@@ -111,7 +113,8 @@ def build_result_timeline(project: Project) -> ResultTimelineModel:
                 markers.append(TimelineMarker(round(s, 3), round(e, 3), "repair", "repaired loss"))
 
     # Rough-cut markers.
-    edit_data = _load_json(project.work_dir / "roughcut" / "edit.json")
+    edit_path = find_project_artifact(project, "roughcut", "edit.json")
+    edit_data = _load_json(edit_path) if edit_path is not None else None
     if isinstance(edit_data, dict):
         cuts = edit_data.get("cuts")
         if isinstance(cuts, list):
@@ -125,7 +128,8 @@ def build_result_timeline(project: Project) -> ResultTimelineModel:
                 )
 
     # Reel moments.
-    moments = _load_json(project.work_dir / "reels" / "moments.json")
+    moments_path = find_project_artifact(project, "reels", "moments.json")
+    moments = _load_json(moments_path) if moments_path is not None else None
     if isinstance(moments, list):
         for moment in moments:
             if not isinstance(moment, dict):

@@ -59,10 +59,23 @@ class ProgramStage:
         return Decision.run() if enabled else Decision.skip("program render is disabled")
 
     def fingerprint(self, project: Project, settings: dict[str, Any]) -> str:
+        from studio.core.branding import resolve_optional_path
+
         edit_path = _edit_path(project)
         edit = edit_path.read_text(encoding="utf-8") if edit_path.is_file() else ""
+        conf = settings.get("program", {})
+        conf = conf if isinstance(conf, dict) else {}
+        branding_digests: list[tuple[str, Any]] = []
+        for key in ("watermark_path", "intro_path", "outro_path"):
+            resolved = resolve_optional_path(
+                str(conf.get(key, "") or ""), project.work_dir, project.source_dir
+            )
+            if resolved is not None:
+                branding_digests.append(
+                    (key, describe_artifact(project.work_dir, resolved, project.work_dir))
+                )
         return stable_fingerprint(
-            "program-v8",
+            "program-v9",
             edit,
             project.placements,
             project.outputs.get("sync"),
@@ -85,9 +98,10 @@ class ProgramStage:
                 for asset in project.assets
                 if asset.role is AssetRole.CAMERA
             ],
+            branding_digests,
             {
                 key: value
-                for key, value in settings.get("program", {}).items()
+                for key, value in conf.items()
                 if key != "burn_subtitles"
             },
             settings.get("roughcut", {}),

@@ -312,10 +312,12 @@ class McpServer:
             )
             return {"updated": str(target)}
         if name == "studio_get_publish_pack":
+            from studio.core.project import find_project_artifact
+
             project = self._load_project(str(args["project"]))
-            pub_file = project.work_dir / "publish" / "publish_pack.json"
+            pub_file = find_project_artifact(project, "publish_pack", "publish_pack.json")
             pack: dict[str, Any] = {}
-            if pub_file.is_file():
+            if pub_file is not None:
                 pack = json.loads(pub_file.read_text(encoding="utf-8"))
             ready_dir = project.source_dir / "READY"
             files = (

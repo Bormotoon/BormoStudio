@@ -263,6 +263,20 @@ def _artifact_matches(root: Path, artifact: Artifact) -> bool:
         return False
 
 
+def find_project_artifact(project: Project, stage_key: str, filename: str) -> Path | None:
+    """Resolve a stage JSON/media artifact via ``project.outputs`` with stage-dir fallback."""
+    for candidate in project.outputs.get(stage_key, ()):
+        if candidate.name == filename and candidate.is_file():
+            return candidate
+    for candidate in (
+        project.work_dir / "stages" / stage_key / filename,
+        project.work_dir / stage_key / filename,
+    ):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
 def _atomic_json(path: Path, data: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     descriptor, temporary = tempfile.mkstemp(
