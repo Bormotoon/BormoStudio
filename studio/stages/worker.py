@@ -17,6 +17,7 @@ from studio.core.digest import configure_from_settings
 from studio.core.project import Project
 from studio.stages.base import Stage, StageContext
 from studio.stages.deliver import DeliverStage
+from studio.stages.dub import DubStage
 from studio.stages.events import EventType, StageEvent
 from studio.stages.export import ExportStage
 from studio.stages.locate import LocateStage
@@ -53,6 +54,7 @@ def stage_registry() -> dict[str, Stage]:
         ProgramSubtitlesStage(),
         PublishPackStage(),
         DeliverStage(),
+        DubStage(),
     ]
     return {stage.id: stage for stage in stages}
 

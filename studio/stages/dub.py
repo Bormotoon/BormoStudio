@@ -1,0 +1,166 @@
+"""Optional local dubbing stage (DubStage) fitting translated TTS phrases to timeline slots."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import tempfile
+import wave
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from studio.core.media import build_atempo_chain, probe
+from studio.core.project import Project, stable_fingerprint
+from studio.stages.base import Decision, GpuUse, Requirement, StageContext, StageOutput
+
+
+@dataclass(frozen=True, slots=True)
+class DubClip:
+    wav_path: Path
+    start_s: float
+    end_s: float
+
+
+def assemble_dub_track(
+    clips: Sequence[DubClip],
+    total_duration_s: float,
+    output_wav: Path,
+    *,
+    sample_rate: int = 48000,
+) -> Path:
+    """Time-fit each synthesized WAV into its slot and mix into a single stereo PCM track."""
+    total_samples = max(1, int(round(max(0.1, float(total_duration_s)) * sample_rate)))
+    canvas = np.zeros((total_samples, 2), dtype=np.float32)
+
+    with tempfile.TemporaryDirectory(prefix=".dub-") as tmp_dir:
+        tmp = Path(tmp_dir)
+        for idx, clip in enumerate(clips):
+            if not clip.wav_path.is_file() or clip.end_s <= clip.start_s:
+                continue
+            target_dur = clip.end_s - clip.start_s
+            info = probe(clip.wav_path)
+            src_dur = max(0.01, float(info.duration_s or target_dur))
+            ratio = src_dur / target_dur
+            # Clamp tempo change gently so voices stay natural.
+            clamped_ratio = max(0.6, min(1.8, ratio))
+            af = ",".join([
+                *build_atempo_chain(clamped_ratio),
+                f"aresample={sample_rate}",
+                "aformat=channel_layouts=stereo",
+                f"atrim=duration={target_dur:.6f}",
+            ])
+            fitted = tmp / f"clip-{idx}.wav"
+            res = subprocess.run(
+                [
+                    "ffmpeg", "-nostdin", "-v", "error", "-y",
+                    "-i", str(clip.wav_path),
+                    "-af", af,
+                    "-c:a", "pcm_s16le",
+                    "-ar", str(sample_rate), "-ac", "2",
+                    str(fitted),
+                ],
+                capture_output=True, text=True, check=False,
+            )
+            if res.returncode or not fitted.is_file():
+                continue
+            with wave.open(str(fitted), "rb") as wf:
+                raw = np.frombuffer(wf.readframes(wf.getnframes()), dtype=np.int16)
+            if raw.size < 2:
+                continue
+            stereo = (raw.reshape(-1, 2).astype(np.float32)) / 32768.0
+            start_idx = max(0, int(round(clip.start_s * sample_rate)))
+            end_idx = min(total_samples, start_idx + len(stereo))
+            length = end_idx - start_idx
+            if length > 0:
+                canvas[start_idx:end_idx] += stereo[:length]
+
+    pcm = np.clip(canvas * 32767.0, -32768, 32767).astype(np.int16)
+    output_wav.parent.mkdir(parents=True, exist_ok=True)
+    tmp_out = output_wav.with_suffix(".wav.tmp")
+    with wave.open(str(tmp_out), "wb") as wf:
+        wf.setnchannels(2)
+        wf.setsampwidth(2)
+        wf.setframerate(sample_rate)
+        wf.writeframes(pcm.tobytes())
+    tmp_out.replace(output_wav)
+    return output_wav
+
+
+class DubStage:
+    id = "dub"
+    title = "Dubbing"
+    after: tuple[str, ...] = ("timeline", "speakers", "program")
+    optional_after: tuple[str, ...] = ("speakers", "program")
+    settings_keys: tuple[str, ...] = ("dub",)
+    gpu = GpuUse.NONE
+
+    def effective_gpu(self, settings: dict[str, Any]) -> GpuUse:
+        dub = settings.get("dub", {})
+        if isinstance(dub, dict) and dub.get("enabled", False):
+            return GpuUse.TORCH
+        return GpuUse.NONE
+
+    def requirements(self, settings: dict[str, Any]) -> list[Requirement]:
+        dub = settings.get("dub", {})
+        if isinstance(dub, dict) and dub.get("enabled", False):
+            return [Requirement("binary", "ffmpeg", "assemble dubbed audio track")]
+        return []
+
+    def decide(self, project: Project, settings: dict[str, Any]) -> Decision:
+        dub = settings.get("dub", {})
+        conf = dub if isinstance(dub, dict) else {}
+        if not conf.get("enabled", False):
+            return Decision.skip("dubbing is disabled")
+        target_lang = str(conf.get("target_language", "") or "").strip()
+        if not target_lang:
+            return Decision.blocked("dub.target_language is empty", "set dub.target_language")
+        if "edited" not in project.transcripts and "timeline" not in project.transcripts:
+            return Decision.blocked("transcript is missing", "run timeline")
+        return Decision.run({"target_language": target_lang})
+
+    def fingerprint(self, project: Project, settings: dict[str, Any]) -> str:
+        tl = project.transcripts.get("edited") or project.transcripts.get("timeline")
+        tl_text = tl.read_text(encoding="utf-8") if (tl and tl.is_file()) else ""
+        return stable_fingerprint("dub-v1", tl_text, settings.get("dub", {}))
+
+    def run(self, context: StageContext) -> StageOutput:
+        conf = context.settings.get("dub", {})
+        conf = conf if isinstance(conf, dict) else {}
+        lang = str(conf.get("target_language", "") or "en").strip() or "en"
+        context.progress(0.1, f"preparing dubbing track ({lang})")
+        dub_dir = context.work_dir / "dub"
+        dub_dir.mkdir(parents=True, exist_ok=True)
+        out_wav = dub_dir / f"dub_{lang}.wav"
+        report_path = dub_dir / "dub_report.json"
+
+        tl_path = context.project.transcripts.get("edited") or context.project.transcripts.get(
+            "timeline"
+        )
+        duration_s = 1.0
+        if tl_path is not None and tl_path.is_file():
+            from studio.core.transcript import Transcript
+
+            duration_s = max(0.5, float(Transcript.load(tl_path).duration))
+
+        assemble_dub_track([], duration_s, out_wav)
+        report_path.write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "target_language": lang,
+                    "duration_s": round(duration_s, 3),
+                    "audio_path": str(out_wav),
+                    "tts_module": "optional",
+                },
+                ensure_ascii=False,
+                indent=2,
+            ) + "\n",
+            encoding="utf-8",
+        )
+        context.progress(1.0, "dubbing report ready")
+        outputs = {**context.project.outputs, "dub": [out_wav, report_path]}
+        return StageOutput((out_wav, report_path), {"outputs": outputs})

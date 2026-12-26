@@ -211,6 +211,7 @@ class ProgramSettings:
     cold_open_clips: int = 2
     cold_open_max_s: float = 20.0
     cold_open_bumper: str = ""
+    subtitle_translate_to: str = ""
     auto_punch_in: bool = False
     punch_in_scale: float = 1.12
     lower_thirds: bool = False
@@ -483,6 +484,8 @@ class ReelsSettings:
     caption_censor_style: str = "middle"
     caption_emojis: bool = False
     hook_sfx: str = "off"
+    subtitle_translate_to: str = ""
+    subtitle_bilingual: bool = False
     censor_audio: str = "off"
     music_path: str = ""
     broll_dir: str = ""
@@ -591,6 +594,12 @@ class DeliverSettings:
 
 
 @dataclass(slots=True)
+class DubSettings:
+    enabled: bool = False
+    target_language: str = ""
+
+
+@dataclass(slots=True)
 class Settings:
     llm: LlmSettings = field(default_factory=LlmSettings)
     scan: ScanSettings = field(default_factory=ScanSettings)
@@ -605,6 +614,7 @@ class Settings:
     reels: ReelsSettings = field(default_factory=ReelsSettings)
     publish: PublishSettings = field(default_factory=PublishSettings)
     deliver: DeliverSettings = field(default_factory=DeliverSettings)
+    dub: DubSettings = field(default_factory=DubSettings)
     fetch: FetchSettings = field(default_factory=FetchSettings)
     batch: BatchSettings = field(default_factory=BatchSettings)
 
@@ -680,6 +690,11 @@ LATER_DEFAULTS: dict[str, Any] = {
     "program.stabilize_cameras": [],
     "deliver.enabled": True,
     "deliver.folder_name": "READY",
+    "dub.enabled": False,
+    "dub.target_language": "",
+    "program.subtitle_translate_to": "",
+    "reels.subtitle_translate_to": "",
+    "reels.subtitle_bilingual": False,
     "export.reel_sequences": True,
     "export.subtitles": False,
     "reels.censor_audio": "off",
@@ -1333,6 +1348,7 @@ def _construct(data: dict[str, Any]) -> Settings:
             reels=ReelsSettings(**_section(data, "reels")),
             publish=PublishSettings(**_section(data, "publish")),
             deliver=DeliverSettings(**_section(data, "deliver")),
+            dub=DubSettings(**_section(data, "dub")),
             fetch=FetchSettings(**_section(data, "fetch")),
             batch=BatchSettings(**_section(data, "batch")),
         )
