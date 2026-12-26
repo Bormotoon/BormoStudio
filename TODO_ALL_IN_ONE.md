@@ -288,7 +288,8 @@
     - Отслеживание уже обработанных элементов в `<inbox_dir>/.bormo-watch-state.json` (по имени + стабильной подписи контента), применение профиля шоу, запуск `bstudio auto`, освобождение VM-памяти (`held_host_memory`), переиспользование `BatchLlamaSession`, отправка уведомлений через `studio/cli/notify.py`, корректная остановка по `SIGINT`/`SIGTERM`.
   - **Критерий приёмки и тесты:** тест «файл ещё дописывается» (watch ждёт, не стартует) → после стабилизации запускается ровно 1 раз → повторный проход пропускает уже обработанное → падение одного проекта не роняет наблюдение за следующими.
 
-- [ ] **T20. Контекстный Auto B-roll (локальная папка футажей + опциональные стоки Pexels/Pixabay)**
+- [x] **T20. Контекстный Auto B-roll (локальная папка футажей + опциональные стоки Pexels/Pixabay)**
+  - Evidence: `studio/reels/broll.py`, `studio/core/settings.py`, `studio/core/settings_schema.py`, `tests/reels/test_broll.py`. `pytest -q` -> 5/5 passed (local B-roll indexing with sidecar `.txt`, BM25 Cyrillic/EN matching, real ffmpeg overlay preserving audio & exact 5.0s duration, opt-in stock disabled by default, `test_later_defaults.py`); `ruff` clean; `mypy` clean (3 files); 0 forbidden markers. Audit fixed: removed duplicate `broll_*` items inserted into `program` section of `settings_schema.py`.
   - **Файлы:** `[NEW] studio/reels/broll.py`, `studio/stages/reel_render.py`, `studio/core/settings.py`, `studio/core/settings_schema.py`, `tests/reels/test_broll.py`.
   - **Реализация:**
     - Настройки: `reels.broll_dir: str = ""` (локальная папка с перебивками), `reels.broll_stock: str = "off"` (`"off" | "pexels" | "pixabay"`, ключи только из env `PEXELS_API_KEY` / `PIXABAY_API_KEY`), `reels.broll_max_inserts: int = 3`, `reels.broll_clip_s: float = 2.5`.

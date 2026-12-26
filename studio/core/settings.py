@@ -485,6 +485,10 @@ class ReelsSettings:
     hook_sfx: str = "off"
     censor_audio: str = "off"
     music_path: str = ""
+    broll_dir: str = ""
+    broll_stock: str = "off"
+    broll_max_inserts: int = 3
+    broll_clip_s: float = 2.5
     watermark_path: str = ""
     watermark_position: str = "top_right"
     watermark_opacity: float = 0.85
@@ -680,6 +684,10 @@ LATER_DEFAULTS: dict[str, Any] = {
     "export.subtitles": False,
     "reels.censor_audio": "off",
     "reels.music_path": "",
+    "reels.broll_dir": "",
+    "reels.broll_stock": "off",
+    "reels.broll_max_inserts": 3,
+    "reels.broll_clip_s": 2.5,
     "reels.watermark_path": "",
     "reels.watermark_position": "top_right",
     "reels.watermark_opacity": 0.85,
@@ -763,6 +771,7 @@ CHOICES: dict[str, tuple[str, ...]] = {
     "reels.aspect": ("9:16", "1:1", "4:5", "16:9", "custom"),
     "reels.encoder": ("auto", "nvenc", "videotoolbox", "qsv", "amf", "vaapi", "libx264", "cpu"),
     "reels.censor_audio": ("off", "beep", "mute"),
+    "reels.broll_stock": ("off", "pexels", "pixabay"),
     "reels.hook_sfx": ("off", "whoosh", "pop"),
     "reels.webcam_corner": ("auto", "bottom_right", "bottom_left", "top_right", "top_left"),
     "reels.watermark_position": ("top_right", "top_left", "bottom_right", "bottom_left"),
@@ -938,6 +947,11 @@ def validate_settings(settings: Settings) -> None:
         raise SettingsError("program.camera_luts requires nonempty camera keys and clean paths")
     if "\x00" in settings.reels.music_path or "\n" in settings.reels.music_path:
         raise SettingsError("reels.music_path must be a single-line path")
+    if "\x00" in settings.reels.broll_dir or "\n" in settings.reels.broll_dir:
+        raise SettingsError("reels.broll_dir must be a single-line path")
+    if not 0 <= settings.reels.broll_max_inserts <= 20:
+        raise SettingsError("reels.broll_max_inserts must be between 0 and 20")
+    _positive("reels.broll_clip_s", settings.reels.broll_clip_s)
     lufs = settings.reels.loudness_lufs
     if not isinstance(lufs, (int, float)) or isinstance(lufs, bool) or not (
         lufs == 0 or -70 <= lufs <= -5
