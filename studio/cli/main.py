@@ -962,6 +962,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     setup.add_argument("--auto", action="store_true")
     setup.add_argument("--json", action="store_true")
+    watch = commands.add_parser("watch", help="watch an inbox folder and run auto on new items")
+    watch.add_argument("inbox_dir", type=Path)
+    watch.add_argument("--profile", default="")
+    watch.add_argument("--settle-s", type=float, default=15.0)
+    watch.add_argument("--poll-s", type=float, default=5.0)
+    watch.add_argument("--report", type=Path, default=None)
+    watch.add_argument("--notify-webhook", default="")
+    watch.add_argument("--notify-desktop", action="store_true")
+    watch.add_argument("--once", action="store_true")
     return parser
 
 
@@ -1205,6 +1214,44 @@ def _main(argv: Sequence[str] | None = None) -> int:
         from studio.mcp.server import serve_stdio
 
         return serve_stdio(args.root.resolve())
+    if args.command == "watch":
+        from studio.cli.notify import NotifyOptions
+        from studio.cli.notify import send as notify_send
+        from studio.cli.watch import watch_folder
+
+        def _process_item(item_path: Path) -> int:
+            sub_argv = ["auto", str(item_path)]
+            if args.profile:
+                sub_argv.extend(["--set", f'speakers.profile="{args.profile}"'])
+            rc = _main(sub_argv)
+            if args.notify_webhook or args.notify_desktop:
+                notify_send(
+                    NotifyOptions(
+                        when="always",
+                        webhook=args.notify_webhook or "",
+                        desktop=bool(args.notify_desktop),
+                    ),
+                    {
+                        "status": "completed" if rc == 0 else "failed",
+                        "projects": [{"name": item_path.name, "status": rc}],
+                    },
+                    str(args.report) if args.report else None,
+                )
+            return rc
+
+        results = watch_folder(
+            args.inbox_dir.resolve(),
+            _process_item,
+            settle_s=max(0.0, float(args.settle_s)),
+            poll_s=max(0.2, float(args.poll_s)),
+            once=bool(args.once),
+        )
+        if args.report is not None:
+            args.report.parent.mkdir(parents=True, exist_ok=True)
+            args.report.write_text(
+                json.dumps(results, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+            )
+        return 0
     if args.command == "setup":
         from studio.core.capabilities import inspect_compute
         from studio.llm.discovery import find_llama_server_binary

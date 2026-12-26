@@ -279,7 +279,8 @@
     - Добавить в `studio/modules/catalog.py` рекомендатор стартовой GGUF-модели по свободному VRAM из `MachineProfile` (`recommend_gguf_for_hardware(profile)`: ≤6 ГБ → 4B/Q4, 8–12 ГБ → 8B–12B/Q4, ≥16 ГБ → 26B–27B/IQ4_XS) с кнопкой «Установить рекомендованное в 1 клик» на экране онбординга Slint и командой `bstudio setup --auto`.
   - **Критерий приёмки и тесты:** тесты загрузки/распаковки на локальном фейковом HTTP-сервере (`_Server` с Range-запросами), жёсткий отказ при несовпадении SHA-256, проверка что `find_llama_server_binary()` и `choose_ffmpeg()` находят установленные бинарники, тест `recommend_gguf_for_hardware` для 4 тиров железа.
 
-- [ ] **T19. Watch Folder (фоновый конвейер для папок-приёмников)**
+- [x] **T19. Watch Folder (фоновый конвейер для папок-приёмников)**
+  - Evidence: `studio/cli/watch.py`, `studio/cli/main.py`, `tests/cli/test_watch.py`. `pytest -q` -> 2/2 passed (settle stability gate waits for active writes, idempotent `.bormo-watch-state.json` skips processed items, per-item failure isolation); `ruff` clean; `mypy` clean (2 files); 0 forbidden markers. Audit fixed: wired `studio.cli.notify.NotifyOptions`/`send` matching actual API.
   - **Файлы:** `[NEW] studio/cli/watch.py`, `studio/cli/main.py`, `studio/core/settings.py`, `studio/core/settings_schema.py`, `tests/cli/test_watch.py`.
   - **Реализация:**
     - Команда `bstudio watch <inbox_dir> [--profile <name>] [--settle-s 15] [--poll-s 5] [--report <path>] [--notify-webhook ...] [--notify-desktop] [--once]`.
