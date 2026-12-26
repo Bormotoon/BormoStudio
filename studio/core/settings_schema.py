@@ -347,6 +347,13 @@ SECTIONS: tuple[Section, ...] = (
                  "Optional looping music bed with sidechain auto-ducking under speech."),
             Item("music_volume_db", "Background music level, dB",
                  "Base level before auto-ducking (-60 to 0 dB)."),
+            Item("cold_open", "Prepend Cold Open teaser",
+                 "Places top hook clips at the beginning of the episode and shifts chapters."),
+            Item("cold_open_clips", "Cold Open clip count", "1 to 6 hook snippets."),
+            Item("cold_open_max_s", "Cold Open max duration, s",
+                 "Total duration cap for the teaser."),
+            Item("cold_open_bumper", "Cold Open bumper file",
+                 "Optional short transition video/stinger after the teaser."),
         )),
         Group("Camera switching", (
             Item("speaker_cameras", "Camera per speaker",

@@ -205,6 +205,10 @@ class ProgramSettings:
     censor_audio: str = "off"
     music_path: str = ""
     music_volume_db: float = -18.0
+    cold_open: bool = False
+    cold_open_clips: int = 2
+    cold_open_max_s: float = 20.0
+    cold_open_bumper: str = ""
     speaker_cameras: dict[str, str] = field(default_factory=dict)
     min_shot_s: float = 1.0
     cut_lead_s: float = 0.2
@@ -616,6 +620,10 @@ LATER_DEFAULTS: dict[str, Any] = {
     "program.censor_audio": "off",
     "program.music_path": "",
     "program.music_volume_db": -18.0,
+    "program.cold_open": False,
+    "program.cold_open_clips": 2,
+    "program.cold_open_max_s": 20.0,
+    "program.cold_open_bumper": "",
     "reels.censor_audio": "off",
     "reels.music_path": "",
     "sync.crossgate": "auto",
@@ -824,6 +832,11 @@ def validate_settings(settings: Settings) -> None:
         raise SettingsError("program.music_volume_db must be between -60 and 0")
     if "\x00" in settings.program.music_path or "\n" in settings.program.music_path:
         raise SettingsError("program.music_path must be a single-line path")
+    if not 1 <= settings.program.cold_open_clips <= 6:
+        raise SettingsError("program.cold_open_clips must be between 1 and 6")
+    _positive("program.cold_open_max_s", settings.program.cold_open_max_s)
+    if "\x00" in settings.program.cold_open_bumper or "\n" in settings.program.cold_open_bumper:
+        raise SettingsError("program.cold_open_bumper must be a single-line path")
     if "\x00" in settings.reels.music_path or "\n" in settings.reels.music_path:
         raise SettingsError("reels.music_path must be a single-line path")
     lufs = settings.reels.loudness_lufs

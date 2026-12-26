@@ -338,6 +338,35 @@ class PublishPackStage:
 
         pack["transcript_source"] = t_key
         pack["duration_s"] = round(transcript.duration, 2)
+        prog_report_path = next(iter(context.project.outputs.get("program_report", ())), None)
+        if prog_report_path is not None and prog_report_path.is_file():
+            try:
+                prog_report = json.loads(prog_report_path.read_text(encoding="utf-8"))
+                cold_open_info = prog_report.get("cold_open")
+                if isinstance(cold_open_info, dict) and float(
+                    cold_open_info.get("duration_s", 0.0)
+                ) > 0:
+                    co_dur = float(cold_open_info["duration_s"])
+                    teaser_label = "Cold Open" if lang.lower().startswith("en") else "Тизер"
+                    shifted = [
+                        {
+                            "start_s": round(
+                                (co_dur if float(ch["start_s"]) == 0.0 else float(ch["start_s"])),
+                                2,
+                            ),
+                            "title": ch["title"],
+                        }
+                        for ch in pack.get("chapters", [])
+                        if float(ch["start_s"]) == 0.0 or float(ch["start_s"]) >= co_dur
+                    ]
+                    pack["chapters"] = normalize_chapters(
+                        [{"start_s": 0.0, "title": teaser_label}, *shifted],
+                        transcript.duration,
+                        min_gap_s=1.0,
+                        default_intro=teaser_label,
+                    )
+            except (OSError, ValueError, TypeError):
+                warnings.append("could not read program_report for Cold Open chapter shift")
 
         stage_dir = context.work_dir / "stages" / "publish_pack"
         stage_dir.mkdir(parents=True, exist_ok=True)

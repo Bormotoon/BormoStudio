@@ -92,27 +92,142 @@ class ProgramStage:
         conf = context.settings.get("program", {})
         conf = conf if isinstance(conf, dict) else {}
         edit = program_edit(context.project, context.settings, timeline.duration)
-        max_height_raw = int(conf.get("max_height", 0) or 0)
-        render_report = render_project_program(
-            context.project,
-            edit,
-            output,
-            encoder=str(conf.get("encoder", "auto")),
-            fps=str(conf.get("fps", "auto")),
-            crossfade_ms=float(conf.get("crossfade_ms", 10.0)),
-            max_height=max_height_raw if max_height_raw > 0 else None,
-            picture_shift=picture_shifts(context.project, context.settings),
-            hdr_to_sdr=str(conf.get("hdr_to_sdr", "auto")),
-            progress=context.progress,
+        cold_open_ranges = (
+            build_cold_open_ranges(context.project, context.settings)
+            if conf.get("cold_open", False)
+            else []
         )
-        transcript_ranges: list[KeepRange] = []
-        for item in edit.keep:
-            if transcript_ranges and abs(transcript_ranges[-1].end_s - item.start_s) < 1e-9:
-                transcript_ranges[-1] = KeepRange(transcript_ranges[-1].start_s, item.end_s)
-            else:
-                transcript_ranges.append(KeepRange(item.start_s, item.end_s))
-        edited = map_transcript_to_edited(timeline, EditMap(edit.id, tuple(transcript_ranges)))
-        edited = align_transcript_to_frames(edited, render_report)
+        max_height_raw = int(conf.get("max_height", 0) or 0)
+        pic_shifts = picture_shifts(context.project, context.settings)
+        encoder_name = str(conf.get("encoder", "auto"))
+        fps_name = str(conf.get("fps", "auto"))
+        xfade_ms = float(conf.get("crossfade_ms", 10.0))
+        hdr_mode = str(conf.get("hdr_to_sdr", "auto"))
+        max_h = max_height_raw if max_height_raw > 0 else None
+        ep_timeline_to_rendered: list[dict[str, Any]] | None = None
+
+        if cold_open_ranges:
+            co_edit = EditMap(
+                "cold_open", tuple(sorted(cold_open_ranges, key=lambda r: r.start_s))
+            )
+            co_file = output.with_name(".cold_open_part.mp4")
+            ep_file = output.with_name(".episode_part.mp4")
+            co_report = render_project_program(
+                context.project, co_edit, co_file,
+                encoder=encoder_name, fps=fps_name, crossfade_ms=xfade_ms,
+                max_height=max_h, picture_shift=pic_shifts, hdr_to_sdr=hdr_mode,
+            )
+            ep_report = render_project_program(
+                context.project, edit, ep_file,
+                encoder=encoder_name, fps=fps_name, crossfade_ms=xfade_ms,
+                max_height=max_h, picture_shift=pic_shifts, hdr_to_sdr=hdr_mode,
+                progress=context.progress,
+            )
+            concat_list = output.with_name(".cold_open_concat.txt")
+            q = "'"
+            esc = q + "\\" + q + q
+            concat_lines = [
+                f"file '{co_file.resolve().as_posix().replace(q, esc)}'",
+                f"file '{ep_file.resolve().as_posix().replace(q, esc)}'",
+            ]
+            concat_list.write_text("\n".join(concat_lines) + "\n", encoding="utf-8")
+            try:
+                res = subprocess.run(
+                    [
+                        "ffmpeg", "-nostdin", "-v", "error", "-y",
+                        "-f", "concat", "-safe", "0", "-i", str(concat_list),
+                        "-c", "copy", "-movflags", "+faststart", str(output),
+                    ],
+                    capture_output=True, text=True, check=False,
+                )
+                if res.returncode:
+                    raise RuntimeError(f"cold open concat failed: {res.stderr.strip()}")
+            finally:
+                co_file.unlink(missing_ok=True)
+                ep_file.unlink(missing_ok=True)
+                concat_list.unlink(missing_ok=True)
+
+            co_dur = float(co_report["duration_s"])  # type: ignore[arg-type]
+            ep_dur = float(ep_report["duration_s"])  # type: ignore[arg-type]
+            co_edited = align_transcript_to_frames(
+                map_transcript_to_edited(timeline, co_edit), co_report
+            )
+            ep_ranges: list[KeepRange] = []
+            for item in edit.keep:
+                if ep_ranges and abs(ep_ranges[-1].end_s - item.start_s) < 1e-9:
+                    ep_ranges[-1] = KeepRange(ep_ranges[-1].start_s, item.end_s)
+                else:
+                    ep_ranges.append(KeepRange(item.start_s, item.end_s))
+            ep_edited = align_transcript_to_frames(
+                map_transcript_to_edited(timeline, EditMap(edit.id, tuple(ep_ranges))), ep_report
+            )
+            shifted_segs = [
+                Segment(
+                    seg.start + co_dur,
+                    seg.end + co_dur,
+                    words=tuple(
+                        Word(w.text, w.start + co_dur, w.end + co_dur, w.probability)
+                        for w in seg.words
+                    ),
+                    text_override=seg.text_override,
+                )
+                for seg in ep_edited.segments
+            ]
+            edited = Transcript(
+                source_audio=output,
+                language=ep_edited.language,
+                duration=co_dur + ep_dur,
+                segments=[*co_edited.segments, *shifted_segs],
+                time_domain=TimeDomain.EDITED,
+                map_id=edit.id,
+                metadata={**ep_edited.metadata, "cold_open_duration_s": round(co_dur, 4)},
+            )
+            render_report = dict(ep_report)
+            render_report["duration_s"] = round(co_dur + ep_dur, 6)
+            render_report["cold_open"] = {
+                "enabled": True,
+                "duration_s": round(co_dur, 4),
+                "clips": [
+                    {"start_s": r.start_s, "end_s": r.end_s}
+                    for r in co_edit.keep
+                ],
+                "bumper": str(conf.get("cold_open_bumper") or ""),
+                "marker": cold_open_marker_entry(co_dur),
+            }
+            co_map = rendered_timeline_map(co_edit, co_report)
+            ep_map = rendered_timeline_map(edit, ep_report)
+            ep_timeline_to_rendered = [
+                *co_map,
+                *[
+                    {
+                        **entry,
+                        "edited_start": round(float(entry["edited_start"]) + co_dur, 6),
+                        "edited_end": round(float(entry["edited_end"]) + co_dur, 6),
+                    }
+                    for entry in ep_map
+                ],
+            ]
+        else:
+            render_report = render_project_program(
+                context.project,
+                edit,
+                output,
+                encoder=encoder_name,
+                fps=fps_name,
+                crossfade_ms=xfade_ms,
+                max_height=max_h,
+                picture_shift=pic_shifts,
+                hdr_to_sdr=hdr_mode,
+                progress=context.progress,
+            )
+            transcript_ranges: list[KeepRange] = []
+            for item in edit.keep:
+                if transcript_ranges and abs(transcript_ranges[-1].end_s - item.start_s) < 1e-9:
+                    transcript_ranges[-1] = KeepRange(transcript_ranges[-1].start_s, item.end_s)
+                else:
+                    transcript_ranges.append(KeepRange(item.start_s, item.end_s))
+            edited = map_transcript_to_edited(timeline, EditMap(edit.id, tuple(transcript_ranges)))
+            edited = align_transcript_to_frames(edited, render_report)
         master_profile = str(conf.get("audio_master", "off"))
         target_lufs = float(conf.get("loudness_lufs", 0.0) or 0.0)
         censor_mode = str(conf.get("censor_audio", "off"))
@@ -147,7 +262,11 @@ class ProgramStage:
                 ),
                 music_volume_db=float(conf.get("music_volume_db", -18.0)),
             )
-        render_report["timeline_to_rendered"] = rendered_timeline_map(edit, render_report)
+        render_report["timeline_to_rendered"] = (
+            ep_timeline_to_rendered
+            if ep_timeline_to_rendered is not None
+            else rendered_timeline_map(edit, render_report)
+        )
         render_report["edited_timing_fingerprint"] = stable_fingerprint(
             edited.duration, [(word.start, word.end) for word in edited.words]
         )
@@ -164,6 +283,99 @@ class ProgramStage:
         return StageOutput(
             (output, edited_path, report_path), {"transcripts": transcripts, "outputs": outputs}
         )
+
+
+def cold_open_marker_entry(cold_open_duration_s: float) -> dict[str, Any]:
+    """Return the timeline marker marking the end of the Cold Open teaser."""
+    return {
+        "at": round(max(0.0, cold_open_duration_s), 4),
+        "kind": "cold_open_end",
+        "text": "Cold Open End / Episode Start",
+    }
+
+
+def build_cold_open_ranges(
+    project: Project,
+    settings: dict[str, Any],
+    *,
+    clip_min_s: float = 2.0,
+    clip_target_s: float = 6.5,
+) -> list[KeepRange]:
+    """Select short high-hook timeline ranges to prepend as a Cold Open teaser."""
+    conf = settings.get("program", {})
+    conf = conf if isinstance(conf, dict) else {}
+    if not conf.get("cold_open", False):
+        return []
+    max_clips = max(1, int(conf.get("cold_open_clips", 2)))
+    max_total_s = max(1.0, float(conf.get("cold_open_max_s", 20.0)))
+
+    tl_path = project.transcripts.get("timeline")
+    if tl_path is None or not tl_path.is_file():
+        return []
+    transcript = Transcript.load(tl_path)
+    duration = max(0.0, float(transcript.duration))
+    if duration <= 1.0:
+        return []
+
+    raw_candidates: list[tuple[float, float, float]] = []
+    # Prefer verified reel moments sorted by judge score.
+    for path in project.outputs.get("reels", ()):
+        if path.name == "moments.json" and path.is_file():
+            try:
+                moments = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                moments = []
+            if isinstance(moments, list):
+                for m in moments:
+                    if not isinstance(m, dict):
+                        continue
+                    try:
+                        s = max(0.0, float(m.get("start", 0.0)))
+                        e = min(duration, float(m.get("end", 0.0)))
+                        score = float(m.get("score", 0.0))
+                    except (TypeError, ValueError):
+                        continue
+                    if e - s >= clip_min_s:
+                        raw_candidates.append((score, s, min(e, s + clip_target_s)))
+            break
+
+    # Fallback: pick punchy transcript segments away from the very start.
+    if not raw_candidates:
+        for seg in transcript.segments:
+            seg_len = seg.end - seg.start
+            if seg_len < clip_min_s:
+                continue
+            text = seg.text.strip()
+            if not text:
+                continue
+            punch = 1.0 + (2.0 if "!" in text else 0.0) + (1.5 if "?" in text else 0.0)
+            punch += min(2.0, len(text.split()) / 15.0)
+            if seg.start >= min(10.0, duration * 0.25):
+                punch += 1.0
+            raw_candidates.append((punch, max(0.0, seg.start), min(seg.end, seg.start + 8.0)))
+
+    if not raw_candidates:
+        return []
+
+    raw_candidates.sort(key=lambda item: item[0], reverse=True)
+    chosen: list[KeepRange] = []
+    total = 0.0
+    for _score, s, e in raw_candidates:
+        if len(chosen) >= max_clips:
+            break
+        # Avoid overlapping with an already chosen teaser clip.
+        if any(not (e <= c.start_s or s >= c.end_s) for c in chosen):
+            continue
+        remaining = max_total_s - total
+        if remaining < clip_min_s:
+            break
+        clip_end = min(e, s + remaining)
+        if clip_end - s < clip_min_s:
+            continue
+        chosen.append(KeepRange(round(s, 3), round(clip_end, 3)))
+        total += clip_end - s
+
+    return chosen
 
 
 def program_edit(project: Project, settings: dict[str, Any], duration: float) -> EditMap:

@@ -128,7 +128,8 @@
     - Настройки в новой секции `PublishSettings` (`publish.enabled`, `publish.chapters`, `publish.social_posts`, `publish.thumbnails`, `publish.thumbnail_count`, `publish.prompt_language`).
   - **Критерий приёмки и тесты:** валидация монотонных глав и обрезка выдуманных таймкодов за пределами длительности; реальное извлечение резких кадров (тест на смеси размытого, чёрного и чёткого кадров выбирает чёткий); проверка всех промптов `ru`/`en` на полноту плейсхолдеров; интеграция в `worker.py`, `runner.py` (`_STAGE_ARBITER_PROFILES`), `settings_schema.py`.
 
-- [~] **T08. Авто-тизер «Cold Open» в начале основного выпуска**
+- [x] **T08. Авто-тизер «Cold Open» в начале основного выпуска**
+  - Evidence: `studio/stages/program.py`, `studio/stages/publish_pack.py`, `studio/core/settings.py`, `studio/core/settings_schema.py`, `tests/stages/test_cold_open.py`. `pytest -q` -> 11 passed (real ffmpeg concat of teaser + episode = 12.5 s, `edited` transcript word `"Ого!"` at 0.2 s, `render.json` cold_open marker & `timeline_to_rendered` shifted accurately); `ruff` clean; `mypy` clean (4 files); 0 forbidden markers. Audit fixed: kept `EditMap` strictly monotonic by rendering teaser + episode separately and concatenating, fixed `duration_s` and `edited_start`/`edited_end` report keys.
   - **Файлы:** `studio/stages/program.py`, `studio/stages/export.py`, `studio/stages/multicam.py`, `studio/core/settings.py`, `studio/core/settings_schema.py`, `tests/stages/test_cold_open.py`.
   - **Реализация:**
     - Настройки `program.cold_open: bool = False`, `program.cold_open_clips: int = 2`, `program.cold_open_max_s: float = 20.0`, `program.cold_open_bumper: str = ""` (опциональный файл короткой отбивки/интро между тизером и началом выпуска).
@@ -136,7 +137,7 @@
     - Обеспечить консистентный сдвиг `edited`-транскрипта, субтитров и YouTube-глав (`00:00 Тизер`, затем основное вступление).
   - **Критерий приёмки и тесты:** реальный рендер `program.mp4` с `cold_open=True`: длительность увеличивается ровно на длину тизера, `edited`-транскрипт и `program_report` (`timeline_to_rendered`) точно соответствуют кадрам тизера + выпуска; FCPXML/XMEML содержат клипы тизера в начале и маркер перехода.
 
-- [ ] **T09. Стадия финальной доставки `deliver` — чистая папка `READY/` с человеческими именами**
+- [~] **T09. Стадия финальной доставки `deliver` — чистая папка `READY/` с человеческими именами**
   - **Файлы:** `[NEW] studio/stages/deliver.py`, `studio/stages/worker.py`, `studio/stages/runner.py`, `studio/cli/main.py`, `studio/core/settings.py`, `studio/core/settings_schema.py`, `studio/slint_gui/controller.py`, `tests/stages/test_deliver.py`.
   - **Реализация:**
     - Новая стадия `DeliverStage` (`id = "deliver"`, `after = ("export", "program", "program_subtitles", "reel_render", "text", "publish_pack")`, все в `optional_after`, `gpu = GpuUse.NONE`).
