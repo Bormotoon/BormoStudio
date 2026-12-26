@@ -64,6 +64,8 @@ None. Previously open items resolved:
 | WeSpeaker ResNet34 embeddings used by the pipeline | Hugging Face | CC BY 4.0 — attribution in the About/Licenses dialog |
 | YuNet face detector (`face_detection_yunet_2023mar.onnx`) | OpenCV Zoo | MIT |
 | Light-ASD active-speaker model | GitHub `Junhua-Liao/Light-ASD` | MIT (Copyright (c) 2023 Liao Junhua) |
+| DeepFilterNet3 (`deepfilternet`, optional `denoise_fast` module) | GitHub `Rikorose/DeepFilterNet` | MIT / Apache-2.0 |
+| MossFormer2_SE_48K (`clearvoice`, optional `mossformer` module) | GitHub `modelscope/ClearerVoice-Studio` | Apache-2.0 |
 
 ## System tools
 

@@ -38,6 +38,12 @@ RECIPES = {
     "separator": ModuleRecipe(
         "separator", ("soundfile", "audio-separator==0.44.2", "resemble-enhance")
     ),
+    "denoise_fast": ModuleRecipe(
+        "denoise_fast", ("deepfilternet>=0.5.6", "soundfile", "numpy")
+    ),
+    "mossformer": ModuleRecipe(
+        "mossformer", ("clearvoice>=0.1.2", "soundfile", "numpy")
+    ),
 }
 
 

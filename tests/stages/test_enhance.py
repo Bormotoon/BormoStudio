@@ -69,8 +69,71 @@ def test_unavailable_reason_names_the_fix(tmp_path: Path) -> None:
     assert enhance.unavailable_reason("off", tmp_path) is None
     assert "setup_sep_venv.sh" in (enhance.unavailable_reason("denoise", tmp_path) or "")
     assert "resemble-enhance" in (enhance.unavailable_reason("resemble", tmp_path) or "")
+    assert "denoise_fast" in (enhance.unavailable_reason("deepfilter", tmp_path) or "")
+    assert "mossformer" in (enhance.unavailable_reason("mossformer", tmp_path) or "")
     assert "not available yet" in (enhance.unavailable_reason("reuse", tmp_path) or "")
     assert "Unknown" in (enhance.unavailable_reason("bogus", tmp_path) or "")
+
+
+def test_deepfilter_and_mossformer_module_recipes_and_settings() -> None:
+    from studio.core.settings import load_settings
+    from studio.modules.manager import RECIPES
+
+    assert "denoise_fast" in RECIPES
+    assert "mossformer" in RECIPES
+    for mode in ("deepfilter", "mossformer"):
+        assert mode in enhance.MODES
+        assert mode in enhance.IMPLEMENTED_MODES
+        assert load_settings([], [f"sync.voice_enhance={mode}"]).sync.voice_enhance == mode
+
+
+def test_deepfilter_batch_conforms_and_timeout_becomes_runtime_error(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import subprocess
+    import wave
+
+    import numpy as np
+
+    src = tmp_path / "голос тест.wav"
+    sr = 48000
+    t = np.arange(sr, dtype=np.float64) / sr
+    pcm = (np.sin(2 * np.pi * 440 * t) * 0.3 * 32768).astype("<i2")
+    with wave.open(str(src), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(pcm.tobytes())
+
+    fake_py = tmp_path / "fake_python"
+    fake_py.write_text("#!/bin/sh\n")
+    monkeypatch.setattr(enhance, "_module_interpreter", lambda name: fake_py)
+
+    # Mock run_logged to write a slightly shorter 44.1 kHz output to prove conform fixes it.
+    def _fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        out_dir = Path(cmd[3])
+        staged = next(Path(cmd[2]).glob("*.wav"))
+        with wave.open(str(out_dir / staged.name), "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(44100)
+            wf.writeframes(pcm[:30000].tobytes())
+        return subprocess.CompletedProcess(cmd, 0, "OK " + staged.name + "\n", "")
+
+    monkeypatch.setattr(enhance, "run_logged", _fake_run)
+    res = enhance.run_batch("deepfilter", [src], tmp_path / "out", tmp_path)
+    assert src in res and res[src].is_file()
+    out_info = enhance.probe(res[src])
+    assert out_info.audio_sample_rate == 48000
+    assert abs(out_info.duration - 1.0) < 0.01
+
+    # Timeout must be normalized to RuntimeError so optional fallback catches it.
+    def _timeout(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        raise subprocess.TimeoutExpired(cmd, 10)
+
+    monkeypatch.setattr(enhance, "run_logged", _timeout)
+    with pytest.raises(RuntimeError, match="timed out"):
+        enhance.run_batch("mossformer", [src], tmp_path / "out2", tmp_path)
 
 
 def test_run_batch_off_is_noop(tmp_path: Path) -> None:

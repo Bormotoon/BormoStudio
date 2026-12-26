@@ -40,9 +40,11 @@ logger = logging.getLogger(__name__)
 
 MODES = (
     "off",
+    "deepfilter",
     "denoise",
     "denoise_dereverb",
     "resemble",
+    "mossformer",
     "sgmse_denoise",
     "sgmse_dereverb",
     "reuse",
@@ -63,7 +65,66 @@ SEP_VENV_MODES = ("denoise", "denoise_dereverb")
 # (it needs the same older Python), but it is a different tool from
 # audio-separator, hence its own availability probe.
 RESEMBLE_MODES = ("resemble",)
-IMPLEMENTED_MODES = ("off", *SEP_VENV_MODES, *RESEMBLE_MODES)
+DEEPFILTER_MODES = ("deepfilter",)
+MOSSFORMER_MODES = ("mossformer",)
+IMPLEMENTED_MODES = (
+    "off",
+    *DEEPFILTER_MODES,
+    *SEP_VENV_MODES,
+    *RESEMBLE_MODES,
+    *MOSSFORMER_MODES,
+)
+
+_DEEPFILTER_RUNNER = '''
+"""Fast 48 kHz DeepFilterNet3 denoising runner. Runs in the denoise_fast module venv."""
+import sys
+from pathlib import Path
+
+import numpy as np
+import soundfile as sf
+from df.enhance import enhance, init_df, load_audio, save_audio
+
+in_dir, out_dir = Path(sys.argv[1]), Path(sys.argv[2])
+out_dir.mkdir(parents=True, exist_ok=True)
+model, df_state, _ = init_df()
+failures = 0
+paths = sorted(in_dir.glob("*.wav"))
+for idx, path in enumerate(paths, start=1):
+    try:
+        audio, _ = load_audio(str(path), sr=df_state.sr())
+        enhanced = enhance(model, df_state, audio)
+        save_audio(str(out_dir / path.name), enhanced, df_state.sr())
+        print(f"PROGRESS {idx}/{len(paths)} 1/1 {path.name}", flush=True)
+        print("OK " + path.name, flush=True)
+    except Exception as exc:
+        failures += 1
+        print("FAIL " + path.name + ": " + repr(exc), file=sys.stderr, flush=True)
+sys.exit(1 if failures and failures == len(paths) else 0)
+'''
+
+_MOSSFORMER_RUNNER = '''
+"""MossFormer2 48 kHz speech enhancement runner. Runs in the mossformer module venv."""
+import sys
+from pathlib import Path
+
+from clearvoice import ClearVoice
+
+in_dir, out_dir = Path(sys.argv[1]), Path(sys.argv[2])
+out_dir.mkdir(parents=True, exist_ok=True)
+model = ClearVoice(task="speech_enhancement", model_names=["MossFormer2_SE_48K"])
+failures = 0
+paths = sorted(in_dir.glob("*.wav"))
+for idx, path in enumerate(paths, start=1):
+    try:
+        wav = model(input_path=str(path), online_write=False)
+        model.write(wav, output_path=str(out_dir / path.name))
+        print(f"PROGRESS {idx}/{len(paths)} 1/1 {path.name}", flush=True)
+        print("OK " + path.name, flush=True)
+    except Exception as exc:
+        failures += 1
+        print("FAIL " + path.name + ": " + repr(exc), file=sys.stderr, flush=True)
+sys.exit(1 if failures and failures == len(paths) else 0)
+'''
 
 # Its own console script is NOT used: as of torchaudio 2.9 the script's
 # torchaudio.load/save delegate to TorchCodec, which isn't installed in
@@ -273,10 +334,23 @@ def resemble_package_dir(repo_root: Path) -> Path | None:
     return None
 
 
+def _module_interpreter(module_name: str) -> Path | None:
+    from studio.modules.manager import ModuleManager
+
+    mgr = ModuleManager()
+    if mgr.installed(module_name):
+        return mgr.interpreter(module_name)
+    return None
+
+
 def is_available(mode: str, repo_root: Path) -> bool:
     """Whether ``mode``'s environment is ready to run right now."""
     if mode == "off":
         return True
+    if mode in DEEPFILTER_MODES:
+        return _module_interpreter("denoise_fast") is not None
+    if mode in MOSSFORMER_MODES:
+        return _module_interpreter("mossformer") is not None
     if mode in SEP_VENV_MODES:
         return separation.is_available(repo_root)
     if mode in RESEMBLE_MODES:
@@ -297,6 +371,18 @@ def unavailable_reason(mode: str, repo_root: Path) -> str | None:
         return f"Unknown voice_enhance mode '{mode}'."
     if is_available(mode, repo_root):
         return None
+    if mode in DEEPFILTER_MODES:
+        return (
+            "Voice enhancement 'deepfilter' needs the optional 'denoise_fast' module "
+            "(DeepFilterNet3, fast 48 kHz CPU/GPU). Install it in Models & LLM or via "
+            "'bstudio modules install denoise_fast'."
+        )
+    if mode in MOSSFORMER_MODES:
+        return (
+            "Voice enhancement 'mossformer' needs the optional 'mossformer' module "
+            "(ClearerVoice MossFormer2_SE_48K). Install it in Models & LLM or via "
+            "'bstudio modules install mossformer'."
+        )
     if mode in SEP_VENV_MODES:
         return (
             f"Voice enhancement '{mode}' needs the '.sep-venv' environment "
@@ -565,6 +651,122 @@ def _conform_to_originals(
     return conformed
 
 
+def _external_module_batch(
+    mode: str,
+    module_name: str,
+    runner_source: str,
+    paths: list[Path],
+    out_dir: Path,
+    repo_root: Path,
+    *,
+    timeout_multiplier: int = 8,
+    on_progress: Callable[[float, str], None] | None = None,
+) -> dict[Path, Path]:
+    """Run a self-contained enhancer script inside an isolated ``ModuleManager`` venv."""
+    python = _module_interpreter(module_name)
+    if python is None:
+        raise RuntimeError(unavailable_reason(mode, repo_root))
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    work_root = Path(tempfile.mkdtemp(prefix=f"ws_{mode}_", dir=out_dir))
+    stage_dir = work_root / "in"
+    result_dir = work_root / "out"
+    stage_dir.mkdir(parents=True, exist_ok=True)
+    result_dir.mkdir(parents=True, exist_ok=True)
+
+    staged: dict[Path, str] = {}
+    for i, src in enumerate(paths):
+        name = f"{i:04d}_{src.name}"
+        link = stage_dir / name
+        try:
+            link.symlink_to(src.resolve(strict=True))
+            with link.open("rb") as fh:
+                fh.read(1)
+        except OSError:
+            with contextlib.suppress(OSError):
+                link.unlink()
+            shutil.copy2(src, link)
+        staged[src] = name
+
+    runner = work_root / f"_{mode}_runner.py"
+    runner.write_text(runner_source, encoding="utf-8")
+
+    total_s = 0.0
+    for src in paths:
+        with contextlib.suppress(RuntimeError, OSError, ValueError):
+            total_s += probe(src).duration
+    timeout = max(300, int(total_s * timeout_multiplier))
+
+    def _handle_line(line: str) -> None:
+        if on_progress is None or not line.startswith("PROGRESS "):
+            return
+        parts = line.split(None, 3)
+        if len(parts) < 4:
+            return
+        try:
+            f_idx, f_tot = (int(x) for x in parts[1].split("/", 1))
+        except ValueError:
+            return
+        if f_tot <= 0:
+            return
+        name = parts[3].split("_", 1)[1] if "_" in parts[3] else parts[3]
+        on_progress(min(1.0, max(0.0, f_idx / f_tot)), f"enhancing {f_idx}/{f_tot}: {name}")
+
+    try:
+        proc = run_logged(
+            [str(python), str(runner), str(stage_dir), str(result_dir)],
+            timeout=timeout,
+            log_dir=work_root,
+            on_stdout_line=_handle_line if on_progress is not None else None,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(
+            f"Voice enhancement '{mode}' timed out after {timeout}s on {len(paths)} file(s)"
+        ) from exc
+    if proc.returncode != 0:
+        raise RuntimeError(
+            f"Voice enhancement '{mode}' failed (exit {proc.returncode}): "
+            f"{proc.stderr[-600:] or proc.stdout[-600:]}"
+        )
+
+    produced: dict[Path, Path] = {}
+    for src, name in staged.items():
+        candidate = result_dir / name
+        if candidate.exists():
+            produced[src] = candidate
+    if not produced:
+        raise RuntimeError(
+            f"Voice enhancement '{mode}' produced no output files in {result_dir}"
+        )
+    return produced
+
+
+def _deepfilter_batch(
+    paths: list[Path],
+    out_dir: Path,
+    repo_root: Path,
+    *,
+    on_progress: Callable[[float, str], None] | None = None,
+) -> dict[Path, Path]:
+    return _external_module_batch(
+        "deepfilter", "denoise_fast", _DEEPFILTER_RUNNER, paths, out_dir, repo_root,
+        timeout_multiplier=6, on_progress=on_progress,
+    )
+
+
+def _mossformer_batch(
+    paths: list[Path],
+    out_dir: Path,
+    repo_root: Path,
+    *,
+    on_progress: Callable[[float, str], None] | None = None,
+) -> dict[Path, Path]:
+    return _external_module_batch(
+        "mossformer", "mossformer", _MOSSFORMER_RUNNER, paths, out_dir, repo_root,
+        timeout_multiplier=15, on_progress=on_progress,
+    )
+
+
 def run_batch(
     mode: str,
     paths: list[Path],
@@ -589,7 +791,11 @@ def run_batch(
     if model_dir is None:
         model_dir = _default_model_dir(repo_root)
 
-    if mode == "denoise":
+    if mode == "deepfilter":
+        raw = _deepfilter_batch(paths, out_dir, repo_root, on_progress=on_progress)
+    elif mode == "mossformer":
+        raw = _mossformer_batch(paths, out_dir, repo_root, on_progress=on_progress)
+    elif mode == "denoise":
         raw = _denoise_batch(paths, out_dir, repo_root, model_dir)
     elif mode == "denoise_dereverb":
         raw = _denoise_dereverb_batch(paths, out_dir, repo_root, model_dir)

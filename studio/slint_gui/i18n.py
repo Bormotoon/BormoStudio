@@ -149,7 +149,9 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "sync_camera": "Только камеры",
         "lbl_voice": "Голос:",
         "voice_off": "Оригинал",
+        "voice_deepfilter": "Быстрый шумодав (DeepFilterNet3)",
         "voice_denoise": "Шумоподавление (Mel-Roformer)",
+        "voice_mossformer": "Студийный голос (MossFormer2)",
         "voice_dereverb": "Шум + эхо (Mel-Roformer)",
         "voice_resemble": "Resemble Enhance",
         "voice_hint_sep": (
@@ -359,7 +361,9 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "sync_camera": "Cameras Only",
         "lbl_voice": "Voice:",
         "voice_off": "Original",
+        "voice_deepfilter": "Fast Denoise (DeepFilterNet3)",
         "voice_denoise": "Denoise (Mel-Roformer)",
+        "voice_mossformer": "Studio Voice (MossFormer2)",
         "voice_dereverb": "Denoise + De-reverb (Mel-Roformer)",
         "voice_resemble": "Resemble Enhance",
         "voice_hint_sep": (

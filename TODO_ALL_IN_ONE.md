@@ -103,7 +103,8 @@
     - **Чистка коротких артефактов в паузах** (`roughcut.clean_mouth_noise: bool = False`): на интервалах `unknown_sound_spans` из `roughcut.py` (короткие всплески 0.05–0.8 с в паузах между словами — чмоканья, щелчки, резкие вдохи/кашель) классифицировать по спектральному центроиду/длительности и предлагать как `Cut` с типом `"breath_noise"` / приглушать в аудио (при `mode="cut"`).
   - **Критерий приёмки и тесты:** синтетическая 2-канальная запись с bleed (-12 dB проникновения голоса A в микрофон B): после Crossgate bleed в канале B снижается на ≥ 12 dB, при одновременной речи (`overlap`) оба канала остаются на 0 dB без провалов; тест обнаружения и приглушения щелчков/вздохов в паузах.
 
-- [~] **T06. Быстрый встроенный шумодав DeepFilterNet3 (+ опциональный MossFormer2)**
+- [x] **T06. Быстрый встроенный шумодав DeepFilterNet3 (+ опциональный MossFormer2)**
+  - Evidence: `studio/stages/sync_enhance.py`, `studio/modules/manager.py`, `studio/core/settings.py`, `studio/core/settings_schema.py`, `studio/slint_gui/ui/app.slint`, `studio/slint_gui/controller.py`, `studio/slint_gui/i18n.py`, `studio/slint_gui/ui/i18n.slint`, `docs/THIRD_PARTY.md`, `tests/stages/test_enhance.py`. `pytest -q` -> 22 passed (incl. real conform_wav_to restoring 44.1 kHz/short output to exact 48 kHz/1.0 s + timeout->RuntimeError) + 2 i18n passed; `ruff` clean; `mypy` clean (6 files); 0 forbidden markers.
   - **Файлы:** `studio/stages/sync_enhance.py`, `studio/modules/manager.py`, `studio/core/settings.py`, `studio/core/settings_schema.py`, `studio/slint_gui/ui/app.slint`, `studio/slint_gui/controller.py`, `studio/slint_gui/i18n.py`, `studio/slint_gui/ui/i18n.slint`, `docs/THIRD_PARTY.md`, `tests/stages/test_enhance.py`.
   - **Реализация:**
     - Добавить в `ModuleManager` (`studio/modules/manager.py`) лёгкий модуль `denoise_fast` (`deepfilternet` / ONNX-раннер для DeepFilterNet3, 48 кГц нативно, работает и на CPU быстрее реального времени без требования Python 3.12 и `.sep-venv`).
@@ -112,7 +113,7 @@
     - Добавить новые опции в Slint GUI (чипы выбора голоса + карточка модуля на странице `Models & LLM`).
   - **Критерий приёмки и тесты:** unit + integration тесты с моком и реальным conform-циклом: проверка доступности, недоступности (понятная подсказка), сохранения точной длины WAV и частоты, корректный fallback при ошибке.
 
-- [ ] **T07. Единый контент-пакет публикации `publish_pack` (YouTube SEO, главы, шоуноты, соцсети, авто-обложки)**
+- [~] **T07. Единый контент-пакет публикации `publish_pack` (YouTube SEO, главы, шоуноты, соцсети, авто-обложки)**
   - **Файлы:** `[NEW] studio/stages/publish_pack.py`, `[NEW] studio/core/thumbnails.py`, `[NEW] studio/resources/prompts/{ru,en}/publish_pack_default.txt`, `studio/llm/schemas.py`, `studio/stages/worker.py`, `studio/stages/runner.py`, `studio/core/settings.py`, `studio/core/settings_schema.py`, `tests/stages/test_publish_pack.py`.
   - **Реализация:**
     - Новая стадия `PublishPackStage` (`id = "publish_pack"`, `after = ("timeline", "text", "program", "reels")`, `optional_after = ("text", "program", "reels")`, `effective_gpu` → `GpuUse.LLM` когда включена LLM-упаковка).

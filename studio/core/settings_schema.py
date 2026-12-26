@@ -126,7 +126,8 @@ SECTIONS: tuple[Section, ...] = (
             Item("master_crossfade_ms", "Master crossfade, ms",
                  "Fades where sources overlap in the master; 0 = hard joins."),
             Item("voice_enhance", "Voice enhancement",
-                 "denoise, denoise_dereverb or resemble; needs the optional audio module."),
+                 "deepfilter (fast 48 kHz), denoise, denoise_dereverb, resemble, or "
+                 "mossformer; needs the corresponding optional module."),
             Item("ambience", "Camera room tone",
                  "Separate the camera's room tone and export it as its own lane."),
             Item("ambience_model", "Room tone separation model"),

@@ -167,7 +167,9 @@ export component StudioWindow inherits Window {
     // Multicam parameters
     in-out property <string> sync-mode: "auto";
     in-out property <string> sync-enhance: "off";
+    in-out property <bool> enhance-deepfilter-ok: false;
     in-out property <bool> enhance-denoise-ok: false;
+    in-out property <bool> enhance-mossformer-ok: false;
     in-out property <bool> enhance-dereverb-ok: false;
     in-out property <bool> enhance-resemble-ok: false;
     in-out property <string> enhance-status-msg: "";
@@ -1335,7 +1337,9 @@ export component StudioWindow inherits Window {
                                             HorizontalLayout {
                                                 spacing: 8px * Theme.scale;
                                                 OptionChip { text: I18n.voice-off; selected: root.sync-enhance == "off"; clicked => { root.sync-enhance = "off"; } }
+                                                OptionChip { text: I18n.voice-deepfilter; selected: root.sync-enhance == "deepfilter"; enabled: root.enhance-deepfilter-ok; clicked => { root.sync-enhance = "deepfilter"; } }
                                                 OptionChip { text: I18n.voice-denoise; selected: root.sync-enhance == "denoise"; enabled: root.enhance-denoise-ok; clicked => { root.sync-enhance = "denoise"; } }
+                                                OptionChip { text: I18n.voice-mossformer; selected: root.sync-enhance == "mossformer"; enabled: root.enhance-mossformer-ok; clicked => { root.sync-enhance = "mossformer"; } }
                                                 OptionChip { text: I18n.voice-dereverb; selected: root.sync-enhance == "denoise_dereverb"; enabled: root.enhance-dereverb-ok; clicked => { root.sync-enhance = "denoise_dereverb"; } }
                                                 OptionChip { text: I18n.voice-resemble; selected: root.sync-enhance == "resemble"; enabled: root.enhance-resemble-ok; clicked => { root.sync-enhance = "resemble"; } }
                                                 Rectangle { horizontal-stretch: 1; }

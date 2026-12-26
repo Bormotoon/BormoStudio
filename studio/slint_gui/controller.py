@@ -1403,7 +1403,13 @@ class StudioController:
         denoise_ok = sync_enhance.is_available("denoise", self._repo_root)
         dereverb_ok = sync_enhance.is_available("denoise_dereverb", self._repo_root)
         resemble_ok = sync_enhance.is_available("resemble", self._repo_root)
+        self.window.enhance_deepfilter_ok = sync_enhance.is_available(
+            "deepfilter", self._repo_root
+        )
         self.window.enhance_denoise_ok = denoise_ok
+        self.window.enhance_mossformer_ok = sync_enhance.is_available(
+            "mossformer", self._repo_root
+        )
         self.window.enhance_dereverb_ok = dereverb_ok
         self.window.enhance_resemble_ok = resemble_ok
 
