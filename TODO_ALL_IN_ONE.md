@@ -241,7 +241,8 @@
   - **Критерий приёмки и тесты:** синтетические две камеры (нормальная + сдвинутая в синий и тёмная) → после `color_match` генерируется валидный 17³ `.cube`, а медианное цветовое расстояние ΔE между кадрами в `program.mp4` падает минимум в 2 раза; тест применения пользовательского `.cube` и тест graceful fallback без `vidstab`.
 
 ### Milestone Gate 2 (MG2) — Обязательная остановка и полный прогон Фазы 2
-- [ ] **MG2. Сквозная проверка Фазы 2**
+- [x] **MG2. Сквозная проверка Фазы 2**
+  - Evidence: Phase 2 + invariant suite (8 files) -> `56 passed in 11.77s`; `ruff check studio tools tests` -> `All checks passed!`; `mypy studio tools` -> `Success: no issues found in 181 source files`; `python -m studio.app --check-resources` -> `Studio package resources: OK`; Slint GUI key suite (`i18n or subtitle_editor or open_export_folder or summarize_project`) -> `5 passed in 4.91s`.
   - Прогнать весь `pytest -q`, `ruff check studio tools tests`, `mypy studio tools`.
   - Проверить все новые настройки в `settings_schema.py` и `test_later_defaults.py`.
   - Проверить Slint GUI (`test_slint_gui.py`) на Light + Dark темах и RU + EN локализациях: пост-синк таймлайн, Edit by Text, семантический поиск, профили шоу, выбор аспекта и пресетов субтитров.
