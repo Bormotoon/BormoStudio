@@ -948,6 +948,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_enroll.add_argument("project", type=Path)
     p_enroll.add_argument("profile")
+    search = commands.add_parser("search", help="search transcript segments semantically")
+    search.add_argument("project", type=Path)
+    search.add_argument("query")
+    search.add_argument("--top", type=int, default=10)
+    search.add_argument("--embeddings", action="store_true")
+    search.add_argument("--base-url", default="")
+    search.add_argument("--json", action="store_true")
     return parser
 
 
@@ -1185,6 +1192,8 @@ def _main(argv: Sequence[str] | None = None) -> int:
         return status
     if args.command == "profile":
         return _handle_profile(args)
+    if args.command == "search":
+        return _handle_search(args)
     if args.command == "auto":
         from studio.core.recipes import (
             detect_recipe,
@@ -1409,6 +1418,48 @@ def _handle_profile(args: argparse.Namespace) -> int:
         return 0
 
     raise ValueError(f"unknown profile command: {sub}")
+
+
+def _handle_search(args: argparse.Namespace) -> int:
+    from studio.core.semantic_search import search_transcript
+    from studio.core.transcript import Transcript
+
+    proj_dir = args.project.resolve()
+    work_dir = proj_dir if (proj_dir / "project.json").is_file() else proj_dir / "_studio"
+    project = Project.load(work_dir / "project.json")
+    tl_path = project.transcripts.get("edited") or project.transcripts.get("timeline")
+    if tl_path is None or not tl_path.is_file():
+        raise ValueError("no transcript found in project; run transcribe/timeline first")
+    transcript = Transcript.load(tl_path)
+    base_url: str | None = None
+    if args.embeddings:
+        settings = _settings(project.work_dir / "settings.yaml", [])
+        base_url = args.base_url or str(settings.get("text", {}).get("base_url", "")) or None
+    hits = search_transcript(
+        transcript,
+        args.query,
+        top_k=max(1, int(args.top)),
+        base_url=base_url,
+        cache_path=work_dir / "cache" / "embeddings.json",
+    )
+    data = [
+        {
+            "index": h.index,
+            "start_s": h.start_s,
+            "end_s": h.end_s,
+            "speaker": h.speaker,
+            "text": h.text,
+            "score": h.score,
+            "method": h.method,
+        }
+        for h in hits
+    ]
+    if args.json:
+        print(json.dumps(data, ensure_ascii=False, indent=2))
+    else:
+        for item in data:
+            print(f"[{item['start_s']:.1f}-{item['end_s']:.1f}s] ({item['score']}) {item['text']}")
+    return 0
 
 
 if __name__ == "__main__":

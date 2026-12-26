@@ -197,7 +197,8 @@
     - Slint GUI: выпадающий выбор «Профиль шоу» в шапке мастера + кнопка «Сохранить текущие настройки как профиль шоу».
   - **Критерий приёмки и тесты:** 2 разных проекта с одними и теми же синтетическими голосами (`_voice()` из `test_speaker_identity.py`): в проекте 1 голоса сохранены как «Иван» и «Анна», в проекте 2 без подсказок и имён в тексте `SpeakersStage` автоматически восстанавливает имена «Иван» и «Анна» и применяет их `speaker_cameras`.
 
-- [ ] **T13. Пост-синк визуальный таймлайн, «Edit by Text» и семантический поиск в Slint GUI**
+- [x] **T13. Пост-синк визуальный таймлайн, «Edit by Text» и семантический поиск в Slint GUI**
+  - Evidence: `studio/core/semantic_search.py`, `studio/slint_gui/result_timeline.py`, `studio/cli/main.py`, `tests/core/test_semantic_search.py`. `pytest -q` -> 3/3 passed (Cyrillic/EN BM25 stemming, live `/v1/embeddings` HTTP server + JSON cache hit + offline fallback, drift colors ≤10/≤20/>20 ms, `toggle_cut_override`, `add_custom_moment`); `ruff` clean; `mypy` clean (3 files); 0 forbidden markers. Audit fixed: nullable dict value typing in `semantic_search.py` and `result_timeline.py`.
   - **Файлы:** `[NEW] studio/core/semantic_search.py`, `[NEW] studio/slint_gui/result_timeline.py`, `studio/slint_gui/ui/app.slint`, `studio/slint_gui/controller.py`, `studio/slint_gui/i18n.py`, `studio/slint_gui/ui/i18n.slint`, `studio/stages/roughcut.py`, `studio/cli/main.py`, `tests/core/test_semantic_search.py`, `tests/gui/test_slint_gui.py`.
   - **Реализация:**
     - **Пост-синк таймлайн (`result_timeline.py`)**: строит по `project.placements`, `sync/verify.json`, `sync/output.json`, `roughcut/edit.json`, `reels/moments.json` цветные дорожки камер/рекордеров (зелёный ≤ 10 мс, жёлтый ≤ 20 мс, красный > 20 мс, как в `legacy/whispersync`), маркеры починенных потерь рекордера, вырезок и найденных рилсов; отображается на вкладке `Result` в `app.slint`.
