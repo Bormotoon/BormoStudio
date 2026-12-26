@@ -209,6 +209,16 @@ class ProgramSettings:
     cold_open_clips: int = 2
     cold_open_max_s: float = 20.0
     cold_open_bumper: str = ""
+    auto_punch_in: bool = False
+    punch_in_scale: float = 1.12
+    lower_thirds: bool = False
+    lower_third_duration_s: float = 4.0
+    speaker_titles: dict[str, str] = field(default_factory=dict)
+    watermark_path: str = ""
+    watermark_position: str = "top_right"
+    watermark_opacity: float = 0.85
+    intro_path: str = ""
+    outro_path: str = ""
     speaker_cameras: dict[str, str] = field(default_factory=dict)
     min_shot_s: float = 1.0
     cut_lead_s: float = 0.2
@@ -463,6 +473,9 @@ class ReelsSettings:
     caption_censor_style: str = "middle"
     censor_audio: str = "off"
     music_path: str = ""
+    watermark_path: str = ""
+    watermark_position: str = "top_right"
+    watermark_opacity: float = 0.85
     # Styled captions: a new cue at each change of speaker, colours by speaker
     # in order of appearance (#RRGGBB), and the vertical placement.
     caption_split_on_speaker: bool = True
@@ -631,10 +644,23 @@ LATER_DEFAULTS: dict[str, Any] = {
     "program.cold_open_clips": 2,
     "program.cold_open_max_s": 20.0,
     "program.cold_open_bumper": "",
+    "program.auto_punch_in": False,
+    "program.punch_in_scale": 1.12,
+    "program.lower_thirds": False,
+    "program.lower_third_duration_s": 4.0,
+    "program.speaker_titles": {},
+    "program.watermark_path": "",
+    "program.watermark_position": "top_right",
+    "program.watermark_opacity": 0.85,
+    "program.intro_path": "",
+    "program.outro_path": "",
     "deliver.enabled": True,
     "deliver.folder_name": "READY",
     "reels.censor_audio": "off",
     "reels.music_path": "",
+    "reels.watermark_path": "",
+    "reels.watermark_position": "top_right",
+    "reels.watermark_opacity": 0.85,
     "sync.crossgate": "auto",
     "sync.crossgate_db": -15.0,
     "roughcut.clean_mouth_noise": False,
@@ -703,6 +729,7 @@ CHOICES: dict[str, tuple[str, ...]] = {
     "program.hdr_to_sdr": ("auto", "on", "off"),
     "program.audio_master": ("off", "natural", "podcast", "broadcast"),
     "program.censor_audio": ("off", "beep", "mute"),
+    "program.watermark_position": ("top_right", "top_left", "bottom_right", "bottom_left"),
     "speakers.method": ("auto", "mics", "pyannote", "cascade", "off"),
     "speakers.device": ("auto", "cuda", "mps", "cpu"),
     "text.prompt_language": ("auto", "ru", "en"),
@@ -711,6 +738,7 @@ CHOICES: dict[str, tuple[str, ...]] = {
     "reels.framing": ("source", "crop", "fit"),
     "reels.encoder": ("auto", "nvenc", "videotoolbox", "qsv", "amf", "vaapi", "libx264", "cpu"),
     "reels.censor_audio": ("off", "beep", "mute"),
+    "reels.watermark_position": ("top_right", "top_left", "bottom_right", "bottom_left"),
     "reels.caption_vertical_align": ("style", "top", "center", "bottom"),
     "reels.two_speaker_layout": ("speaker", "split"),
     "reels.speaker_switch": ("cut", "pan"),
@@ -846,6 +874,32 @@ def validate_settings(settings: Settings) -> None:
     _positive("program.cold_open_max_s", settings.program.cold_open_max_s)
     if "\x00" in settings.program.cold_open_bumper or "\n" in settings.program.cold_open_bumper:
         raise SettingsError("program.cold_open_bumper must be a single-line path")
+    if not math.isfinite(settings.program.punch_in_scale) or not (
+        1.0 <= settings.program.punch_in_scale <= 2.0
+    ):
+        raise SettingsError("program.punch_in_scale must be between 1.0 and 2.0")
+    if not math.isfinite(settings.program.lower_third_duration_s) or not (
+        0.5 <= settings.program.lower_third_duration_s <= 30.0
+    ):
+        raise SettingsError("program.lower_third_duration_s must be between 0.5 and 30.0")
+    if any(not key.strip() for key in settings.program.speaker_titles):
+        raise SettingsError("program.speaker_titles keys must not be empty")
+    if not math.isfinite(settings.program.watermark_opacity) or not (
+        0.0 <= settings.program.watermark_opacity <= 1.0
+    ):
+        raise SettingsError("program.watermark_opacity must be between 0.0 and 1.0")
+    for field_name in ("watermark_path", "intro_path", "outro_path"):
+        val = getattr(settings.program, field_name)
+        if "\x00" in val or "\n" in val or "\r" in val:
+            raise SettingsError(f"program.{field_name} must be a single-line path")
+    if not math.isfinite(settings.reels.watermark_opacity) or not (
+        0.0 <= settings.reels.watermark_opacity <= 1.0
+    ):
+        raise SettingsError("reels.watermark_opacity must be between 0.0 and 1.0")
+    if "\x00" in settings.reels.watermark_path or "\n" in settings.reels.watermark_path or (
+        "\r" in settings.reels.watermark_path
+    ):
+        raise SettingsError("reels.watermark_path must be a single-line path")
     if "\x00" in settings.reels.music_path or "\n" in settings.reels.music_path:
         raise SettingsError("reels.music_path must be a single-line path")
     lufs = settings.reels.loudness_lufs

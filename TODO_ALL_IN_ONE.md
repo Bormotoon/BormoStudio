@@ -177,7 +177,8 @@
 
 ## ФАЗА 2 — Уровень платных студий ($100+/мес): визуал, профили, Edit-by-Text, Pro-стандарты
 
-- [ ] **T11. Авто-зум (Punch-in 100% ↔ 112%) на склейках, Lower Thirds и Бренд-слой (лого, интро/аутро)**
+- [x] **T11. Авто-зум (Punch-in 100% ↔ 112%) на склейках, Lower Thirds и Бренд-слой (лого, интро/аутро)**
+  - Evidence: `studio/core/branding.py`, `studio/stages/program.py`, `studio/stages/reel_render.py`, `studio/core/settings.py`, `studio/core/settings_schema.py`, `tests/stages/test_program_visuals.py`. `pytest -q` -> 8/8 passed (+ 11/11 in `test_later_defaults.py` & `test_program.py`); `ruff` clean; `mypy` clean (5 files); 0 forbidden markers. Audit fixed: `burn_ass_overlay()` failing on Cyrillic+single-quote paths (now uses temp `overlay.ass` with `cwd=tmp_root`), single-pass intro/outro concat handling silent bumpers, `MediaInfo.duration_s`, and mypy `call-overload` guards.
   - **Файлы:** `[NEW] studio/core/branding.py`, `studio/stages/program.py`, `studio/stages/reel_render.py`, `studio/core/settings.py`, `studio/core/settings_schema.py`, `tests/stages/test_program_visuals.py`.
   - **Реализация:**
     - **Auto Punch-in Zoom** (`program.auto_punch_in: bool = False`, `program.punch_in_scale: float = 1.12`): для однокамерных видео (или когда склейка `roughcut` остаётся на той же камере) чередует зум `1.00 ↔ punch_in_scale` на склейках с центрированием по лицу (если доступны координаты YuNet / `crop_x`, иначе по центру верха кадра `y=0.35`), убирая jump-cuts.

@@ -517,6 +517,24 @@ class ReelRenderStage:
                 cover = folder / f"{stem}-cover.jpg"
                 render_cover(video, cover, duration / 3, hdr_to_sdr=hdr_mode)
                 local_artifacts.append(cover)
+            wm_raw = str(settings.get("watermark_path", "") or "").strip()
+            if wm_raw:
+                from studio.core.branding import apply_watermark, resolve_optional_path
+
+                wm_file = resolve_optional_path(
+                    wm_raw, context.project.work_dir, context.project.source_dir
+                )
+                if wm_file is not None:
+                    apply_watermark(
+                        video,
+                        wm_file,
+                        video,
+                        position=str(settings.get("watermark_position", "top_right")),
+                        opacity=float(settings.get("watermark_opacity", 0.85)),
+                        encoder=str(settings.get("encoder", "auto")),
+                    )
+                else:
+                    local_warnings.append(f"{stem}: watermark file not found: {wm_raw}")
             edited = edit_path(context.project.work_dir, stem).is_file()
             captions_from = local
             # A second Whisper pass over the reel's own sound fixes drifted

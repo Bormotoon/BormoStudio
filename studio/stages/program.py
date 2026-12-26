@@ -13,6 +13,16 @@ from typing import Any
 
 from studio.core.audio_master import find_censor_spans, master_audio_file
 from studio.core.av_calibration import calibration_view, picture_placement, picture_shifts
+from studio.core.branding import (
+    apply_watermark,
+    build_lower_thirds_ass,
+    burn_ass_overlay,
+    compute_punch_in_scales,
+    concat_intro_outro,
+    extract_lower_thirds,
+    punch_in_crop_filter,
+    resolve_optional_path,
+)
 from studio.core.media import BT709_TAG_ARGS, build_atempo_chain, seek_input, should_tonemap
 from studio.core.project import AssetRole, Project, describe_artifact, stable_fingerprint
 from studio.core.timeline import (
@@ -103,6 +113,8 @@ class ProgramStage:
         fps_name = str(conf.get("fps", "auto"))
         xfade_ms = float(conf.get("crossfade_ms", 10.0))
         hdr_mode = str(conf.get("hdr_to_sdr", "auto"))
+        auto_punch_in = bool(conf.get("auto_punch_in", False))
+        punch_in_scale = float(conf.get("punch_in_scale", 1.12))
         max_h = max_height_raw if max_height_raw > 0 else None
         ep_timeline_to_rendered: list[dict[str, Any]] | None = None
 
@@ -121,6 +133,7 @@ class ProgramStage:
                 context.project, edit, ep_file,
                 encoder=encoder_name, fps=fps_name, crossfade_ms=xfade_ms,
                 max_height=max_h, picture_shift=pic_shifts, hdr_to_sdr=hdr_mode,
+                auto_punch_in=auto_punch_in, punch_in_scale=punch_in_scale,
                 progress=context.progress,
             )
             concat_list = output.with_name(".cold_open_concat.txt")
@@ -218,6 +231,8 @@ class ProgramStage:
                 max_height=max_h,
                 picture_shift=pic_shifts,
                 hdr_to_sdr=hdr_mode,
+                auto_punch_in=auto_punch_in,
+                punch_in_scale=punch_in_scale,
                 progress=context.progress,
             )
             transcript_ranges: list[KeepRange] = []
@@ -267,6 +282,135 @@ class ProgramStage:
             if ep_timeline_to_rendered is not None
             else rendered_timeline_map(edit, render_report)
         )
+        # Branding layer: lower thirds -> watermark -> intro/outro concat.
+        if bool(conf.get("lower_thirds", False)):
+            speaker_paths = context.project.outputs.get("speakers", [])
+            if speaker_paths and speaker_paths[0].is_file():
+                try:
+                    speakers_payload = json.loads(speaker_paths[0].read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    speakers_payload = {}
+                raw_titles = conf.get("speaker_titles", {})
+                titles_map = raw_titles if isinstance(raw_titles, dict) else {}
+                lt_entries = extract_lower_thirds(
+                    speakers_payload,
+                    edit,
+                    render_report,
+                    titles_map,
+                    duration_s=float(conf.get("lower_third_duration_s", 4.0)),
+                )
+                if lt_entries:
+                    lt_ass = output.with_name("lower_thirds.ass")
+                    raw_w = render_report.get("width", 1920)
+                    raw_h = render_report.get("height", 1080)
+                    lt_w = int(raw_w) if isinstance(raw_w, (int, float)) else 1920
+                    lt_h = int(raw_h) if isinstance(raw_h, (int, float)) else 1080
+                    lt_ass.write_text(
+                        build_lower_thirds_ass(lt_entries, lt_w, lt_h),
+                        encoding="utf-8",
+                    )
+                    burn_ass_overlay(output, lt_ass, output, encoder=encoder_name)
+                    render_report["lower_thirds"] = [
+                        {
+                            "speaker": e.speaker,
+                            "title": e.title,
+                            "start_s": e.start_s,
+                            "end_s": e.end_s,
+                        }
+                        for e in lt_entries
+                    ]
+        wm_raw = str(conf.get("watermark_path", "") or "")
+        wm_file = resolve_optional_path(
+            wm_raw, context.project.work_dir, context.project.source_dir
+        )
+        if wm_file is not None:
+            apply_watermark(
+                output,
+                wm_file,
+                output,
+                position=str(conf.get("watermark_position", "top_right")),
+                opacity=float(conf.get("watermark_opacity", 0.85)),
+                encoder=encoder_name,
+            )
+            render_report["watermark"] = {
+                "path": str(wm_file),
+                "position": str(conf.get("watermark_position", "top_right")),
+                "opacity": float(conf.get("watermark_opacity", 0.85)),
+            }
+        intro_file = resolve_optional_path(
+            str(conf.get("intro_path", "") or ""),
+            context.project.work_dir,
+            context.project.source_dir,
+        )
+        outro_file = resolve_optional_path(
+            str(conf.get("outro_path", "") or ""),
+            context.project.work_dir,
+            context.project.source_dir,
+        )
+        if intro_file is not None or outro_file is not None:
+            raw_bw = render_report.get("width", 1920)
+            raw_bh = render_report.get("height", 1080)
+            brand_info = concat_intro_outro(
+                output,
+                output,
+                intro_path=intro_file,
+                outro_path=outro_file,
+                width=int(raw_bw) if isinstance(raw_bw, (int, float)) else 1920,
+                height=int(raw_bh) if isinstance(raw_bh, (int, float)) else 1080,
+                fps=str(render_report.get("fps", "25")),
+                encoder=encoder_name,
+            )
+            intro_dur = brand_info["intro_duration_s"]
+            outro_dur = brand_info["outro_duration_s"]
+            if intro_dur > 0.0:
+                shifted = [
+                    Segment(
+                        seg.start + intro_dur,
+                        seg.end + intro_dur,
+                        words=tuple(
+                            Word(w.text, w.start + intro_dur, w.end + intro_dur, w.probability)
+                            for w in seg.words
+                        ),
+                        text_override=seg.text_override,
+                    )
+                    for seg in edited.segments
+                ]
+                edited = Transcript(
+                    source_audio=output,
+                    language=edited.language,
+                    duration=edited.duration + intro_dur + outro_dur,
+                    segments=shifted,
+                    time_domain=edited.time_domain,
+                    map_id=edited.map_id,
+                    metadata={**edited.metadata, "intro_duration_s": intro_dur},
+                )
+                t2r = render_report.get("timeline_to_rendered")
+                if isinstance(t2r, list):
+                    render_report["timeline_to_rendered"] = [
+                        {
+                            **entry,
+                            "edited_start": round(float(entry["edited_start"]) + intro_dur, 6),
+                            "edited_end": round(float(entry["edited_end"]) + intro_dur, 6),
+                        }
+                        for entry in t2r
+                    ]
+            elif outro_dur > 0.0:
+                edited = Transcript(
+                    source_audio=output,
+                    language=edited.language,
+                    duration=edited.duration + outro_dur,
+                    segments=edited.segments,
+                    time_domain=edited.time_domain,
+                    map_id=edited.map_id,
+                    metadata={**edited.metadata, "outro_duration_s": outro_dur},
+                )
+            render_report["duration_s"] = round(
+                float(render_report.get("duration_s", 0.0) or 0.0)  # type: ignore[arg-type]
+                + intro_dur
+                + outro_dur,
+                6,
+            )
+            render_report["branding"] = brand_info
         render_report["edited_timing_fingerprint"] = stable_fingerprint(
             edited.duration, [(word.start, word.end) for word in edited.words]
         )
@@ -540,6 +684,8 @@ def render_project_program(
     max_height: int | None = None,
     picture_shift: Mapping[str, float] | None = None,
     hdr_to_sdr: str = "auto",
+    auto_punch_in: bool = False,
+    punch_in_scale: float = 1.12,
     progress: Any = None,
 ) -> dict[str, object]:
     """Render ``edit``; ``max_height`` makes a fast low-resolution proxy;
@@ -575,6 +721,11 @@ def render_project_program(
     choice = select_encoder(encoder)
     codec = choice.codec
     fallback_reason = None
+    punch_scales = compute_punch_in_scales(
+        [str(piece.video) if piece.video is not None else None for piece in pieces],
+        enabled=auto_punch_in,
+        scale=punch_in_scale,
+    )
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".render-", dir=output.parent) as temporary:
         directory = Path(temporary)
@@ -593,12 +744,14 @@ def render_project_program(
                 ["-f", "lavfi", "-i", f"color=c=black:s={width}x{height}:r={fps}"])]
             tonemap = should_tonemap(piece.video, hdr_to_sdr) if piece.video is not None else None
             tonemap_part = f",{tonemap}" if tonemap else ""
+            punch_filter = punch_in_crop_filter(punch_scales[index], width, height)
+            punch_part = f",{punch_filter}" if punch_filter else ""
             vaapi_tail = f",{choice.vf_suffix}" if choice.vf_suffix else ""
             video = (
                 f"[0:v]trim=start={video_in}:duration={duration},"
                 f"setpts={piece.rate}*(PTS-STARTPTS){tonemap_part},"
                 f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
-                f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,"
+                f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1{punch_part},"
                 f"fps={fps},tpad=stop_mode=clone:stop_duration={rendered_duration},"
                 f"trim=end_frame={frames},setpts=N/({fps}*TB){vaapi_tail}[v]"
             )
@@ -746,6 +899,7 @@ def render_project_program(
         "frame_counts": frame_counts,
         "timing_policy": "CFR cumulative frame boundaries",
         "piece_durations_s": [piece.duration_s for piece in pieces],
+        "punch_in_scales": punch_scales,
         "requested_duration_s": sum(piece.duration_s for piece in pieces),
         "duration_s": float(Fraction(previous_frame) / rate),
     }
