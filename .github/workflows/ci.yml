@@ -35,7 +35,7 @@ jobs:
         env:
           LIBGL_ALWAYS_SOFTWARE: "1"
           SLINT_BACKEND: winit-software
-        run: xvfb-run -a pytest -q --ignore=tests/gui/test_slint_gui.py
+        run: xvfb-run -a pytest -q
       - name: Test Studio headless (Python 3.10/3.11)
         if: matrix.python-version == '3.10' || matrix.python-version == '3.11'
         run: pytest -q --ignore=tests/gui

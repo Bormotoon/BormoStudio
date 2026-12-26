@@ -44,7 +44,20 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 def gui_main() -> int:
-    from studio.slint_gui.controller import launch_slint_gui
+    import sys
+
+    try:
+        from studio.slint_gui.controller import launch_slint_gui
+    except ModuleNotFoundError as exc:
+        if exc.name == "slint" or sys.version_info < (3, 12):
+            print(
+                "BormoStudio desktop GUI requires Python 3.12+ and the 'slint' package "
+                f"(current Python: {sys.version_info.major}.{sys.version_info.minor}). "
+                "Use the 'bstudio' CLI instead or install BormoStudio on Python 3.12+.",
+                file=sys.stderr,
+            )
+            return 1
+        raise
 
     return launch_slint_gui()
 
