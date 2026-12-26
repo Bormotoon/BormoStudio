@@ -221,6 +221,9 @@ class ProgramSettings:
     watermark_opacity: float = 0.85
     intro_path: str = ""
     outro_path: str = ""
+    color_match: bool = False
+    camera_luts: dict[str, str] = field(default_factory=dict)
+    stabilize_cameras: list[str] = field(default_factory=list)
     speaker_cameras: dict[str, str] = field(default_factory=dict)
     min_shot_s: float = 1.0
     cut_lead_s: float = 0.2
@@ -668,6 +671,9 @@ LATER_DEFAULTS: dict[str, Any] = {
     "program.watermark_opacity": 0.85,
     "program.intro_path": "",
     "program.outro_path": "",
+    "program.color_match": False,
+    "program.camera_luts": {},
+    "program.stabilize_cameras": [],
     "deliver.enabled": True,
     "deliver.folder_name": "READY",
     "export.reel_sequences": True,
@@ -925,6 +931,11 @@ def validate_settings(settings: Settings) -> None:
         "\r" in settings.reels.watermark_path
     ):
         raise SettingsError("reels.watermark_path must be a single-line path")
+    if any(
+        not key.strip() or "\x00" in val or "\n" in val
+        for key, val in settings.program.camera_luts.items()
+    ):
+        raise SettingsError("program.camera_luts requires nonempty camera keys and clean paths")
     if "\x00" in settings.reels.music_path or "\n" in settings.reels.music_path:
         raise SettingsError("reels.music_path must be a single-line path")
     lufs = settings.reels.loudness_lufs

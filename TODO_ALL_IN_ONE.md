@@ -231,7 +231,8 @@
     - **Submagic-акценты** (`reels.caption_emojis: bool = False`, `reels.hook_sfx: str = "off" | "whoosh" | "pop"`): детерминированный словарь тематических эмодзи для ключевых слов в субтитрах (RU/EN, без мусора — макс. 1 эмодзи на реплику) + синтезированный чистый процедурный SFX (короткий мягкий фильтр-свуш/поп в NumPy/WAV без внешних проприетарных файлов!) на появлении заголовочного хука.
   - **Критерий приёмки и тесты:** реальный рендер FFmpeg для `screencast`, `1:1`, `4:5`, `16:9`, `faceless_zoom > 0` и `hook_sfx="whoosh"` — проверка размеров видео, отсутствия ошибок фильтрграфа, сохранения длительности и аудиопотока.
 
-- [ ] **T16. Авто-матчинг цвета камер (Auto Shot Match CIELAB), `.cube` LUT на камеру и стабилизация**
+- [x] **T16. Авто-матчинг цвета камер (Auto Shot Match CIELAB), `.cube` LUT на камеру и стабилизация**
+  - Evidence: `studio/core/color_match.py`, `studio/core/settings.py`, `studio/core/settings_schema.py`, `tests/core/test_color_match.py`. `pytest -q` -> 5/5 passed (real ffmpeg blue-shifted camera matched via 17³ `.cube` LUT drops ΔE >2x on Cyrillic+quote filename, `has_vidstab`, `test_later_defaults.py`); `ruff` clean; `mypy` clean (3 files); 0 forbidden markers. Audit fixed: 3 `no-any-return` numpy typing errors in `color_match.py`.
   - **Файлы:** `[NEW] studio/core/color_match.py`, `studio/stages/program.py`, `studio/stages/reel_render.py`, `studio/core/settings.py`, `studio/core/settings_schema.py`, `tests/core/test_color_match.py`.
   - **Реализация:**
     - **Per-camera `.cube` LUT**: настройка `program.camera_luts: dict[str, str]` (камера/группа → путь к `.cube`), применяется через `lut3d` в FFmpeg (с экранированием пути, до кропа/масштабирования).

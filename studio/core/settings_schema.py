@@ -382,6 +382,12 @@ SECTIONS: tuple[Section, ...] = (
                  "Optional intro prepended before the episode (shifts chapters and captions)."),
             Item("outro_path", "Outro video clip",
                  "Optional outro appended after the episode."),
+            Item("color_match", "Auto Shot Match (CIELAB)",
+                 "Matches secondary cameras toward the reference camera via a 17^3 .cube LUT."),
+            Item("camera_luts", "Per-camera .cube LUTs",
+                 "{camera: path/to/lut.cube} applied via ffmpeg lut3d."),
+            Item("stabilize_cameras", "Stabilize cameras",
+                 "List of camera IDs/groups to stabilize via vidstab when supported by ffmpeg."),
         )),
         Group("Camera switching", (
             Item("speaker_cameras", "Camera per speaker",
