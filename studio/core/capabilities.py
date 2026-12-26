@@ -52,8 +52,13 @@ def inspect_compute() -> dict:
     compute_type = next((value for value in preferred if value in types), "auto")
     try:
         choice = select_encoder("auto")
-        encoder = {"h264_nvenc": "nvenc", "h264_videotoolbox": "videotoolbox"}.get(
-            choice.codec, "cpu")
+        encoder = {
+            "h264_nvenc": "nvenc",
+            "h264_videotoolbox": "videotoolbox",
+            "h264_qsv": "qsv",
+            "h264_amf": "amf",
+            "h264_vaapi": "vaapi",
+        }.get(choice.codec, "cpu")
         diagnostics["encoder"] = choice.reason
     except (OSError, RuntimeError) as exc:
         encoder = "cpu"

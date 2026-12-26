@@ -43,7 +43,12 @@ from studio.reels.subtitle_sync import TimedWord as SyncWord
 from studio.reels.subtitle_sync import heard_words, judge, load_model
 from studio.stages.base import Decision, GpuUse, Requirement, StageContext, StageOutput
 from studio.stages.program import ProgramPiece, program_pieces, render_project_program
-from studio.stages.reel_codec import encoder_report, video_codec_args
+from studio.stages.reel_codec import (
+    codec_input_args,
+    codec_vf_suffix,
+    encoder_report,
+    video_codec_args,
+)
 from studio.stages.reel_finish import (
     check_clip,
     concat_preview,
@@ -844,6 +849,11 @@ def burn_subtitles(
         shutil.copyfile(subtitles, safe_path)
         escaped = str(safe_path).replace("\\", "/").replace(":", "\\:")
         fonts = packaged_fonts(Path(temporary))
+        vf = f"subtitles=filename='{escaped}':fontsdir='{fonts}'"
+        suffix = codec_vf_suffix(settings) if settings is not None else ""
+        if suffix:
+            vf = f"{vf},{suffix}"
+        in_args = codec_input_args(settings) if settings is not None else []
         result = run_logged(
             [
                 "ffmpeg",
@@ -851,10 +861,11 @@ def burn_subtitles(
                 "-v",
                 "error",
                 "-y",
+                *in_args,
                 "-i",
                 str(video),
                 "-vf",
-                f"subtitles=filename='{escaped}':fontsdir='{fonts}'",
+                vf,
                 *(video_codec_args(settings) if settings is not None
                   else ["-c:v", "libx264", "-preset", "fast", "-pix_fmt", "yuv420p"]),
                 "-c:a",
@@ -989,12 +1000,16 @@ def render_edited_reel_single_pass(
             chain.append(f"pad={tw}:{th}:0:{band}:color={background},setsar=1")
             if title:
                 chain.append(title_filter(Path(temporary), title, duration, title_settings))
+        codec_suffix = codec_vf_suffix(codec_settings)
+        if codec_suffix:
+            chain.append(codec_suffix)
         cmd = [
             "ffmpeg",
             "-nostdin",
             "-v",
             "error",
             "-y",
+            *codec_input_args(codec_settings),
             "-ss",
             f"{start:.6f}",
             "-i",
@@ -1049,6 +1064,9 @@ def reframe_video(
             chain.append(f"pad={tw}:{th}:0:{band}:color={background},setsar=1")
             if title:
                 chain.append(title_filter(Path(temporary), title, title_duration, title_settings))
+        codec_suffix = codec_vf_suffix(codec_settings)
+        if codec_suffix:
+            chain.append(codec_suffix)
         result = run_logged(
             [
                 "ffmpeg",
@@ -1056,6 +1074,7 @@ def reframe_video(
                 "-v",
                 "error",
                 "-y",
+                *codec_input_args(codec_settings),
                 "-i",
                 str(video),
                 "-vf",

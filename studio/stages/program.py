@@ -339,16 +339,17 @@ def render_project_program(
             rendered_duration = float(Fraction(frames) / rate)
             duration = piece.duration_s / piece.rate
             video_seek, video_in = seek_input(piece.video_in_s if piece.video else 0.0)
-            command = ["ffmpeg", "-nostdin", "-v", "error", "-y", *(
+            command = ["ffmpeg", "-nostdin", "-v", "error", "-y", *choice.input_options, *(
                 [*video_seek, "-i", str(piece.video)] if piece.video is not None else
                 ["-f", "lavfi", "-i", f"color=c=black:s={width}x{height}:r={fps}"])]
+            vaapi_tail = f",{choice.vf_suffix}" if choice.vf_suffix else ""
             video = (
                 f"[0:v]trim=start={video_in}:duration={duration},"
                 f"setpts={piece.rate}*(PTS-STARTPTS),"
                 f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
                 f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,"
                 f"fps={fps},tpad=stop_mode=clone:stop_duration={rendered_duration},"
-                f"trim=end_frame={frames},setpts=N/({fps}*TB)[v]"
+                f"trim=end_frame={frames},setpts=N/({fps}*TB){vaapi_tail}[v]"
             )
             if drop_audio:
                 filter_complex = video
@@ -376,8 +377,7 @@ def render_project_program(
                     *choice.options,
                     *(["-preset", "ultrafast", "-crf", "30"]
                       if max_height is not None and codec == "libx264" else []),
-                    "-pix_fmt",
-                    "yuv420p",
+                    *([] if codec == "h264_vaapi" else ["-pix_fmt", "yuv420p"]),
                     *map_args,
                     "-t",
                     str(rendered_duration),

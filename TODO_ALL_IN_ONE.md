@@ -60,7 +60,8 @@
     - В `studio/resources/subtitle_editor/assets/editor.js` и `studio/slint_gui/controller.py`: по кнопке «Открыть редактор субтитров» передавать/подсказывать сохранение в `_studio/custom_subtitles.ass`, а в Slint GUI добавить выбор `caption_preset` (все пресеты из `caption_styles.preset_names()`) и опцию «Использовать свой .ass из редактора» прямо на шаге параметров.
   - **Тесты:** реальный рендер рилса с кастомным `.ass` (проверка стилей в сгенерированном `.ass`, смена отпечатка при правке `.ass`, корректное масштабирование на 16:9 и 9:16), тесты UI/i18n.
 
-- [ ] **T02. Полная поддержка аппаратных видеокодеков (NVIDIA, Apple, Intel QSV, AMD AMF/VAAPI)**
+- [x] **T02. Полная поддержка аппаратных видеокодеков (NVIDIA, Apple, Intel QSV, AMD AMF/VAAPI)**
+  - Evidence: `studio/stages/program_encoder.py`, `studio/stages/reel_codec.py`, `studio/stages/reel_render.py`, `studio/stages/program.py`, `studio/core/settings.py`, `studio/core/capabilities.py`, `tests/stages/test_program_encoder.py`. `pytest -q` -> 31 passed; `ruff` clean; `mypy` clean (6 files); 0 forbidden markers. Audit fixed: VAAPI `-vaapi_device` input option, `format=nv12,hwupload` filter suffix, and omitting `-pix_fmt yuv420p` in both `reel_render.py` and `program.py`.
   - **Файлы:** `studio/stages/program_encoder.py`, `studio/stages/reel_codec.py`, `studio/core/settings.py`, `studio/core/settings_schema.py`, `studio/core/capabilities.py`.
   - **Реализация:**
     - Расширить `HARDWARE` в `program_encoder.py`: `nvenc` (`h264_nvenc`), `videotoolbox` (`h264_videotoolbox`), `qsv` (`h264_qsv`), `amf` (`h264_amf`), `vaapi` (`h264_vaapi`).
@@ -69,7 +70,7 @@
     - Обновить `video_codec_args()` в `reel_codec.py` и `CHOICES` для `program.encoder` и `reels.encoder`.
     - Обновить `inspect_compute()` в `capabilities.py` и `bstudio doctor`.
   - **Тесты:** unit-тесты для всех 5 аппаратных веток, fallback при ошибке/таймауте, явный выбор vs `auto`, тест `test_program_encoder.py` и `test_reel_codec`.
-  - [ ] **T03. Автоматический HDR (10-bit HLG / PQ / Dolby Vision) → SDR Rec.709 Tone-Mapping**
+  - [~] **T03. Автоматический HDR (10-bit HLG / PQ / Dolby Vision) → SDR Rec.709 Tone-Mapping**
   - **Файлы:** `studio/core/media.py`, `studio/stages/scan.py`, `studio/stages/program.py`, `studio/stages/reel_render.py`, `studio/core/settings.py`, `studio/core/settings_schema.py`, `tests/stages/test_hdr_tonemap.py`.
   - **Реализация:**
     - В `MediaInfo` (`studio/core/media.py`) извлекать из видеопотока `color_transfer`, `color_primaries`, `color_space`, `pix_fmt`.
