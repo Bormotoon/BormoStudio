@@ -356,6 +356,12 @@ class StudioController:
         self.window.update_track = self._update_track
         self.window.update_speaker_camera = self._update_speaker_camera
         self.window.auto_bind_cameras = self._auto_bind_cameras
+        self.window.apply_show_profile = self._apply_show_profile
+        self.window.save_show_profile = self._save_show_profile
+        self.window.install_recommended_stack = self._install_recommended_stack
+        self.window.search_transcript = self._search_transcript
+        self.window.toggle_transcript_cut = self._toggle_transcript_cut
+        self.window.create_reel_from_segment = self._create_reel_from_segment
         self.window.run_autotune = self._run_autotune
         self.window.apply_tuning = self._apply_tuning
         self.window.open_subtitle_editor = self._open_subtitle_editor
@@ -364,8 +370,12 @@ class StudioController:
         # Initial lightweight discovery in background so startup stays instant
         atexit.register(self.cleanup)
         self._custom_ass_style_value: str = ""
+        self._result_transcript_cache: Any = None
+        self._cut_segment_indices: set[int] = set()
         self.window.caption_presets = slint.ListModel(caption_styles.preset_names())
+        self._refresh_show_profiles()
         self._refresh_enhance_availability()
+        self._refresh_modules_panel()
         self._refresh_llm_summary_label()
         self._update_summary()
         self._rescan_llm_async()
@@ -789,7 +799,19 @@ class StudioController:
             "diarization": (str(i18n.mod_diarization_title), str(i18n.mod_diarization_desc)),
             "youtube": (str(i18n.mod_youtube_title), str(i18n.mod_youtube_desc)),
             "separator": (str(i18n.mod_separator_title), str(i18n.mod_separator_desc)),
+            "denoise_fast": (str(i18n.mod_denoise_fast_title), str(i18n.mod_denoise_fast_desc)),
+            "mossformer": (str(i18n.mod_mossformer_title), str(i18n.mod_mossformer_desc)),
+            "dub": (str(i18n.mod_dub_title), str(i18n.mod_dub_desc)),
         }
+        try:
+            from studio.modules.binaries import recommend_gguf_for_hardware
+
+            rec = recommend_gguf_for_hardware(12.0)
+            self.window.recommended_gguf_summary = (
+                f"{rec['tier']} · {rec['params']} ({rec['quant']}, ~{rec['approx_size_gb']} GB)"
+            )
+        except Exception:
+            self.window.recommended_gguf_summary = ""
         rows = []
         for name in module_names():
             title, desc = meta.get(name, (name, ""))
@@ -1814,6 +1836,190 @@ class StudioController:
         opener = shutil.which("open") if sys.platform == "darwin" else shutil.which("xdg-open")
         if opener:
             subprocess.Popen([opener, str(target)])
+
+    # ------------------------------------------------------------------
+    # F15: Show Profiles & 1-click recommended install
+    # ------------------------------------------------------------------
+
+    def _refresh_show_profiles(self) -> None:
+        from studio.core.profiles import list_profiles
+
+        slugs = [p.slug for p in list_profiles()]
+        self.window.show_profiles = slint.ListModel(slugs)
+
+    def _apply_show_profile(self, slug: str) -> None:
+        if not slug.strip():
+            return
+        from studio.core.profiles import apply_profile_to_settings
+        from studio.core.settings_store import save_settings
+
+        self.window.selected_profile = slug
+        if self.source is None:
+            return
+        work_dir = self.source / "_studio"
+        current = load_settings([work_dir / "settings.yaml"]).to_dict()
+        merged = apply_profile_to_settings(slug, current)
+        save_settings(work_dir, merged)
+        self._load_project_settings(work_dir)
+        self._update_summary()
+
+    def _save_show_profile(self, name: str) -> None:
+        clean = name.strip()
+        if not clean:
+            return
+        from studio.core.profiles import save_profile
+
+        changes = self.build_changes()
+        save_profile(clean, changes)
+        self._refresh_show_profiles()
+        self.window.selected_profile = clean
+
+    def _install_recommended_stack(self) -> None:
+        from studio.modules.binaries import recommend_gguf_for_hardware
+
+        rec = recommend_gguf_for_hardware(12.0)
+        self.window.llm_status_msg = (
+            f"Recommended: {rec['params']} {rec['quant']} (~{rec['approx_size_gb']} GB). "
+            "Use `bstudio setup --auto` for unattended download."
+        )
+
+    # ------------------------------------------------------------------
+    # F16: Post-sync visual timeline, Semantic Search & Edit by Text
+    # ------------------------------------------------------------------
+
+    def _refresh_result_timeline_and_transcript(self, project: Project) -> None:
+        from studio.core.transcript import Transcript
+        from studio.slint_gui.result_timeline import build_result_timeline
+
+        model = build_result_timeline(project)
+        color_map = {
+            "green": slint.Color("#22c55e"),
+            "yellow": slint.Color("#eab308"),
+            "red": slint.Color("#ef4444"),
+            "neutral": slint.Color("#94a3b8"),
+        }
+        track_rows = []
+        for track in model.tracks:
+            worst_color = "neutral"
+            drift_val: float | None = None
+            start_s = 0.0
+            end_s = 0.0
+            if track.clips:
+                start_s = min(c.start_s for c in track.clips)
+                end_s = max(c.end_s for c in track.clips)
+                drifts = [c.drift_ms for c in track.clips if c.drift_ms is not None]
+                if drifts:
+                    drift_val = max(drifts, key=abs)
+                colors = [c.color for c in track.clips]
+                if "red" in colors:
+                    worst_color = "red"
+                elif "yellow" in colors:
+                    worst_color = "yellow"
+                elif "green" in colors:
+                    worst_color = "green"
+            track_rows.append(
+                self.ui.ResultTimelineRow(
+                    track_id=track.track_id,
+                    label=track.label,
+                    role=track.role,
+                    drift_label=(f"{drift_val:.1f} ms" if drift_val is not None else ""),
+                    status_color=color_map[worst_color],
+                    span_label=f"{start_s:.1f}s – {end_s:.1f}s",
+                )
+            )
+        self.window.result_timeline_tracks = slint.ListModel(track_rows)
+        counts: dict[str, int] = {}
+        for m in model.markers:
+            counts[m.kind] = counts.get(m.kind, 0) + 1
+        self.window.result_timeline_markers_summary = (
+            " · ".join(f"{k}: {v}" for k, v in sorted(counts.items()))
+        )
+
+        tl_path = project.transcripts.get("edited") or project.transcripts.get("timeline")
+        if tl_path is not None and tl_path.is_file():
+            try:
+                self._result_transcript_cache = Transcript.load(tl_path)
+            except (OSError, ValueError):
+                self._result_transcript_cache = None
+        else:
+            self._result_transcript_cache = None
+        self._render_transcript_rows(str(self.window.transcript_search_query or ""))
+
+    def _render_transcript_rows(self, query: str) -> None:
+        tx = self._result_transcript_cache
+        if tx is None:
+            self.window.transcript_segments = slint.ListModel([])
+            return
+        rows = []
+        cleaned = query.strip()
+        if cleaned:
+            from studio.core.semantic_search import search_transcript
+
+            hits = search_transcript(tx, cleaned, top_k=50)
+            for hit in hits:
+                rows.append(
+                    self.ui.TranscriptSegRow(
+                        index=hit.index,
+                        start_s=float(hit.start_s),
+                        end_s=float(hit.end_s),
+                        span_label=f"{hit.start_s:.1f}s – {hit.end_s:.1f}s",
+                        speaker="",
+                        text=hit.text,
+                        is_cut=(hit.index in self._cut_segment_indices),
+                        score_label=f"{hit.score:.2f}",
+                    )
+                )
+        else:
+            for idx, seg in enumerate(tx.segments[:200]):
+                rows.append(
+                    self.ui.TranscriptSegRow(
+                        index=idx,
+                        start_s=float(seg.start),
+                        end_s=float(seg.end),
+                        span_label=f"{seg.start:.1f}s – {seg.end:.1f}s",
+                        speaker="",
+                        text=seg.text,
+                        is_cut=(idx in self._cut_segment_indices),
+                        score_label="",
+                    )
+                )
+        self.window.transcript_segments = slint.ListModel(rows)
+
+    def _search_transcript(self, query: str) -> None:
+        self.window.transcript_search_query = query
+        self._render_transcript_rows(query)
+
+    def _toggle_transcript_cut(self, seg_index: int, cut: bool) -> None:
+        tx = self._result_transcript_cache
+        if tx is None or self.source is None or not (0 <= seg_index < len(tx.segments)):
+            return
+        from studio.slint_gui.result_timeline import toggle_cut_override
+
+        seg = tx.segments[seg_index]
+        toggle_cut_override(
+            self.source / "_studio",
+            float(seg.start),
+            float(seg.end),
+            cut=cut,
+            reason="edit_by_text",
+        )
+        if cut:
+            self._cut_segment_indices.add(seg_index)
+        else:
+            self._cut_segment_indices.discard(seg_index)
+        self._render_transcript_rows(str(self.window.transcript_search_query or ""))
+
+    def _create_reel_from_segment(self, seg_index: int) -> None:
+        tx = self._result_transcript_cache
+        if tx is None or self.source is None or not (0 <= seg_index < len(tx.segments)):
+            return
+        from studio.slint_gui.result_timeline import add_custom_moment
+
+        seg = tx.segments[seg_index]
+        title = seg.text.strip()[:60] or f"Clip {seg_index + 1}"
+        add_custom_moment(
+            self.source / "_studio", float(seg.start), float(seg.end), title=title, hook=title
+        )
 
     def _load_review_cuts(self, studio_dir: Path) -> None:
         edit_file = studio_dir / "stages" / "roughcut" / "edit.json"

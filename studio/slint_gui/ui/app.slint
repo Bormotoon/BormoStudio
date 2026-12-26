@@ -71,6 +71,26 @@ export struct SpeakerCamRow {
     camera: string,
 }
 
+export struct ResultTimelineRow {
+    track-id: string,
+    label: string,
+    role: string,
+    drift-label: string,
+    status-color: color,
+    span-label: string,
+}
+
+export struct TranscriptSegRow {
+    index: int,
+    start-s: float,
+    end-s: float,
+    span-label: string,
+    speaker: string,
+    text: string,
+    is-cut: bool,
+    score-label: string,
+}
+
 export struct SettingRow {
     key: string,
     section: string,
@@ -168,6 +188,13 @@ export component StudioWindow inherits Window {
     in-out property <bool> out-reels: true;
     in-out property <bool> out-publish: true;
     in-out property <string> detected-recipe: "";
+    in-out property <[string]> show-profiles: [];
+    in-out property <string> selected-profile: "";
+    in-out property <string> recommended-gguf-summary: "";
+    in-out property <[ResultTimelineRow]> result-timeline-tracks: [];
+    in-out property <string> result-timeline-markers-summary: "";
+    in-out property <string> transcript-search-query: "";
+    in-out property <[TranscriptSegRow]> transcript-segments: [];
 
     // Multicam parameters
     in-out property <string> sync-mode: "auto";
@@ -278,6 +305,12 @@ export component StudioWindow inherits Window {
     callback update-track(string, string, string, bool);
     callback update-speaker-camera(string, string);
     callback auto-bind-cameras();
+    callback apply-show-profile(string);
+    callback save-show-profile(string);
+    callback install-recommended-stack();
+    callback search-transcript(string);
+    callback toggle-transcript-cut(int, bool);
+    callback create-reel-from-segment(int);
     callback run-autotune();
     callback apply-tuning();
     callback open-subtitle-editor();
@@ -627,6 +660,20 @@ export component StudioWindow inherits Window {
                             if !root.compact: HorizontalLayout {
                                 spacing: 18px * Theme.scale;
 
+                                ModeCard {
+                                    horizontal-stretch: 1;
+                                    icon: "⚡";
+                                    badge: I18n.all-badge;
+                                    accent: "green";
+                                    title: I18n.all-title;
+                                    subtitle: I18n.all-sub;
+                                    bullet-1: I18n.all-b1;
+                                    bullet-2: I18n.all-b2;
+                                    bullet-3: I18n.all-b3;
+                                    selected: root.mode == "all";
+                                    clicked => { root.mode = "all"; }
+                                    double-clicked => { root.mode = "all"; root.wizard-step = 1; }
+                                }
                                 ModeCard {
                                     horizontal-stretch: 1;
                                     icon: "🎬";
@@ -1655,6 +1702,92 @@ export component StudioWindow inherits Window {
                             }
                         }
 
+                        // F16: Post-sync Visual Timeline
+                        BentoCard {
+                            VerticalLayout {
+                                padding: Theme.space-lg;
+                                spacing: 8px * Theme.scale;
+                                Text { text: I18n.timeline-result-title; font-size: Theme.font-section; font-weight: 700; color: Theme.text-primary; }
+                                if root.result-timeline-tracks.length == 0: Text {
+                                    text: I18n.timeline-result-empty;
+                                    font-size: Theme.font-sm;
+                                    color: Theme.text-muted;
+                                }
+                                for tr in root.result-timeline-tracks: Rectangle {
+                                    border-radius: Theme.radius-md;
+                                    background: Theme.surface-subtle;
+                                    border-width: 1px;
+                                    border-color: tr.status-color;
+                                    HorizontalLayout {
+                                        padding: 8px * Theme.scale;
+                                        spacing: 10px * Theme.scale;
+                                        Rectangle { width: 10px; height: 10px; border-radius: 5px; background: tr.status-color; }
+                                        Text { text: tr.label + " (" + tr.role + ")"; font-size: Theme.font-body; font-weight: 600; color: Theme.text-primary; horizontal-stretch: 1; }
+                                        Text { text: tr.span-label; font-size: Theme.font-xs; color: Theme.text-muted; }
+                                        if tr.drift-label != "": PillBadge { text: tr.drift-label; variant: "blue"; }
+                                    }
+                                }
+                                if root.result-timeline-markers-summary != "": Text {
+                                    text: root.result-timeline-markers-summary;
+                                    font-size: Theme.font-xs;
+                                    color: Theme.text-muted;
+                                }
+                            }
+                        }
+
+                        // F16: Semantic Search & Edit by Text
+                        BentoCard {
+                            VerticalLayout {
+                                padding: Theme.space-lg;
+                                spacing: 10px * Theme.scale;
+                                Text { text: I18n.edit-text-title; font-size: Theme.font-section; font-weight: 700; color: Theme.text-primary; }
+                                HorizontalLayout {
+                                    spacing: 8px * Theme.scale;
+                                    search-input := LineEdit {
+                                        horizontal-stretch: 1;
+                                        text <=> root.transcript-search-query;
+                                        placeholder-text: I18n.edit-text-search-placeholder;
+                                        accepted(val) => { root.search-transcript(val); }
+                                    }
+                                    StudioButton {
+                                        text: I18n.btn-search;
+                                        variant: "primary";
+                                        clicked => { root.search-transcript(search-input.text); }
+                                    }
+                                }
+                                for seg in root.transcript-segments: Rectangle {
+                                    border-radius: Theme.radius-md;
+                                    background: seg.is-cut ? Theme.danger-soft : Theme.surface-subtle;
+                                    border-width: 1px;
+                                    border-color: seg.is-cut ? Theme.danger : Theme.border;
+                                    HorizontalLayout {
+                                        padding: 8px * Theme.scale;
+                                        spacing: 8px * Theme.scale;
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            spacing: 2px;
+                                            Text {
+                                                text: seg.span-label + (seg.speaker != "" ? " · " + seg.speaker : "") + (seg.score-label != "" ? " (" + seg.score-label + ")" : "");
+                                                font-size: Theme.font-xs;
+                                                color: Theme.text-muted;
+                                            }
+                                            Text { text: seg.text; font-size: Theme.font-body; color: Theme.text-primary; wrap: word-wrap; }
+                                        }
+                                        StudioButton {
+                                            text: seg.is-cut ? I18n.btn-keep-seg : I18n.btn-cut-seg;
+                                            variant: "chip";
+                                            clicked => { root.toggle-transcript-cut(seg.index, !seg.is-cut); }
+                                        }
+                                        StudioButton {
+                                            text: I18n.btn-make-reel;
+                                            variant: "chip";
+                                            clicked => { root.create-reel-from-segment(seg.index); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         // Rough-cut Review
                         BentoCard {
                             VerticalLayout {
@@ -1952,6 +2085,17 @@ export component StudioWindow inherits Window {
                                 spacing: 10px * Theme.scale;
                                 Text { text: I18n.modules-title; font-size: Theme.font-section; font-weight: 700; color: Theme.text-primary; }
                                 Text { text: I18n.modules-sub; font-size: Theme.font-sm; color: Theme.text-muted; wrap: word-wrap; }
+                                if root.recommended-gguf-summary != "": HorizontalLayout {
+                                    spacing: 10px * Theme.scale;
+                                    alignment: space-between;
+                                    Text { text: root.recommended-gguf-summary; font-size: Theme.font-sm; color: Theme.text-primary; horizontal-stretch: 1; vertical-alignment: center; wrap: word-wrap; }
+                                    StudioButton {
+                                        text: I18n.btn-install-recommended;
+                                        variant: "primary";
+                                        enabled: !root.is-running;
+                                        clicked => { root.install-recommended-stack(); }
+                                    }
+                                }
 
                                 for mod in root.modules: Rectangle {
                                     border-radius: Theme.radius-md;
