@@ -16,6 +16,7 @@ jobs:
   studio:
     name: Studio smoke (Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -35,10 +36,10 @@ jobs:
         env:
           LIBGL_ALWAYS_SOFTWARE: "1"
           SLINT_BACKEND: winit-software
-        run: xvfb-run -a pytest -q
+        run: xvfb-run -a pytest -q -o faulthandler_timeout=120 --durations=10
       - name: Test Studio headless (Python 3.10/3.11)
         if: matrix.python-version == '3.10' || matrix.python-version == '3.11'
-        run: pytest -q --ignore=tests/gui
+        run: pytest -q -o faulthandler_timeout=120 --durations=10 --ignore=tests/gui
       - name: Lint Studio
         run: ruff check studio tools tests
       - name: Type-check Studio
