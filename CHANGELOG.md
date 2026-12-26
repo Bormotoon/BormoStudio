@@ -1,11 +1,61 @@
 # Changelog
 
-All notable changes to Studio will be documented in this file.
+All notable changes to **BormoStudio** will be documented in this file.
 
-## Unreleased
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [1.0.0] — 2026-12-26
+
+### Added
+
+#### Desktop UI (Slint) & One-Button UX
+- **Slint Desktop GUI (`studio/slint_gui/`)**: migrated desktop interface from PyQt6 to native Slint (`>=1.10.0a1`, Python 3.12+) with Light & Soft Dark themes, reactive DPI scaling, full RU/EN localization, hardware profile indicator, multicam preview timeline, and result timeline.
+- **Drop Anything & One-Button Mode (T10)**: automatic recipe detection from arbitrary input folders/files, `All` unified workflow mode alongside WhisperSync & Reels Forge modes, and `bstudio auto` CLI command.
+- **Show Profiles & Voice Memory (T12)**: reusable per-show presets (`bstudio profile list|create|apply`) and cross-project speaker voice enrollment (`bstudio profile enroll-voices`) wired into both CLI and Slint GUI.
+- **Semantic Search & Edit-by-Text (T13)**: hybrid BM25 + embeddings transcript search (`bstudio search`), result timeline model with markers summary, and interactive Edit-by-Text cut helpers in GUI.
+- **Standalone Setup & Binary Catalog (T18)**: SHA-256 verified binary installer (`bstudio setup`), managed binary discovery, `compute.models_dir` setting, standalone `.sep-venv` installer, and GGUF model recommender based on host hardware.
+
+#### Audio, Video & Color Pipeline
+- **Multi-Vendor Hardware Encoders (T02)**: automatic detection and probe cache for NVIDIA **NVENC**, Apple **VideoToolbox**, Intel **QSV**, AMD **AMF**, and Linux **VAAPI** with software fallback.
+- **Automatic HDR → SDR Tone-Mapping (T03)**: automatic detection and Rec.709 tone-mapping for HLG / PQ / BT.2020 camera footage.
+- **Broadcast Sound Mastering (T04)**: LUFS loudness targeting, sample-exact `alimiter` peak protection, profanity censor beep/mute, and sidechain music ducking.
+- **Multitrack Crossgate & Mouth-Noise Cleanup (T05)**: automatic microphone bleed suppression across multitrack recorder lanes and de-click / mouth-noise attenuation.
+- **Neural Voice Enhancement (T06)**: optional **DeepFilterNet3** and **MossFormer2** speech enhancement stages in isolated module environments.
+- **Program Branding & Dynamic Framing (T11)**: automatic punch-in zoom on long takes, `.ass` lower thirds, watermark overlay, and intro/outro branding.
+- **Cold Open Auto-Teaser (T08)**: automatic teaser extraction at episode start with synchronized transcript and chapter timestamp shifting.
+- **Auto Shot Match & Stabilization (T16)**: CIELAB color matching generating 17³ `.cube` LUTs (`lut3d`) across camera angles and optional `vidstab` video stabilization.
+- **SMPTE / LTC Timecode & NLE Markers (T14)**: audio LTC timecode decoding and chapter/reel range markers in FCPXML, Premiere XMEML, and OTIO exports.
+
+#### Reels, Publishing, Delivery & Localization
+- **Custom `.ass` Caption Presets (T01)**: end-to-end custom subtitle styling and preset selection wired across CLI, GUI, and standalone subtitle editor.
+- **Advanced Reel Layouts & Polish (T15)**: 65/35 screencast split layout, multi-aspect presets (`9:16`, `4:5`, `1:1`, `16:9`), Ken Burns motion on static shots, emoji word accents, and procedural hook SFX.
+- **Contextual Auto B-Roll (T20)**: local B-roll library indexing, BM25 semantic clip selection, opt-in stock media integration, and timed overlay rendering.
+- **Publish Pack Stage (T07)**: `publish_pack` stage generating YouTube SEO titles/descriptions, chapter timestamps, social media promo posts, and sharp keyframe thumbnails.
+- **Clean `READY/` Delivery Folder (T09)**: `deliver` stage assembling human-named final deliverables with NLE media reference verification.
+- **Multilingual Subtitles & AI Dubbing (T21)**: cached subtitle translation, bilingual `.ass` tracks, and optional `dub` (`DubStage`) running in an isolated subprocess.
+
+#### Automation, MCP Server & Runtime Resilience
+- **Built-in MCP Server (T17)**: stdio JSON-RPC 2.0 Model Context Protocol server (`bstudio mcp`) with path-traversal guard exposing 10 tools (`studio_doctor`, `studio_scan`, `studio_plan`, `studio_run`, `studio_get_transcript`, `studio_search`, `studio_review_cut`, `studio_set_cameras`, `studio_create_reel`, `studio_get_publish_pack`).
+- **Watch Folder Daemon (T19)**: `bstudio watch` automated pipeline watcher with file settle gate and persistent state tracking.
+- **Preflight v2 & Hardware Profiling**: cross-platform `MachineProfile`, `ResourceBudget`, VRAM/RAM/disk preflight checks, `--auto-fallback`, adaptive OOM-retry, rotating stage logs, and `ArbiterBlockedError` handling.
+- **Settings Migration**: added migration mapping for `cache_max_age_days` and YouTube date/self-update preferences.
 
 ### Changed
 
+- **Performance**: single-pass parallel reel rendering, batched vision face tracking, parallel LLM stage execution, HTTP/1.1 keep-alive connection pool for `llama.cpp`, and O(1) speaker envelope lookups.
+- **Audit & Zero-Orphan Hardening (F01–F16, R01–R09)**: wired all modules, stage overrides, MCP runner, and Slint GUI tabs (`All` mode, profiles, modules, timeline, edit-by-text); eliminated orphan modules and unused settings.
+- **CI & Packaging**: upgraded GitHub Actions workflows to v7 (Node 24), refreshed dependency baselines, verified Python 3.10–3.13 / Linux & Windows / wheel / PyInstaller parity with **1054 passing tests**, zero warnings, clean `ruff` and `mypy`.
+### Fixed
+
+- **Audio & FFmpeg stability**: eliminated `ffmpeg` stderr pipe deadlocks in `sync_recorder_clock`, `voice_fill`, and `iter_audio_chunks_f32`; made `alimiter` trim sample-exact by moving `apad=whole_dur` before `alimiter`; preserved float32 headroom and stereo peak protection.
+- **Pipeline & Stages**: fixed `UnboundLocalError` in `program.py`, enabled real `color_match`/`stabilize` execution, active split, `manual_cuts` keep behavior, subprocess isolation for `dub`, batch face tracking & pre-encode rejection for `TIMELINE` reel clips, and synthetic HDR frame tagging.
+- **Captions & Subtitles**: wired pixel-accurate `TextMeasurer` with `scale_x`/spacing wrapping inside safe frame budgets; fixed subtitle editor font paths and before/after preview.
+- **GUI, CLI & CI**: fixed Slint headless lazy-import, friendly error on Python `<3.12`, unknown/overlap speaker label filtering, invalid settings save guard, cancel-before-preflight check, and X11/xkb/xcb runtime libs in CI.
+
+- **Previously in Unreleased (2026-12-21)**:
 - Light-ASD (`studio/vision/camera_evidence.py`) groups overlapping/close
   windows into contiguous segments, decodes 16 kHz mono audio once per segment,
   and downscales video in `ffmpeg` to YuNet working size (720p max height). On a
