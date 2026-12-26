@@ -48,6 +48,7 @@ def segment_voice(source: Path, directory: Path, minutes: float) -> tuple[Path, 
 def render_voice_master(
     placements: list[SourcePlacement], voices: dict[str, Path], output: Path,
     *, crossfade_ms: float = 10.0, audio_master: str = "off", target_lufs: float = 0.0,
+    crossgate: str = "off", crossgate_db: float = -15.0,
 ) -> Path:
     if not math.isfinite(crossfade_ms) or crossfade_ms < 0:
         raise ValueError("master crossfade must be finite and non-negative")
@@ -83,6 +84,14 @@ def render_voice_master(
             ))
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".master-", dir=output.parent) as temporary:
+        if crossgate in {"auto", "on"} and len(voices) >= 2:
+            from studio.core.crossgate import apply_crossgate_wav_files
+
+            active_voices = apply_crossgate_wav_files(
+                voices, Path(temporary) / "crossgate", duck_db=crossgate_db
+            )
+        else:
+            active_voices = voices
         clips = []
         for index, (start, end, selected) in enumerate(intervals):
             start -= fades[index]
@@ -90,7 +99,7 @@ def render_voice_master(
             source_start = (start - selected.offset_s) / selected.k
             source_end = (end - selected.offset_s) / selected.k
             if abs(selected.k - 1) < 1e-9:
-                cut_wav_segment(voices[selected.asset_id], cut, source_start, source_end)
+                cut_wav_segment(active_voices[selected.asset_id], cut, source_start, source_end)
             else:
                 factor = 1 / selected.k
                 tempos = []
@@ -103,7 +112,7 @@ def render_voice_master(
                 tempos.append(f"atempo={factor}")
                 result = subprocess.run([
                     "ffmpeg", "-nostdin", "-v", "error", "-y", "-i",
-                    str(voices[selected.asset_id]), "-af",
+                    str(active_voices[selected.asset_id]), "-af",
                     f"atrim=start={source_start}:end={source_end},asetpts=PTS-STARTPTS,"
                     + ",".join(tempos) + f",apad,atrim=duration={end - start}",
                     "-c:a", "pcm_s24le", str(cut),

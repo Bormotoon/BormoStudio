@@ -141,6 +141,10 @@ SECTIONS: tuple[Section, ...] = (
             Item("pause_duck_db", "Pause level, dB", "0 = unchanged; −120 or lower = silence."),
             Item("pause_duck_fade_ms", "Pause fade, ms"),
             Item("pause_duck_min_pause_s", "Shortest pause lowered, s"),
+            Item("crossgate", "Multitrack Crossgate",
+                 "auto/on gently ducks inactive mics when ≥2 recorder tracks exist to cut bleed."),
+            Item("crossgate_db", "Crossgate attenuation, dB",
+                 "Gain reduction applied to inactive microphones (-60 to 0 dB)."),
         )),
         Group("Lip-sync calibration", (
             Item("camera_av_offset_ms", "Every camera, ms",
@@ -234,6 +238,9 @@ SECTIONS: tuple[Section, ...] = (
             Item("unknown_sound_min_s", "Mark untranscribed sound longer than, s",
                  "Laughter, music, coughs or speech Whisper skipped become review markers "
                  "and are never cut automatically."),
+            Item("clean_mouth_noise", "Cut clicks and breaths in pauses",
+                 "Detects short lip-smacks, clicks and sharp breaths (0.05–0.8 s) in "
+                 "untranscribed pause fragments and emits breath_noise cuts."),
         )),
         Group("LLM suggestions", (
             Item("llm", "Suggest LLM edits (slips, start, delivery)"),

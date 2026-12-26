@@ -198,6 +198,9 @@ class RoughcutStage:
             coverage=coverage or None,
             dead_air=[Span(float(a), float(b))
                       for a, b in transcript.metadata.get("dead_air", [])],
+            clean_mouth_noise=bool(conf.get("clean_mouth_noise", False)),
+            noise_audio=source,
+            noise_placement=placement,
         )
         overrides = context.project.work_dir / "edit-overrides.json"
         if overrides.is_file():
@@ -391,6 +394,9 @@ def build_edit_list(
     head_tail_sound: str = "cut",
     coverage: list[Span] | None = None,
     dead_air: list[Span] | None = None,
+    clean_mouth_noise: bool = False,
+    noise_audio: Path | None = None,
+    noise_placement: Any = None,
 ) -> EditList:
     """Cuts and markers for ``transcript``.
 
@@ -515,12 +521,47 @@ def build_edit_list(
     ]
     # An LLM filler marker at the same word replaces the heuristic one.
     llm_filler_starts = {marker.at for marker in llm_markers if marker.kind == "llm-filler"}
+    unknown_spans = sound_spans(words)
+    if clean_mouth_noise and noise_audio is not None and unknown_spans:
+        from studio.core.crossgate import detect_mouth_noise_cuts
+
+        req_spans = [
+            (
+                max(0.0, timeline_to_file(span.start_s, noise_placement)),
+                max(0.0, timeline_to_file(span.end_s, noise_placement)),
+            )
+            if noise_placement is not None
+            else (span.start_s, span.end_s)
+            for span in unknown_spans
+        ]
+        findings = detect_mouth_noise_cuts(noise_audio, req_spans)
+        for item in findings:
+            cs_raw, ce_raw = float(item["start"]), float(item["end"])
+            cs = (
+                file_to_timeline(cs_raw, noise_placement)
+                if noise_placement is not None
+                else cs_raw
+            )
+            ce = (
+                file_to_timeline(ce_raw, noise_placement)
+                if noise_placement is not None
+                else ce_raw
+            )
+            if 0 <= cs < ce <= transcript.duration and not inside_word(cs) and not inside_word(ce):
+                if any(cut.start <= cs and ce <= cut.end for cut in cuts):
+                    continue
+                cuts.append(Cut(
+                    cs, ce, "breath_noise", float(item["confidence"]),
+                    f"{item['kind']} ({item['duration_s']:.2f}s, {item['centroid_hz']:.0f} Hz)",
+                    accepted=(mode == "cut"),
+                ))
+        cuts.sort(key=lambda cut: cut.start)
     markers = tuple(sorted((
         *(marker for marker in fillers if marker.at not in llm_filler_starts),
         *llm_markers,
         *(Marker(span.start_s, "unknown-sound",
                  f"untranscribed audio {span.duration_s:.2f}s")
-          for span in sound_spans(words)),
+          for span in unknown_spans),
     ), key=lambda marker: marker.at))
     keep = (
         _complement(transcript.duration, cuts)

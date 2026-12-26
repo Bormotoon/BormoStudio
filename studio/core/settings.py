@@ -94,6 +94,8 @@ class SyncSettings:
     pause_duck_db: float = -18.0
     pause_duck_fade_ms: int = 80
     pause_duck_min_pause_s: float = 0.6
+    crossgate: str = "auto"
+    crossgate_db: float = -15.0
 
 
 @dataclass(slots=True)
@@ -147,6 +149,7 @@ class RoughcutSettings:
     pause_keep_s: float = 0.4
     silence_threshold_db: float = -40.0
     unknown_sound_min_s: float = 0.3
+    clean_mouth_noise: bool = False
     head_tail_pad_s: float = 0.2
     # Head/tail before the first and after the last word that hold untranscribed
     # sound: "cut" (applied, confidence 0.7), "suggest" (not applied) or "keep".
@@ -604,6 +607,9 @@ LATER_DEFAULTS: dict[str, Any] = {
     "program.music_volume_db": -18.0,
     "reels.censor_audio": "off",
     "reels.music_path": "",
+    "sync.crossgate": "auto",
+    "sync.crossgate_db": -15.0,
+    "roughcut.clean_mouth_noise": False,
     "speakers.cascade_confident": 0.95,
     "speakers.cascade_vision": True,
     "speakers.cascade_llm": True,
@@ -647,6 +653,7 @@ CHOICES: dict[str, tuple[str, ...]] = {
     "sync.self_check_transcribe_mode": ("", "fast", "quality"),
     "sync.self_check": ("off", "warn", "repair"),
     "sync.voice_enhance": ("off", "denoise", "denoise_dereverb", "resemble"),
+    "sync.crossgate": ("auto", "on", "off"),
     "transcribe.device": ("auto", "cuda", "cpu", "mlx"),
     "transcribe.mode": ("fast", "quality"),
     "transcribe.recorder_scope": ("auto", "cameras", "full"),
@@ -742,6 +749,10 @@ def validate_settings(settings: Settings) -> None:
                             "milliseconds within ±2000")
     if not math.isfinite(settings.sync.pause_duck_db) or settings.sync.pause_duck_db > 0:
         raise SettingsError("sync.pause_duck_db must be 0 dB or lower")
+    if not math.isfinite(settings.sync.crossgate_db) or not (
+        -60 <= settings.sync.crossgate_db <= 0
+    ):
+        raise SettingsError("sync.crossgate_db must be between -60 and 0")
     _non_negative("sync.pause_duck_fade_ms", settings.sync.pause_duck_fade_ms)
     _positive("sync.pause_duck_min_pause_s", settings.sync.pause_duck_min_pause_s)
     for asset_id, spans in settings.transcribe.ranges.items():
