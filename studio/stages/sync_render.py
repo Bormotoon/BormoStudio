@@ -800,9 +800,9 @@ def mix_clips_on_timeline(
         # Sum in float so the mix itself never clips, then bound the result at
         # full scale before it reaches an integer codec.
         "aformat=sample_fmts=fltp,"
+        f"apad=whole_dur={total_duration + 0.1:.6f},"
         "alimiter=level_in=1:level_out=1:limit=1.0:attack=5:release=50:"
         "level=disabled:latency=1,"
-        f"apad=whole_dur={total_duration + 0.1:.6f},"
         f"atrim=0:{total_duration:.6f},asetpts=PTS-STARTPTS[out]"
     )
     filter_complex = ";".join(filter_parts)
@@ -811,6 +811,8 @@ def mix_clips_on_timeline(
         "ffmpeg",
         "-nostdin",
         "-y",
+        "-filter_complex_threads",
+        "1",
         *inputs,
         "-filter_complex",
         filter_complex,
