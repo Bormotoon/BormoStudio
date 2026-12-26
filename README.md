@@ -1,18 +1,18 @@
 <div align="center">
 
-<img src="docs/images/logo.png" alt="Логотип BormoStudio" width="144" height="144">
+<img src="docs/images/logo.png" alt="BormoStudio Logo" width="144" height="144">
 
 # BormoStudio
 
-**Локальная десктопная студия полного цикла для производства видео, подкастов, интервью и коротких роликов (Reels / Shorts / TikTok).**<br>
-Синхронизация мультикамерной съёмки с коррекцией дрейфа часов, ИИ-транскрипция и определение спикеров, черновой монтаж, студийный звук (Broadcast Sound), автоподбор B-Roll, вертикальные рилсы с субтитрами, YouTube SEO и экспорт в **Final Cut Pro (FCPXML)**, **Adobe Premiere Pro (XMEML)** и **DaVinci Resolve (OTIO)** — **100% локально на вашем ПК, без облаков и подписок.**
+**Local end-to-end desktop studio for multicam podcast production, video editing, audio mastering, and short-form reels (YouTube Shorts / Instagram Reels / TikTok).**<br>
+Precision multicamera sync with clock drift correction, local AI transcription & speaker diarization, automated rough cut, Broadcast Sound mastering, contextual Auto B-Roll, stylized vertical reels with captions, YouTube SEO, and native export to **Final Cut Pro (FCPXML)**, **Adobe Premiere Pro (XMEML)**, and **DaVinci Resolve (OTIO)** — **100% locally on your machine, with zero cloud uploads or subscriptions.**
 
 [![CI](https://github.com/Bormotoon/BormoStudio/actions/workflows/ci.yml/badge.svg)](https://github.com/Bormotoon/BormoStudio/actions/workflows/ci.yml)
-[![Релиз](https://img.shields.io/github/v/release/Bormotoon/BormoStudio?label=%D1%80%D0%B5%D0%BB%D0%B8%D0%B7&color=0E7490)](https://github.com/Bormotoon/BormoStudio/releases/latest)
-[![Лицензия: GPL-3.0-or-later](https://img.shields.io/badge/%D0%BB%D0%B8%D1%86%D0%B5%D0%BD%D0%B7%D0%B8%D1%8F-GPL--3.0--or--later-059669.svg)](LICENSE)
-[![Тесты: 1054 passed](https://img.shields.io/badge/%D1%82%D0%B5%D1%81%D1%82%D1%8B-1054_passed-10B981.svg)](tests/)
-[![Последний коммит](https://img.shields.io/github/last-commit/Bormotoon/BormoStudio?label=%D0%BF%D0%BE%D1%81%D0%BB%D0%B5%D0%B4%D0%BD%D0%B8%D0%B9%20%D0%BA%D0%BE%D0%BC%D0%BC%D0%B8%D1%82&color=6366F1)](https://github.com/Bormotoon/BormoStudio/commits/main)
-[![PR приветствуются](https://img.shields.io/badge/PR-%D0%BF%D1%80%D0%B8%D0%B2%D0%B5%D1%82%D1%81%D1%82%D0%B2%D1%83%D1%8E%D1%82%D1%81%D1%8F-brightgreen.svg)](CONTRIBUTING.md)
+[![Release](https://img.shields.io/github/v/release/Bormotoon/BormoStudio?label=release&color=0E7490)](https://github.com/Bormotoon/BormoStudio/releases/latest)
+[![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-059669.svg)](LICENSE)
+[![Tests: 1054 passed](https://img.shields.io/badge/tests-1054_passed-10B981.svg)](tests/)
+[![Last Commit](https://img.shields.io/github/last-commit/Bormotoon/BormoStudio?color=6366F1)](https://github.com/Bormotoon/BormoStudio/commits/main)
+[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
 <br>
 [![Python 3.10–3.13](https://img.shields.io/badge/Python-3.10%20--%203.13-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![Slint Native UI](https://img.shields.io/badge/GUI-Slint_Native_UI-4F46E5)](studio/slint_gui/)
@@ -20,124 +20,126 @@
 [![FFmpeg HW Encoders](https://img.shields.io/badge/FFmpeg-NVENC_%7C_VAAPI_%7C_QSV_%7C_AMF_%7C_VT-007808?logo=ffmpeg&logoColor=white)](studio/stages/program_encoder.py)
 [![MCP Server](https://img.shields.io/badge/AI_Agents-MCP_Server_(10_tools)-0EA5E9)](studio/mcp/server.py)
 <br>
-[![Поддержать проект](https://img.shields.io/badge/%E2%9D%A4-%D0%9F%D0%BE%D0%B4%D0%B4%D0%B5%D1%80%D0%B6%D0%B0%D1%82%D1%8C%20%D0%BF%D1%80%D0%BE%D0%B5%D0%BA%D1%82-E53935)](https://www.donationalerts.com/r/bormotoon)
+[![Support the Project](https://img.shields.io/badge/%E2%9D%A4-Support%20Project-E53935)](https://www.donationalerts.com/r/bormotoon)
 [![BormoFactory](https://img.shields.io/badge/Ecosystem-BormoFactory-4F46E5)](https://github.com/Bormotoon)
 
-[Зачем BormoStudio](#-зачем-bormostudio) ·
-[Как это работает](#-как-это-работает) ·
-[Возможности](#-возможности) ·
-[Скриншоты](#-скриншоты) ·
-[Быстрый старт](#-быстрый-старт-за-3-минуты) ·
-[Сценарии](#-популярные-сценарии) ·
-[Для профи и CLI](#-для-опытных-пользователей) ·
-[MCP-сервер](#-встроенный-mcp-сервер-для-ии-агентов) ·
-[FAQ](#-частые-вопросы-faq) ·
-[Поддержать](#-поддержать-проект)
+**English** · [Русский](README.ru.md)
+
+[Why BormoStudio](#-why-bormostudio) ·
+[How It Works](#-how-it-works) ·
+[Features](#-features) ·
+[Screenshots](#-screenshots) ·
+[Quick Start](#-quick-start-3-minutes) ·
+[Recipes](#-popular-workflows) ·
+[Power Users & CLI](#-for-power-users) ·
+[MCP Server](#-built-in-mcp-server-for-ai-agents) ·
+[FAQ](#-faq) ·
+[Support](#-support-the-project)
 
 </div>
 
 <br>
 
 <p align="center">
-  <img src="docs/screenshots/gui_start_dark.png" alt="Главное окно BormoStudio на Slint: выбор режима работы, Drop Anything, профиль железа и тёмная тема" width="100%">
+  <img src="docs/screenshots/en/gui_start_dark.png" alt="BormoStudio Slint Desktop UI: unified workflow mode selector, Drop Anything folder input, hardware profile indicator, and Soft Dark theme" width="100%">
 </p>
 
 > [!NOTE]
-> На скриншотах показан реальный десктопный интерфейс **BormoStudio** (нативный UI на **Slint** с поддержкой тёмной/светлой тем и русского/английского языков) на вымышленном демо-выпуске *«Episode 42 — Local AI Production»*. Скриншоты воспроизводимо генерируются скриптом [`tools/generate_readme_screenshots.py`](tools/generate_readme_screenshots.py).
+> Screenshots show the real native **BormoStudio** desktop app built on **Slint** (with Light & Dark themes and EN/RU localization) running on a fictional demo episode (*"Episode 42 — Local AI Production"*). Screenshots are reproducibly generated via [`tools/generate_readme_screenshots.py`](tools/generate_readme_screenshots.py).
 
 ---
 
-## 💡 Зачем BormoStudio
+## 💡 Why BormoStudio
 
-После съёмки подкаста, интервью или обучающего видео на несколько камер и внешний рекордер начинается самая рутинная часть:
-- свести 3 камеры и 30 файлов с Zoom/Tascam, у которых за два часа «уплыли» часы;
-- вырезать тишину, неудачные дубли и слова-паразиты;
-- очистить звук от протечек в соседние микрофоны и выровнять громкость по стандарту YouTube (`-14 LUFS`);
-- нарезать вертикальные рилсы (9:16) с трекингом лиц и красивыми субтитрами;
-- написать описание, таймкоды глав, статью и сделать обложки.
+After shooting a podcast, interview, or tutorial across multiple cameras and an external audio recorder, the tedious post-production grind begins:
+- syncing 3 cameras and dozens of Zoom/Tascam WAV files whose internal clocks drifted apart over a two-hour shoot;
+- cutting dead air, retakes, slips of the tongue, and filler words;
+- cleaning microphone bleed between hosts and mastering loudness to broadcast/YouTube standards (`-14 LUFS`);
+- slicing vertical 9:16 reels with face tracking and punchy animated captions;
+- writing YouTube SEO titles, descriptions, chapter timestamps, an article, and pulling sharp thumbnails.
 
-Обычно на это уходит **6–12 часов ручного монтажа** — либо приходится загружать гигабайты приватных исходников в дорогие облачные сервисы с лимитами по минутам.
+That usually costs **6–12 hours of manual editing** — or forces you to upload tens of gigabytes of private raw footage to expensive cloud AI tools with monthly minute caps.
 
-**BormoStudio** объединяет мощь двух проверенных проектов — **[WhisperSync](https://github.com/Bormotoon/WhisperSync)** (сверхточная синхронизация и коррекция дрейфа) и **[Podcast Reels Forge](https://github.com/Bormotoon/Podcast-Reels-Forge)** (рилсы, субтитры, вычитка и статьи) — в единую локальную студию. Вы просто перетаскиваете папку с сырыми файлами, нажимаете одну кнопку и получаете готовую папку `READY/` и проекты для монтажёра.
+**BormoStudio** unites two battle-tested open-source tools — **[WhisperSync](https://github.com/Bormotoon/WhisperSync)** (sample-accurate sync & clock drift repair) and **[Podcast Reels Forge](https://github.com/Bormotoon/Podcast-Reels-Forge)** (reels, captions, proofreading & articles) — into a single local studio. Drop your raw shoot folder, click one button, and get a clean `READY/` delivery folder plus editable NLE projects.
 
-| Критерий | Ручной монтаж / Облачные AI-сервисы | **BormoStudio** |
+| Criterion | Manual Editing / Cloud AI SaaS | **BormoStudio** |
 |---|---|---|
-| **Приватность исходников** | Загрузка 20–100 ГБ в стороннее облако | **100% локально** на вашем ПК (Zero Cloud) |
-| **Стоимость и лимиты** | Подписки \$30–\$150/мес, лимит минут | **Бесплатно (GPL-3.0)**, без ограничений по длительности |
-| **Синхронизация дрейфа часов** | Ручная подгонка в NLE или рассинхрон на 2+ часах | **Автоматическая коррекция дрейфа** + BWF + SMPTE LTC |
-| **Связка с профессиональными NLE** | Часто только готовый MP4 без исходного таймлайна | Нативный экспорт **Final Cut Pro (.fcpxml)**, **Premiere (XMEML)**, **OTIO** |
-| **Повторные запуски** | Пересчёт с нуля при любой правке | **Умное кэширование (fingerprint)** — пересчитывается только изменённый этап |
-| **Гибкость для профи** | «Чёрный ящик» | **Slint GUI + CLI (`bstudio`) + Watch Folder + MCP-сервер** |
+| **Footage Privacy** | Uploading 20–100 GB to third-party servers | **100% local** on your PC/Mac (Zero Cloud) |
+| **Cost & Limits** | \$30–\$150/mo subscriptions, minute quotas | **Free & Open Source (GPL-3.0)**, unlimited hours |
+| **Clock Drift Sync** | Manual nudging in NLE or audio drift on 2h+ shoots | **Automatic clock drift repair** + BWF + SMPTE LTC |
+| **Pro NLE Handoff** | Often flattened MP4s with no editable timeline | Native **Final Cut Pro (.fcpxml)**, **Premiere (XMEML)**, **OTIO** |
+| **Re-runs & Tweaks** | Re-render everything from scratch | **Fingerprint caching** — only modified stages re-run |
+| **Workflow Flexibility** | Rigid web UI | **Slint GUI + CLI (`bstudio`) + Watch Folder + MCP Server** |
 
 ---
 
-## 🗺️ Как это работает
+## 🗺️ How It Works
 
 <p align="center">
-  <img src="docs/images/pipeline_infographic.png" alt="Инфографика локального конвейера BormoStudio: от сырых файлов камер и рекордеров до папки READY с FCPXML, мастер-эпизодом, рилсами и Publish Pack" width="100%">
+  <img src="docs/images/pipeline_infographic_en.png" alt="BormoStudio local video production pipeline infographic: from raw cameras and recorders to a verified READY/ delivery folder with FCPXML, master episode, reels, and Publish Pack" width="100%">
 </p>
 
-### 4 базовых принципа BormoStudio
+### 4 Core Principles
 
-1. **Исходники неприкосновенны.** Приложение никогда не изменяет и не удаляет ваши оригинальные записи. Вся служебная работа идёт в `<папка>/_studio/`, а готовые файлы складываются в чистую папку `READY/`.
-2. **Всё работает локально.** Whisper, pyannote, Light-ASD, DeepFilterNet3, MossFormer2 и `llama.cpp` выполняются на вашей видеокарте или процессоре — без облачных API.
-3. **Ничего не пересчитывается зря.** Каждый из 17 этапов вычисляет криптографический отпечаток входных данных и настроек (`fingerprint`). Поменяли шрифт субтитров или порог вырезки пауз? Синхронизация и транскрипция возьмутся из кэша мгновенно.
-4. **От одного клика до полной автоматизации.** Новичок работает в нативном визуальном мастере («перетащил папку → нажал Старт»), а продакшн-студия может подключить `bstudio watch`, профили шоу или ИИ-агента через встроенный **MCP-сервер**.
+1. **Source files are strictly untouched.** BormoStudio opens your original media read-only. All working caches live in `<project>/_studio/` and final deliverables are assembled in `READY/`.
+2. **100% local execution.** Whisper, pyannote, Light-ASD, DeepFilterNet3, MossFormer2, and `llama.cpp` run on your own GPU or CPU — no cloud APIs required.
+3. **Zero wasted recomputation.** Every one of the 17 stages computes a cryptographic fingerprint of its inputs and settings. Tweak caption styling or silence thresholds and upstream sync/transcription are reused instantaneously.
+4. **One-click simple, studio-grade deep.** Beginners use the visual desktop wizard (*drop folder → click Start*), while studios can automate with `bstudio watch`, reusable Show Profiles, or AI agents over the built-in **MCP server**.
 
 ---
 
-## ✨ Возможности
+## ✨ Features
 
 <table>
 <tr>
 <td width="50%" valign="top">
 
-### 🎙️ Синхронизация, мультикамера и студийный звук
+### 🎙️ Multicam Sync, Color & Broadcast Sound
 
-- **4 режима синхронизации**: `auto`, «звук камеры», простая (сдвиг) и сложная (коррекция дрейфа часов на многочасовых записях)
-- **Умная группировка техники**: автоматическое распознавание корпусов камер (QuickTime-теги, Sony XML sidecar), склейка разбитых BWF-файлов рекордера (Zoom/Tascam) и декодирование таймкода **SMPTE / LTC**
-- **Калибровка lip-sync**: тонкая коррекция сдвига видео/аудио по камерам (`camera_av_offset_ms`) без повторной синхронизации
-- **Broadcast Sound мастеринг**: целевая громкость (LUFS), sample-exact лимитер пиков, авто-цензура (бип/мьют) и sidechain music ducking
-- **Чистый голос без протечек**: мультиканальный **Crossgate** (подавление протечек соседних микрофонов), удаление щелчков рта и нейросетевое шумоподавление (**DeepFilterNet3** / **MossFormer2**)
-- **Автоматика цвета и картинки**: авто-тонмаппинг **HDR (HLG / PQ / BT.2020) → SDR Rec.709**, **Auto Shot Match** (генерация 17³ `.cube` LUT по CIELAB между камерами) и стабилизация `vidstab`
+- **4 sync modes**: `auto`, camera audio, simple offset, and full clock-drift correction for multi-hour recordings
+- **Smart hardware grouping**: automatic camera-body detection (QuickTime tags, Sony XML sidecars), BWF split-take stitching (Zoom/Tascam), and **SMPTE / LTC** timecode decoding
+- **Lip-sync calibration**: per-camera A/V offset tuning (`camera_av_offset_ms`) without re-running sync
+- **Broadcast Sound mastering**: target LUFS loudness, sample-exact peak limiter, profanity censor beep/mute, and sidechain music ducking
+- **Clean multitrack voices**: multitrack **Crossgate** bleed suppression, mouth-noise/de-click cleanup, and optional neural speech enhancement (**DeepFilterNet3** / **MossFormer2**)
+- **Automated color & stability**: automatic **HDR (HLG / PQ / BT.2020) → SDR Rec.709** tone-mapping, **CIELAB Auto Shot Match** (17³ `.cube` LUT generation across angles), and `vidstab` stabilization
 
 </td>
 <td width="50%" valign="top">
 
-### ✂️ ИИ-транскрипция, спикеры и черновой монтаж
+### ✂️ AI Transcription, Speakers & Rough Cut
 
-- **Быстрое распознавание речи**: `faster-whisper` (CTranslate2 CUDA/CPU) и **MLX-Whisper** на Apple Silicon с пословными таймкодами и глоссарием терминов (`term_fixes`)
-- **Каскад определения спикеров (`cascade-v4`)**: комбинирует `pyannote` на всех дорожках → визуальный **Light-ASD** (кто реально говорит в кадре) → локальную LLM с автокалибровкой надёжности источников (Dawid–Skene)
-- **Память голосов и Профили шоу**: сохраняйте настройки интро/аутро, брендинга и образцы голосов постоянных ведущих между выпусками (`bstudio profile`)
-- **Умный черновой монтаж (`roughcut`)**: автоматическое удаление пауз, неудачных дублей, оговорок и слов-паразитов
-- **Редактирование через текст (Edit-by-Text)**: семантический поиск по транскрипту (**BM25 + embeddings**), отметка фраз к вырезке/сохранению и создание рилса из любого абзаца прямо в интерфейсе
-- **Динамика выпуска**: авто-тизер **Cold Open** в начале эпизода (с автоматическим сдвигом глав и субтитров), **Auto Punch-In Zoom**, титры-плашки (Lower Thirds) и водяной знак
+- **Fast local ASR**: `faster-whisper` (CTranslate2 CUDA/CPU) and **MLX-Whisper** on Apple Silicon with word-level timestamps and custom glossary fixes (`term_fixes`)
+- **Speaker Cascade (`cascade-v4`)**: combines `pyannote` across all tracks → visual **Light-ASD** active-speaker detection → local LLM with Dawid–Skene source reliability calibration
+- **Show Profiles & Voice Memory**: persist intro/outro branding and enrolled host voice prints across episodes (`bstudio profile`)
+- **Smart Rough Cut (`roughcut`)**: automatically removes long pauses, retakes, slips, and filler words
+- **Edit-by-Text & Semantic Search**: hybrid **BM25 + embeddings** transcript search, click-to-cut/keep overrides, and one-click reel creation from any paragraph
+- **Episode Polish**: automatic **Cold Open** teaser (with synchronized chapter & subtitle shifting), **Auto Punch-In Zoom**, `.ass` Lower Thirds, and watermark overlays
 
 </td>
 </tr>
 <tr>
 <td valign="top">
 
-### 📱 Рилсы, B-Roll, субтитры и мультиязычность
+### 📱 Vertical Reels, Auto B-Roll, Captions & Localization
 
-- **Умная нарезка коротких видео**: локальная LLM выбирает самые сильные фрагменты и хуки для YouTube Shorts, Instagram Reels и TikTok
-- **Гибкие раскладки и форматы**: `9:16`, `4:5`, `1:1`, `16:9`, скринкаст-режим **65/35**, трекинг лиц, авто-адаптация слайдов/экранов без лиц (`faceless_shots: fit`), **Ken Burns** зум, эмодзи-акценты и процедурные **хук-SFX**
-- **Контекстный Auto B-Roll**: индексация локальной библиотеки перебивок, семантический подбор по BM25 (и опциональный сток) с автоматическим наложением
-- **Фирменные `.ass` субтитры**: выбор пресетов, точное измерение ширины текста (`TextMeasurer`) и встроенный **веб-редактор субтитров** с живым предпросмотром
-- **Publish Pack**: готовые заголовки и SEO-описание для YouTube, таймкоды глав, посты для соцсетей, вычитанная статья и резкие обложки-превью
-- **Перевод и ИИ-дубляж**: кэшируемый перевод субтитров, **двуязычные `.ass` дорожки** и опциональный локальный дубляж (`dub`)
+- **AI Moment Selection**: local LLM identifies high-retention hooks and segments for YouTube Shorts, Instagram Reels, and TikTok
+- **Flexible Layouts & Framing**: `9:16`, `4:5`, `1:1`, `16:9`, **65/35 screencast split**, face tracking, `faceless_shots: fit` for slides/screens, **Ken Burns** motion, emoji accents, and procedural **hook SFX**
+- **Contextual Auto B-Roll**: local B-roll library indexing, BM25 semantic clip matching (plus opt-in stock media), and timed overlay rendering
+- **Custom `.ass` Captions**: preset selector, pixel-accurate text wrapping (`TextMeasurer`), and a built-in **web subtitle editor** with live preview
+- **Publish Pack**: YouTube SEO titles & descriptions, chapter timestamps, social promo posts, proofread article, and sharp keyframe thumbnails
+- **Translation & AI Dubbing**: cached subtitle translation, **bilingual `.ass` tracks**, and optional local dubbing (`dub`)
 
 </td>
 <td valign="top">
 
-### ⚡ Экспорт в NLE, автоматизация и ИИ-агенты
+### ⚡ NLE Export, Automation & AI Agents
 
-- **Профессиональный экспорт**: **Final Cut Pro (`.fcpxml`)**, **Adobe Premiere Pro (XMEML `.xml`)**, **OpenTimelineIO (`.otio`)** с мультикамерными клипами, 24-bit PCM WAV звуком и маркерами глав/рилсов
-- **Чистая папка доставки `READY/`**: человекочитаемые имена файлов и автоматическая проверка целостности ссылок в NLE-проектах
-- **Drop Anything & One-Button (`bstudio auto`)**: автоподбор рецепта под любые входные файлы (одно видео, папка камер, ссылка на YouTube)
-- **Фоновый Watch Folder (`bstudio watch`)**: следит за папкой, ждёт завершения копирования файлов (settle gate) и запускает конвейер автоматически
-- **Аппаратные кодеки и Preflight v2**: автовыбор **NVENC / VideoToolbox / QSV / AMF / VAAPI**, проверка VRAM/RAM/диска до старта, `--auto-fallback` и адаптивный OOM-retry
-- **Встроенный MCP-сервер (`bstudio mcp`)**: 10 инструментов по протоколу JSON-RPC 2.0 с защитой от path-traversal для управления студией из Claude, Cursor и других ИИ-агентов
+- **Pro NLE Exports**: **Final Cut Pro (`.fcpxml`)**, **Adobe Premiere Pro (XMEML `.xml`)**, and **OpenTimelineIO (`.otio`)** with multicam clips, 24-bit PCM WAV audio, and chapter/reel range markers
+- **Clean `READY/` Delivery Folder**: human-readable filenames with automatic NLE media-reference verification
+- **Drop Anything (`bstudio auto`)**: detects media recipes automatically from any folder, single file, or YouTube URL
+- **Watch Folder Daemon (`bstudio watch`)**: monitors an inbox directory with a file settle gate and persistent state tracking
+- **Multi-Vendor HW Encoders & Preflight v2**: auto-detects **NVENC / VideoToolbox / QSV / AMF / VAAPI**, checks VRAM/RAM/disk upfront, and supports `--auto-fallback` & adaptive OOM-retry
+- **Built-in MCP Server (`bstudio mcp`)**: stdio JSON-RPC 2.0 server with path-traversal guard exposing 10 tools for Claude, Cursor, and other AI agents
 
 </td>
 </tr>
@@ -145,185 +147,187 @@
 
 ---
 
-## 📸 Скриншоты
+## 📸 Screenshots
 
 <table>
 <tr>
-<td width="50%"><img src="docs/screenshots/gui_start_light.png" alt="Светлая тема BormoStudio: выбор режима (Всё сразу, Рилсы, Синхронизация) и загрузка материалов"><br><sub><b>Светлая тема и режим «Всё сразу»</b> — интуитивный мастер выбора режима (Всё сразу / Короткие клипы / Мультикамерный синк) с мгновенным переключением Light/Dark и масштабированием UI</sub></td>
-<td width="50%"><img src="docs/screenshots/gui_result_timeline.png" alt="Экран «Результат»: таймлайн синхронизации камер, метрики дрейфа, поиск по транскрипту и Edit-by-Text"><br><sub><b>Результат, таймлайн и Edit-by-Text</b> — визуальная карта синхронизированных камер и рекордера, точность дрейфа в миллисекундах, поиск по тексту, ручная пометка вырезов и создание рилса из фразы</sub></td>
+<td width="50%"><img src="docs/screenshots/en/gui_start_light.png" alt="BormoStudio Light Theme: mode selector (All-in-One, Short Clips, Multicam Sync) and drag-and-drop source panel"><br><sub><b>Light Theme & All-in-One Mode</b> — intuitive wizard for All-in-One, Short Clips (Reels Forge), or Multicam Sync (WhisperSync) with instant Light/Dark toggle and reactive UI scaling</sub></td>
+<td width="50%"><img src="docs/screenshots/en/gui_result_timeline.png" alt="BormoStudio Result Tab: multicam sync timeline, per-camera drift metrics, transcript search, and Edit-by-Text controls"><br><sub><b>Result Timeline & Edit-by-Text</b> — visual map of synced cameras and recorder, millisecond drift metrics, semantic transcript search, manual cut/keep toggles, and one-click reel creation</sub></td>
 </tr>
 <tr>
-<td><img src="docs/screenshots/gui_modules_llm.png" alt="Раздел «ИИ и модули»: управление локальными моделями GGUF, Whisper, DeepFilterNet3, MossFormer2 и дубляжом"><br><sub><b>ИИ-модели и изолированные модули</b> — встроенный менеджер тяжёлых ML-модулей (Whisper, pyannote, Light-ASD, DeepFilterNet3, MossFormer2, Dubbing) и автоподбор GGUF-модели под вашу видеокарту</sub></td>
-<td><img src="docs/screenshots/gui_settings.png" alt="Раздел «Настройки»: профили шоу, брендинг, кодеки и параметры конвейера"><br><sub><b>Настройки и профили шоу</b> — сохранение и применение пресетов для разных шоу, управление кодеками, папкой моделей и параметрами звука</sub></td>
+<td><img src="docs/screenshots/en/gui_modules_llm.png" alt="BormoStudio AI & Modules Tab: managed isolated environments for Whisper, pyannote, Light-ASD, DeepFilterNet3, MossFormer2, Dubbing, and local GGUF LLM recommender"><br><sub><b>AI Models & Isolated Modules</b> — built-in manager for heavy ML modules (Whisper, pyannote, Light-ASD, DeepFilterNet3, MossFormer2, Dubbing) and hardware-aware GGUF model recommendations</sub></td>
+<td><img src="docs/screenshots/en/gui_settings.png" alt="BormoStudio Settings Tab: Show Profiles, branding, hardware encoders, and pipeline configuration"><br><sub><b>Settings & Show Profiles</b> — save and apply per-show presets, configure hardware encoders, model directories, and mastering targets</sub></td>
 </tr>
 </table>
 
 ---
 
-## 🚀 Быстрый старт (за 3 минуты)
+## 🚀 Quick Start (3 Minutes)
 
-### Что понадобится
+### Prerequisites
 
-- **ОС:** Linux, Windows 10/11 или macOS (включая Apple Silicon)
-- **Python:** рекомендуется **Python 3.12** (для графического интерфейса Slint требуется `>=3.12`; CLI поддерживает `3.10–3.13`)
-- **FFmpeg:** можно установить системно или одной командой через встроенный установщик `bstudio setup`
-- **Видеокарта:** рекомендуется NVIDIA GPU (CUDA + NVENC) или Apple Silicon (MLX + VideoToolbox), но **всё работает и на обычном CPU**
+- **OS:** Linux, Windows 10/11, or macOS (including Apple Silicon)
+- **Python:** **Python 3.12** recommended (Slint desktop GUI requires `>=3.12`; CLI supports `3.10–3.13`)
+- **FFmpeg:** system install or automatic SHA-256 verified install via `bstudio setup`
+- **GPU:** NVIDIA GPU (CUDA + NVENC) or Apple Silicon (MLX + VideoToolbox) recommended — **also runs on CPU-only machines**
 
-### Шаг 1. Установка
+### Step 1. Install
 
 ```bash
 git clone https://github.com/Bormotoon/BormoStudio.git
 cd BormoStudio
 
-# Создаём виртуальное окружение (рекомендуется Python 3.12)
+# Create a virtual environment (Python 3.12 recommended)
 python3.12 -m venv .venv
 source .venv/bin/activate        # Windows PowerShell: .venv\Scripts\Activate.ps1
 
-# Устанавливаем BormoStudio и локальный Whisper
-pip install -e ".[whisper]"      # на Apple Silicon также можно добавить: pip install -e ".[mlx]"
+# Install BormoStudio with local Whisper support
+pip install -e ".[whisper]"      # On Apple Silicon you can also add: pip install -e ".[mlx]"
 ```
 
-### Шаг 2. Проверка системы и установка бинарников
+> Or install directly from a release wheel on the [Releases](https://github.com/Bormotoon/BormoStudio/releases/latest) page:
+> `pip install bormostudio-1.0.0-py3-none-any.whl`
+
+### Step 2. Verify Environment & Binaries
 
 ```bash
-# Автоматически проверит и при необходимости скачает FFmpeg и базовые утилиты (с проверкой SHA-256)
+# Verifies/downloads FFmpeg and managed binaries with SHA-256 checksums
 bstudio setup
 
-# Диагностика системы: GPU, VRAM, доступные кодеки, Python, модули
+# Checks GPU, VRAM, hardware encoders, Python, and installed ML modules
 bstudio doctor
 ```
 
-### Шаг 3. Запуск — выберите удобный способ
+### Step 3. Run — Pick Your Style
 
-**Вариант А — Графический интерфейс (рекомендуется новичкам):**
+**Option A — Native Desktop GUI (recommended for beginners):**
 
 ```bash
 bstudio-gui
 ```
-1. Выберите режим: **«Всё сразу»**, **«Короткие клипы (Reels)»** или **«Синхронизация (WhisperSync)»**.
-2. Перетащите папку со съёмкой (или вставьте ссылку на YouTube).
-3. Нажмите **«Запустить»** — и заберите готовые файлы на вкладке **«Результат»**.
+1. Choose a mode: **All-in-One**, **Short Clips (Reels)**, or **Multicam Sync (WhisperSync)**.
+2. Drop your shoot folder (or paste a YouTube URL).
+3. Click **Start** — then inspect the timeline and open `READY/` from the **Result** tab.
 
-**Вариант Б — Одна команда в терминале («Drop Anything»):**
+**Option B — One-Button CLI ("Drop Anything"):**
 
 ```bash
-# Автоматически определит состав папки (камеры, рекордер, одно видео) и соберёт всё нужное
+# Automatically detects cameras, recorders, or a single video and runs the optimal recipe
 bstudio auto /path/to/my_episode
 ```
 
-### Шаг 4. Что вы получите на выходе
+### Step 4. Collect Your Deliverables
 
-Внутри папки проекта появится аккуратная папка **`READY/`** (оригинальные файлы при этом останутся нетронутыми):
+Your original files remain untouched. Everything ready for publishing or final polish appears in **`READY/`**:
 
 ```text
 my_episode/
-├── ... (ваши исходные файлы — не изменены)
-├── _studio/                  # кэш стадий, логи, отчёты синхронизации и настройки
-└── READY/                    # всё готовое к публикации и монтажу
-    ├── 01_Episode_Master.mp4 # готовый выпуск (Cold Open, звук LUFS, цвет, титры)
-    ├── 02_Master_Audio.wav   # синхронизированный 24-bit PCM мастер-звук
+├── ... (your original raw files — untouched)
+├── _studio/                  # stage caches, logs, sync reports, settings.yaml
+└── READY/                    # clean, human-named deliverables
+    ├── 01_Episode_Master.mp4 # finished episode (Cold Open, LUFS audio, color match, lower thirds)
+    ├── 02_Master_Audio.wav   # synced 24-bit PCM master audio
     ├── 03_NLE_Projects/
-    │   ├── Studio.fcpxml     # мультикамерный проект для Final Cut Pro (+ маркеры)
-    │   ├── Studio.xml        # проект для Adobe Premiere Pro (XMEML)
-    │   └── Studio.otio       # универсальный таймлайн OpenTimelineIO (DaVinci и др.)
-    ├── 04_Reels/             # вертикальные рилсы 9:16 с субтитрами, B-Roll и трекингом
-    ├── 05_Subtitles/         # субтитры .ass / .srt (включая двуязычные)
-    └── 06_Publish_Pack/      # YouTube SEO, таймкоды глав, статья, посты и обложки
+    │   ├── Studio.fcpxml     # multicam project for Final Cut Pro (+ markers)
+    │   ├── Studio.xml        # project for Adobe Premiere Pro (XMEML)
+    │   └── Studio.otio       # universal OpenTimelineIO timeline (DaVinci Resolve, etc.)
+    ├── 04_Reels/             # vertical 9:16 reels with captions, face tracking & Auto B-Roll
+    ├── 05_Subtitles/         # .ass / .srt subtitles (including bilingual tracks)
+    └── 06_Publish_Pack/      # YouTube SEO, chapter timestamps, article, promo posts & thumbnails
 ```
 
 ---
 
-## 🎯 Популярные сценарии
+## 🎯 Popular Workflows
 
-### 1. Мультикамерный подкаст → проект в Final Cut / Premiere + рилсы
+### 1. Multicam Podcast → Final Cut / Premiere + Master + Reels
 ```bash
-# Полный прогон с автоподбором настроек под ваше железо
 bstudio run ./podcast_ep42 --auto-fallback
 ```
 
-### 2. Видео с YouTube → короткие рилсы, статья и SEO-пакет
+### 2. YouTube Video → Vertical Reels, Article & SEO Pack
 ```bash
 bstudio fetch "https://www.youtube.com/watch?v=VIDEO_ID" -o ./yt_episode
 bstudio auto ./yt_episode
 ```
 
-### 3. Профили шоу и память голосов постоянных ведущих
+### 3. Show Profiles & Cross-Episode Host Voice Memory
 ```bash
-# Создать профиль для еженедельного шоу
+# Create a reusable profile from a configured episode
 bstudio profile create podcast-weekly --from ./podcast_ep42
 
-# Запомнить голоса ведущих из уже разобранного выпуска
+# Enroll speaker voice prints for future episodes
 bstudio profile enroll-voices podcast-weekly ./podcast_ep42
 
-# Применить профиль к новому выпуску в 1 команду
+# Apply the profile to a brand-new shoot in one command
 bstudio profile apply podcast-weekly ./podcast_ep43
 ```
 
-### 4. Автоматическая обработка новых съёмок (Watch Folder)
+### 4. Automated Watch Folder Pipeline
 ```bash
-# Следит за папкой ./inbox, ждёт окончания копирования файлов и запускает обработку
+# Watches ./inbox, waits for file copies to settle, and processes each new episode automatically
 bstudio watch ./inbox
 ```
 
-### 5. Семантический поиск цитат по всему выпуску
+### 5. Semantic Search Across an Episode Transcript
 ```bash
-bstudio search ./podcast_ep42 "коррекция дрейфа часов"
+bstudio search ./podcast_ep42 "clock drift correction"
 ```
 
 ---
 
-## 🔧 Для опытных пользователей
+## 🔧 For Power Users
 
-Всё, что нужно инженерам, монтажёрам и интеграторам, скрыто в раскрывающихся блоках ниже, чтобы не перегружать основной экран.
+Deep technical references live in collapsible sections below so newcomers stay focused while engineers and editors have every detail on hand.
 
 <details>
-<summary><b>📋 Полная таблица 17 стадий конвейера (stage_registry)</b></summary>
+<summary><b>📋 All 17 Pipeline Stages (<code>stage_registry</code>)</b></summary>
 <br>
 
-Любую стадию можно выборочно запустить (`--only`) или пропустить (`--skip`) — пропуск необязательной стадии не ломает остальной конвейер.
+Any stage can be selectively run (`--only`) or skipped (`--skip`) without breaking downstream stages.
 
-| # | Stage ID | Назначение | Ключевые технологии / артефакты |
+| # | Stage ID | Purpose | Key Technologies / Outputs |
 |---|---|---|---|
-| 1 | `scan` | Инвентаризация медиа, определение камер (QuickTime/Sony XML) и рекордеров | `ffprobe`, группировка корпусов камер, BWF-метаданные |
-| 2 | `locate` | Определение порядка и предварительных перекрытий клипов | Audio fingerprints, BWF timecode, SMPTE LTC |
-| 3 | `prepare` | Подготовка прокси/аудиодорожек для анализа, HDR-детект | `ffmpeg`, нормализация рабочих потоков |
-| 4 | `transcribe` | Пословная транскрипция речи | `faster-whisper` (CTranslate2) / `mlx-whisper` |
-| 5 | `sync` | Синхронизация звука и видео, коррекция дрейфа часов | Cross-correlation + piecewise drift tracking + `verify.json` |
-| 6 | `timeline` | Построение единого мастер-таймлайна и склейка транскрипта | `voice_fill`, `term_fixes`, `transcript.json` |
-| 7 | `speakers` | Определение спикеров на каждой фразе | `cascade-v4`: `pyannote` → `Light-ASD` → LLM (Dawid–Skene) |
-| 8 | `roughcut` | Черновой монтаж: вырезка пауз, дублей, оговорок и слов-паразитов | Правила + LLM-детектор + `edit-overrides.json` |
-| 9 | `text` | Вычитка транскрипта, генерация статьи и структурированных заметок | Локальная LLM (`llama.cpp` / OpenAI-совместимый API) |
-| 10 | `reels` | Поиск и отбор лучших моментов для коротких роликов | LLM-отбор + `custom_moments.json` |
-| 11 | `reel_render` | Однопроходный параллельный рендер рилсов с субтитрами и B-Roll | Face tracking, 65/35, Ken Burns, Auto B-Roll, `.ass`, SFX |
-| 12 | `export` | Экспорт мультикамерных проектов для видеоредакторов | Final Cut `.fcpxml`, Premiere `XMEML`, `.otio`, 24-bit WAV |
-| 13 | `program` | Сборка готового мастер-эпизода | Crossgate, DeepFilterNet3/MossFormer2, LUFS, Cold Open, LUT, Punch-In |
-| 14 | `program_subtitles` | Генерация и перевод субтитров для полного выпуска | `.srt` / `.ass`, кэшируемый перевод, двуязычные дорожки |
-| 15 | `publish_pack` | Генерация пакета публикации | YouTube SEO, таймкоды глав, соцпосты, резкие обложки |
-| 16 | `deliver` | Сборка чистой папки доставки `READY/` | Человекочитаемые имена + верификация ссылок NLE |
-| 17 | `dub` | Опциональный ИИ-дубляж на целевой язык | Изолированный субпроцесс (`DubStage`) |
+| 1 | `scan` | Media inventory, camera body grouping (QuickTime/Sony XML) & recorder detection | `ffprobe`, BWF metadata |
+| 2 | `locate` | Clip ordering and rough overlap estimation | Audio fingerprints, BWF timecode, SMPTE LTC |
+| 3 | `prepare` | Working audio/proxy preparation & HDR detection | `ffmpeg`, stream normalization |
+| 4 | `transcribe` | Word-level speech transcription | `faster-whisper` (CTranslate2) / `mlx-whisper` |
+| 5 | `sync` | Audio/video alignment and clock drift correction | Cross-correlation + piecewise drift tracking + `verify.json` |
+| 6 | `timeline` | Unified master timeline & merged transcript | `voice_fill`, `term_fixes`, `transcript.json` |
+| 7 | `speakers` | Per-phrase speaker attribution | `cascade-v4`: `pyannote` → `Light-ASD` → LLM (Dawid–Skene) |
+| 8 | `roughcut` | Automated rough cut (pauses, retakes, slips, fillers) | Heuristics + LLM detector + `edit-overrides.json` |
+| 9 | `text` | Transcript proofreading, long-form article & notes | Local LLM (`llama.cpp` / OpenAI-compatible API) |
+| 10 | `reels` | High-retention clip & hook selection | LLM ranking + `custom_moments.json` |
+| 11 | `reel_render` | Single-pass parallel vertical reel rendering | Face tracking, 65/35, Ken Burns, Auto B-Roll, `.ass`, SFX |
+| 12 | `export` | Multicam NLE project generation | Final Cut `.fcpxml`, Premiere `XMEML`, `.otio`, 24-bit WAV |
+| 13 | `program` | Full master episode assembly | Crossgate, DeepFilterNet3/MossFormer2, LUFS, Cold Open, LUT, Punch-In |
+| 14 | `program_subtitles` | Full-episode captions & translation | `.srt` / `.ass`, cached translation, bilingual tracks |
+| 15 | `publish_pack` | Publishing & SEO assets | YouTube SEO, chapters, promo posts, sharp thumbnails |
+| 16 | `deliver` | Clean `READY/` delivery assembly | Human-named files + NLE media reference verification |
+| 17 | `dub` | Optional localized AI dubbing | Isolated subprocess (`DubStage`) |
 
 </details>
 
 <details>
-<summary><b>🏗️ Архитектура конвейера (Mermaid-диаграмма)</b></summary>
+<summary><b>🏗️ Pipeline Architecture (Mermaid Diagram)</b></summary>
 <br>
 
 ```mermaid
 flowchart LR
-    IN["📥 Входные файлы<br/>Камеры · Рекордеры · YouTube"] --> SCAN["1. scan → locate → prepare"]
+    IN["📥 Raw Inputs<br/>Cameras · Recorders · YouTube"] --> SCAN["1. scan → locate → prepare"]
     SCAN --> ASR["2. transcribe<br/>Whisper / MLX"]
     SCAN --> SYNC["3. sync → timeline<br/>Clock Drift + LTC"]
     ASR --> SYNC
     SYNC --> SPK["4. speakers<br/>Cascade: pyannote → Light-ASD → LLM"]
-    SPK --> RC["5. roughcut<br/>Паузы · Дубли · Edit-by-Text"]
+    SPK --> RC["5. roughcut<br/>Pauses · Retakes · Edit-by-Text"]
 
     RC --> EXP["🎞️ export<br/>FCPXML · XMEML · OTIO"]
     RC --> PROG["🎬 program + program_subtitles<br/>Crossgate · LUFS · LUT · Cold Open"]
     RC --> REELS["📱 reels → reel_render<br/>9:16 · Face Track · B-Roll · ASS"]
-    RC --> TXT["📝 text → publish_pack<br/>Статья · SEO · Главы · Обложки"]
-    PROG --> DUB["🌐 dub (опц.)<br/>Перевод и дубляж"]
+    RC --> TXT["📝 text → publish_pack<br/>Article · SEO · Chapters · Thumbnails"]
+    PROG --> DUB["🌐 dub (optional)<br/>Translation & AI Dubbing"]
 
-    EXP --> DEL["📦 deliver → READY/<br/>Верифицированный релиз"]
+    EXP --> DEL["📦 deliver → READY/<br/>Verified Release Folder"]
     PROG --> DEL
     REELS --> DEL
     TXT --> DEL
@@ -333,78 +337,78 @@ flowchart LR
 </details>
 
 <details>
-<summary><b>⌨️ Справочник CLI-команд (<code>bstudio</code>)</b></summary>
+<summary><b>⌨️ CLI Reference (<code>bstudio</code>)</b></summary>
 <br>
 
-| Команда | Назначение | Пример |
+| Command | Purpose | Example |
 |---|---|---|
-| `bstudio auto <path>` | Умный запуск в 1 команду (Drop Anything) | `bstudio auto ./ep42` |
-| `bstudio run <path>` | Запуск конвейера с тонким контролем стадий и оверрайдов | `bstudio run ./ep42 --skip dub --auto-fallback` |
-| `bstudio plan <path>` | Сухой прогон: показать план стадий и что возьмётся из кэша | `bstudio plan ./ep42` |
-| `bstudio watch <dir>` | Фоновый демон Watch Folder с settle gate | `bstudio watch ./inbox` |
-| `bstudio setup` | Установка/проверка FFmpeg и бинарников с SHA-256 | `bstudio setup` |
-| `bstudio doctor` | Полная диагностика среды, GPU, кодеков и модулей | `bstudio doctor` |
-| `bstudio compute` | Показать профиль железа (`MachineProfile`) и бюджет VRAM/RAM | `bstudio compute` |
-| `bstudio modules` | Управление изолированными ML-модулями (`whisper`, `diarize`, `denoise_fast`, `mossformer`, `dub` и др.) | `bstudio modules list` |
-| `bstudio models` | Рекомендация и управление локальными GGUF LLM-моделями | `bstudio models recommend` |
-| `bstudio profile` | Управление профилями шоу и памятью голосов (`list`, `create`, `apply`, `enroll-voices`) | `bstudio profile list` |
-| `bstudio search <path> <q>` | Гибридный семантический поиск (BM25 + embeddings) по транскрипту | `bstudio search ./ep42 "монтаж"` |
-| `bstudio mcp` | Запуск встроенного stdio JSON-RPC 2.0 MCP-сервера | `bstudio mcp --root /media/projects` |
-| `bstudio fetch <url>` | Скачивание видео/эпизода с YouTube для обработки | `bstudio fetch https://youtu.be/...` |
-| `bstudio batch` / `channel` | Пакетная обработка нескольких проектов или канала | `bstudio batch ./season_02` |
-| `bstudio review` / `verify` | Просмотр отчёта синхронизации, дрейфа и контроль качества | `bstudio verify ./ep42` |
-| `bstudio reel` / `preset` | Точечная работа с рилсами и пресетами субтитров `.ass` | `bstudio preset list` |
-| `bstudio tune` | Автотюнинг параметров локальной LLM (`llama.cpp`) | `bstudio tune` |
+| `bstudio auto <path>` | One-button Drop Anything run | `bstudio auto ./ep42` |
+| `bstudio run <path>` | Full pipeline with stage & settings overrides | `bstudio run ./ep42 --skip dub --auto-fallback` |
+| `bstudio plan <path>` | Dry-run execution plan & cache hit inspection | `bstudio plan ./ep42` |
+| `bstudio watch <dir>` | Background Watch Folder daemon with settle gate | `bstudio watch ./inbox` |
+| `bstudio setup` | SHA-256 verified binary installer (FFmpeg, etc.) | `bstudio setup` |
+| `bstudio doctor` | Environment, GPU, codec & module diagnostics | `bstudio doctor` |
+| `bstudio compute` | Display `MachineProfile` and VRAM/RAM resource budget | `bstudio compute` |
+| `bstudio modules` | Manage isolated ML module venvs (`whisper`, `diarize`, `denoise_fast`, `mossformer`, `dub`, etc.) | `bstudio modules list` |
+| `bstudio models` | Recommend & manage local GGUF LLM models | `bstudio models recommend` |
+| `bstudio profile` | Show profiles & host voice memory (`list`, `create`, `apply`, `enroll-voices`) | `bstudio profile list` |
+| `bstudio search <path> <q>` | Hybrid semantic transcript search (BM25 + embeddings) | `bstudio search ./ep42 "drift"` |
+| `bstudio mcp` | Start built-in stdio JSON-RPC 2.0 MCP server | `bstudio mcp --root /media/projects` |
+| `bstudio fetch <url>` | Download a YouTube video/episode for processing | `bstudio fetch https://youtu.be/...` |
+| `bstudio batch` / `channel` | Batch-process multiple episodes or a channel | `bstudio batch ./season_02` |
+| `bstudio review` / `verify` | Inspect sync drift reports & quality checks | `bstudio verify ./ep42` |
+| `bstudio reel` / `preset` | Targeted reel & `.ass` caption preset management | `bstudio preset list` |
+| `bstudio tune` | Auto-tune local `llama.cpp` inference parameters | `bstudio tune` |
 
-> Подробное описание всех флагов и YAML-настроек (`settings.yaml`) — в [docs/USAGE.md](docs/USAGE.md).
+> Full YAML settings (`settings.yaml`) and stage documentation: [docs/USAGE.md](docs/USAGE.md).
 
 </details>
 
 <details>
-<summary><b>🖥️ Аппаратное ускорение, Preflight v2 и требования к железу</b></summary>
+<summary><b>🖥️ Hardware Acceleration, Preflight v2 & System Requirements</b></summary>
 <br>
 
-**Поддерживаемые аппаратные видеокодеки (автодетект + кэш проверок):**
+**Supported Hardware Video Encoders (auto-detected with probe caching):**
 
-| Платформа / GPU | Кодек | Примечание |
+| Platform / GPU | Encoder | Notes |
 |---|---|---|
-| **NVIDIA** (Linux / Windows) | `h264_nvenc` / `hevc_nvenc` | Максимальная скорость, CUDA для Whisper / pyannote / Light-ASD |
-| **Apple Silicon** (macOS M1–M4) | `h264_videotoolbox` / `hevc_videotoolbox` | Нативное ускорение + `mlx-whisper` |
-| **Intel** (iGPU / Arc) | `h264_qsv` / `hevc_qsv` | Аппаратное кодирование Quick Sync |
-| **AMD** (Windows / Linux) | `h264_amf` / `h264_vaapi` | Автоматический выбор под ОС |
-| **Любой ПК (CPU)** | `libx264` / `libx265` | Автоматический fallback при отсутствии GPU |
+| **NVIDIA** (Linux / Windows) | `h264_nvenc` / `hevc_nvenc` | Fastest throughput; CUDA acceleration for Whisper, pyannote & Light-ASD |
+| **Apple Silicon** (macOS M1–M4) | `h264_videotoolbox` / `hevc_videotoolbox` | Native hardware encode + `mlx-whisper` |
+| **Intel** (iGPU / Arc) | `h264_qsv` / `hevc_qsv` | Quick Sync hardware encoding |
+| **AMD** (Windows / Linux) | `h264_amf` / `h264_vaapi` | OS-native hardware acceleration |
+| **Any CPU** | `libx264` / `libx265` | Automatic software fallback |
 
-**Рекомендации по железу:**
-- **Минимум (CPU-only):** 4+ ядра, 16 ГБ ОЗУ, 20+ ГБ свободного места на диске.
-- **Комфорт (подкасты 1–2 часа + рилсы):** NVIDIA GPU 8–12 ГБ VRAM (RTX 3060/4060+), 32 ГБ ОЗУ, NVMe SSD.
-- **Продакшн (4K мультикамера + локальная LLM + каскад спикеров):** NVIDIA GPU 16–24 ГБ VRAM (RTX 3090/4090) или Apple Silicon 32+ ГБ Unified Memory.
+**Hardware Recommendations:**
+- **Minimum (CPU-only):** 4+ cores, 16 GB RAM, 20+ GB free disk space.
+- **Recommended (1–2h podcasts + reels):** NVIDIA GPU 8–12 GB VRAM (RTX 3060/4060+), 32 GB RAM, NVMe SSD.
+- **Studio Production (4K multicam + local LLM + speaker cascade):** NVIDIA GPU 16–24 GB VRAM (RTX 3090/4090) or Apple Silicon 32+ GB Unified Memory.
 
-**Preflight v2 и защита от OOM:** перед запуском каждой ресурсоёмкой стадии BormoStudio проверяет доступную VRAM, RAM и место на диске. Флаг `--auto-fallback` автоматически подбирает безопасный профиль (например, снижает размер модели или переводит стадию на CPU) вместо аварийного падения.
+**Preflight v2 & OOM Safety:** Before running heavy stages, BormoStudio checks free VRAM, RAM, and disk space. Passing `--auto-fallback` automatically steps down model size or offloads to CPU instead of crashing out of memory.
 
 </details>
 
 <details>
-<summary><b>🛠️ Разработка, тесты и сборка бинарников</b></summary>
+<summary><b>🛠️ Development, Testing & Packaging</b></summary>
 <br>
 
 ```bash
-# Установка dev-окружения
+# Install dev environment
 pip install -e ".[dev,whisper]"
 
-# Линтер и форматтер
+# Lint & formatting
 ruff check studio tests tools
 
-# Строгая проверка типов (обязательно в CI, Python 3.12)
+# Strict type checking (CI runs Python 3.12)
 mypy studio tools
 
-# Полный прогон тестов (1054 passed)
+# Full test suite (1054 passed)
 SLINT_BACKEND=winit-software python -m pytest -q
 
-# Генерация синтетического тестового проекта для ручных проверок
+# Generate a synthetic test shoot for manual end-to-end testing
 python tools/make_fixtures.py
 
-# Сборка wheel и standalone-бинарника (PyInstaller)
-python -m build --wheel
+# Build wheel/sdist and standalone PyInstaller binary
+python -m build
 pyinstaller packaging/pyinstaller/studio.spec
 ```
 
@@ -412,15 +416,15 @@ pyinstaller packaging/pyinstaller/studio.spec
 
 ---
 
-## 🤖 Встроенный MCP-сервер для ИИ-агентов
+## 🤖 Built-in MCP Server for AI Agents
 
-**BormoStudio** включает встроенный **Model Context Protocol (MCP)** сервер (`stdio`, JSON-RPC 2.0) с защитой от выхода за пределы рабочей директории (`path-traversal guard`). Вы можете подключить студию к **Claude Desktop**, **Cursor**, **Antigravity** или любому MCP-совместимому агенту и управлять монтажом естественным языком.
+**BormoStudio** ships with a built-in **Model Context Protocol (MCP)** server (`stdio`, JSON-RPC 2.0) protected by a strict path-traversal guard. Connect it to **Claude Desktop**, **Cursor**, **Antigravity**, or any MCP-compatible client to drive your video pipeline in natural language.
 
 <details>
-<summary><b>Конфигурация подключения и список 10 MCP-инструментов</b></summary>
+<summary><b>Client Configuration & All 10 MCP Tools</b></summary>
 <br>
 
-Пример добавления в конфиг MCP-клиента:
+Example MCP client configuration:
 
 ```json
 {
@@ -433,86 +437,86 @@ pyinstaller packaging/pyinstaller/studio.spec
 }
 ```
 
-| Инструмент | Описание |
+| Tool | Description |
 |---|---|
-| `studio_doctor` | Проверка готовности системы, GPU, FFmpeg и модулей |
-| `studio_scan` | Сканирование папки съёмки и инвентаризация камер/рекордеров |
-| `studio_plan` | Построение плана выполнения и проверка кэшированных стадий |
-| `studio_run` | Запуск конвейера (целиком или выборочных стадий) |
-| `studio_get_transcript` | Получение структурированного транскрипта с таймкодами и спикерами |
-| `studio_search` | Семантический поиск по транскрипту выпуска |
-| `studio_review_cut` | Просмотр и правка чернового монтажа (Edit-by-Text) |
-| `studio_set_cameras` | Настройка привязки камер к спикерам |
-| `studio_create_reel` | Создание пользовательского рилса по выбранному фрагменту |
-| `studio_get_publish_pack` | Получение готовых YouTube SEO-текстов, глав, постов и статьи |
+| `studio_doctor` | Inspect system readiness, GPU, FFmpeg, and installed modules |
+| `studio_scan` | Scan a shoot directory and inventory cameras/recorders |
+| `studio_plan` | Build execution plan and show cached vs. pending stages |
+| `studio_run` | Run the full pipeline or selected stages |
+| `studio_get_transcript` | Fetch structured word/segment transcript with speaker labels |
+| `studio_search` | Run hybrid semantic search across the episode transcript |
+| `studio_review_cut` | Inspect and adjust rough-cut overrides (Edit-by-Text) |
+| `studio_set_cameras` | Bind camera angles to speakers |
+| `studio_create_reel` | Create a custom vertical reel from a chosen segment |
+| `studio_get_publish_pack` | Retrieve generated YouTube SEO metadata, chapters, posts, and article |
 
 </details>
 
 ---
 
-## ❓ Частые вопросы (FAQ)
+## ❓ FAQ
 
-- **Нужен ли интернет для работы?**
-  Нет. Интернет нужен только один раз — чтобы скачать нужные модели (Whisper, LLM и опциональные модули). После этого весь цикл обработки работает полностью офлайн.
-- **У меня нет видеокарты NVIDIA — BormoStudio заработает?**
-  Да. На Mac с Apple Silicon поддерживается `mlx-whisper` и `VideoToolbox`, на Intel/AMD работают `QSV`/`AMF`/`VAAPI`, а на любом ПК без GPU система автоматически переключается на CPU.
-- **Испортит ли программа мои исходные видеофайлы?**
-  Нет. Это жёсткий архитектурный инвариант: исходники открываются строго на чтение. Все временные файлы лежат в `_studio/`, а результаты — в `READY/`.
-- **Можно ли использовать только синхронизацию (как WhisperSync) или только рилсы (как Reels Forge)?**
-  Да! В графическом интерфейсе есть три отдельных режима («Всё сразу», «Синхронизация», «Короткие клипы»), а в CLI можно управлять стадиями через `--only` и `--skip`.
-- **Как открыть проект в DaVinci Resolve, Final Cut Pro или Premiere Pro?**
-  В папке `READY/03_NLE_Projects/` автоматически создаются `.fcpxml` (Final Cut Pro и DaVinci Resolve), `.xml` (Adobe Premiere Pro XMEML) и `.otio` (OpenTimelineIO) с уже проверенными ссылками на медиа и маркерами глав.
+- **Does BormoStudio require an internet connection?**
+  No. Internet access is only needed once to download your chosen local models (Whisper, LLM, optional modules). After that, the entire production workflow runs 100% offline.
+- **Can I run it without an NVIDIA GPU?**
+  Yes. Apple Silicon Macs use `mlx-whisper` and `VideoToolbox`, Intel/AMD systems use `QSV`/`AMF`/`VAAPI`, and any CPU-only machine works via automatic fallback.
+- **Will it modify or overwrite my original footage?**
+  Never. Source immutability is a core invariant: original files are strictly read-only, caches stay in `_studio/`, and final outputs go to `READY/`.
+- **Can I use only multicam sync (like WhisperSync) or only reels (like Reels Forge)?**
+  Yes! The desktop GUI offers three modes (*All-in-One*, *Multicam Sync*, *Short Clips*), and the CLI lets you control stages with `--only` and `--skip`.
+- **How do I open the project in DaVinci Resolve, Final Cut Pro, or Premiere Pro?**
+  Open `READY/03_NLE_Projects/` — BormoStudio exports `.fcpxml` (Final Cut Pro & DaVinci Resolve), `.xml` (Adobe Premiere Pro XMEML), and `.otio` (OpenTimelineIO) with verified media paths and chapter/reel markers.
 
 ---
 
-## 📚 Документация
+## 📚 Documentation
 
-| Раздел | Документы |
+| Area | Documents |
 |---|---|
-| Использование и настройки | [Подробное руководство (USAGE.md)](docs/USAGE.md) · [Журнал изменений (CHANGELOG.md)](CHANGELOG.md) |
-| Архитектура и планы | [План объединённой платформы](docs/UNIFIED_APP_PLAN.md) · [Статус реализации](docs/IMPLEMENTATION_STATUS.md) · [Принятые решения](docs/PROJECT_DECISIONS.md) |
-| Лицензии и приёмка | [Лицензии сторонних компонентов](docs/THIRD_PARTY.md) · [Чеклист приёмки на железе](docs/acceptance/OWNER_ACCEPTANCE_PACK.md) |
-| Сообщество | [Участие в разработке (CONTRIBUTING.md)](CONTRIBUTING.md) · [Политика безопасности (SECURITY.md)](SECURITY.md) · [Кодекс поведения (CODE_OF_CONDUCT.md)](CODE_OF_CONDUCT.md) |
+| Usage & Releases | [Full Usage Guide (USAGE.md)](docs/USAGE.md) · [Changelog (CHANGELOG.md)](CHANGELOG.md) · [Russian README (README.ru.md)](README.ru.md) |
+| Architecture & Design | [Unified Platform Plan](docs/UNIFIED_APP_PLAN.md) · [Implementation Status](docs/IMPLEMENTATION_STATUS.md) · [Project Decisions](docs/PROJECT_DECISIONS.md) |
+| Licenses & Acceptance | [Third-Party Licenses](docs/THIRD_PARTY.md) · [Owner Hardware Acceptance Pack](docs/acceptance/OWNER_ACCEPTANCE_PACK.md) |
+| Community | [Contributing Guide (CONTRIBUTING.md)](CONTRIBUTING.md) · [Security Policy (SECURITY.md)](SECURITY.md) · [Code of Conduct (CODE_OF_CONDUCT.md)](CODE_OF_CONDUCT.md) |
 
 ---
 
-## 🤝 Участие в разработке
+## 🤝 Contributing
 
-Мы приветствуем pull request'ы, баг-репорты, новые пресеты субтитров и предложения по развитию! Перед началом работы ознакомьтесь с [CONTRIBUTING.md](CONTRIBUTING.md). Участвуя в проекте, вы соглашаетесь соблюдать [Кодекс поведения](CODE_OF_CONDUCT.md). О проблемах безопасности сообщайте приватно согласно [SECURITY.md](SECURITY.md).
-
----
-
-## ❤️ Поддержать проект
-
-**BormoStudio** — полностью бесплатный проект с открытым исходным кодом, который создаётся и развивается в свободное время автора без закрытых платных версий и облачных ограничений. Если BormoStudio экономит вам часы монтажа и синхронизации, поддержите дальнейшую разработку:
-
-[![Поддержать BormoStudio](docs/images/donate_banner_ru.png)](https://www.donationalerts.com/r/bormotoon)
-
-Звезда ⭐ на GitHub тоже очень помогает — благодаря ей больше авторов, подкастеров и монтажёров узнают о свободной локальной альтернативе облачным сервисам.
+Pull requests, bug reports, caption presets, and feature ideas are warmly welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md) before getting started. All participants agree to abide by our [Code of Conduct](CODE_OF_CONDUCT.md). Please report security vulnerabilities privately following [SECURITY.md](SECURITY.md).
 
 ---
 
-## 📜 Лицензия
+## ❤️ Support the Project
+
+**BormoStudio** is 100% free and open source, developed and maintained in the author's spare time with no paywalled features or cloud lock-in. If BormoStudio saves you hours of syncing and editing, consider supporting its development:
+
+[![Support BormoStudio](docs/images/donate_banner_en.png)](https://www.donationalerts.com/r/bormotoon)
+
+Leaving a ⭐ star on GitHub also helps more creators, podcasters, and editors discover a free local alternative to cloud editing tools.
+
+---
+
+## 📜 License
 
 Copyright © 2026 **Bormotoon**.
 
-**BormoStudio** — свободное программное обеспечение: его можно распространять и изменять на условиях [GNU General Public License v3.0 или более поздней версии (`GPL-3.0-or-later`)](LICENSE). Программа распространяется «как есть», без каких-либо гарантий.
+**BormoStudio** is free software: you can redistribute it and/or modify it under the terms of the [GNU General Public License v3.0 or later (`GPL-3.0-or-later`)](LICENSE). This program is distributed without any warranty.
 
-- Код из [Podcast Reels Forge](https://github.com/Bormotoon/Podcast-Reels-Forge) сохраняет своё уведомление **MIT** ([`studio/resources/subtitle_editor/LICENSE-Forge.txt`](studio/resources/subtitle_editor/LICENSE-Forge.txt)).
-- Полный перечень лицензий сторонних моделей, шрифтов (Oswald Bold — SIL OFL 1.1) и библиотек — в [docs/THIRD_PARTY.md](docs/THIRD_PARTY.md).
+- Code derived from [Podcast Reels Forge](https://github.com/Bormotoon/Podcast-Reels-Forge) retains its **MIT** license notice ([`studio/resources/subtitle_editor/LICENSE-Forge.txt`](studio/resources/subtitle_editor/LICENSE-Forge.txt)).
+- Full third-party model, font (Oswald Bold — SIL OFL 1.1), and library licenses are listed in [docs/THIRD_PARTY.md](docs/THIRD_PARTY.md).
 
-*Final Cut Pro, Adobe Premiere Pro, DaVinci Resolve, YouTube, Instagram и TikTok являются товарными знаками соответствующих правообладателей. BormoStudio — независимый open-source проект.*
+*Final Cut Pro, Adobe Premiere Pro, DaVinci Resolve, YouTube, Instagram, and TikTok are trademarks of their respective owners. BormoStudio is an independent open-source project.*
 
 ---
 
 <div align="center">
 
-Сделано с ❤️ в рамках **BormoFactory** для авторов, подкастеров и студий, которые ценят своё время и приватность.
+Made with ❤️ as part of **BormoFactory** for creators, podcasters, and studios who value their time and privacy.
 
 [📦 BormoSklad (ERP)](https://github.com/Bormotoon/BormoSklad) ·
-[📊 BormoStats (Аналитика)](https://github.com/Bormotoon/BormoStats) ·
-[🐛 Сообщить об ошибке](https://github.com/Bormotoon/BormoStudio/issues/new/choose) ·
-[💬 Предложить идею](https://github.com/Bormotoon/BormoStudio/issues/new/choose) ·
-[☕ Поддержать](https://www.donationalerts.com/r/bormotoon)
+[📊 BormoStats (Analytics)](https://github.com/Bormotoon/BormoStats) ·
+[🐛 Report a Bug](https://github.com/Bormotoon/BormoStudio/issues/new/choose) ·
+[💬 Request a Feature](https://github.com/Bormotoon/BormoStudio/issues/new/choose) ·
+[☕ Support](https://www.donationalerts.com/r/bormotoon)
 
 </div>

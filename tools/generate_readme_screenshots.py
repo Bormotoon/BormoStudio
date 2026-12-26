@@ -46,7 +46,7 @@ def _grab_screen(out_path: Path, display: str) -> None:
     print(f"Captured {out_path.relative_to(ROOT)}")
 
 
-def _build_demo_project(tmp_root: Path) -> Project:
+def _build_demo_project(tmp_root: Path, lang: str) -> Project:
     src = tmp_root / "Episode_42_Local_AI_Production"
     work = src / "_studio"
     tx_dir = work / "stages" / "timeline"
@@ -55,11 +55,77 @@ def _build_demo_project(tmp_root: Path) -> Project:
     sync_dir.mkdir(parents=True)
 
     tx_path = tx_dir / "transcript.json"
-    tx = Transcript(
-        source_audio=src / "Zoom_H6_Master.wav",
-        language="ru",
-        duration=2740.0,
-        segments=[
+    if lang == "en":
+        segments = [
+            Segment(
+                0.0,
+                11.4,
+                words=(
+                    Word("Welcome!", 0.0, 1.1),
+                    Word("Today", 1.2, 2.1),
+                    Word("we", 2.2, 2.7),
+                    Word("show", 2.8, 3.6),
+                    Word("how", 3.7, 4.3),
+                    Word("to", 4.4, 4.8),
+                    Word("produce", 4.9, 6.1),
+                    Word("a", 6.2, 6.5),
+                    Word("multicam", 6.6, 8.1),
+                    Word("podcast", 8.2, 9.5),
+                    Word("locally.", 9.6, 11.4),
+                ),
+            ),
+            Segment(
+                11.8,
+                24.5,
+                words=(
+                    Word("Clock", 11.8, 13.0),
+                    Word("drift", 13.1, 14.2),
+                    Word("correction,", 14.3, 16.0),
+                    Word("speaker", 16.1, 17.5),
+                    Word("diarization,", 17.6, 19.6),
+                    Word("and", 19.7, 20.3),
+                    Word("vertical", 20.4, 21.8),
+                    Word("reels", 21.9, 23.0),
+                    Word("run", 23.1, 23.7),
+                    Word("automatically.", 23.8, 24.5),
+                ),
+            ),
+            Segment(
+                25.0,
+                36.2,
+                words=(
+                    Word("You", 25.0, 25.6),
+                    Word("get", 25.7, 26.3),
+                    Word("Final", 26.4, 27.4),
+                    Word("Cut,", 27.5, 28.4),
+                    Word("Premiere,", 28.5, 30.0),
+                    Word("OTIO", 30.1, 31.2),
+                    Word("timelines", 31.3, 33.1),
+                    Word("and", 33.2, 33.8),
+                    Word("a", 33.9, 34.2),
+                    Word("clean", 34.3, 35.1),
+                    Word("READY/", 35.2, 36.2),
+                ),
+            ),
+            Segment(
+                36.8,
+                48.0,
+                words=(
+                    Word("Zero", 36.8, 37.9),
+                    Word("cloud", 38.0, 39.2),
+                    Word("uploads", 39.3, 40.9),
+                    Word("—", 41.0, 41.4),
+                    Word("every", 41.5, 42.6),
+                    Word("stage", 42.7, 44.0),
+                    Word("runs", 44.1, 45.2),
+                    Word("on", 45.3, 46.0),
+                    Word("your", 46.1, 47.0),
+                    Word("GPU.", 47.1, 48.0),
+                ),
+            ),
+        ]
+    else:
+        segments = [
             Segment(
                 0.0,
                 11.4,
@@ -131,7 +197,13 @@ def _build_demo_project(tmp_root: Path) -> Project:
                     Word("GPU.", 47.3, 48.0),
                 ),
             ),
-        ],
+        ]
+
+    tx = Transcript(
+        source_audio=src / "Zoom_H6_Master.wav",
+        language=lang,
+        duration=2740.0,
+        segments=segments,
     )
     tx.save(tx_path)
 
@@ -170,22 +242,30 @@ def _build_demo_project(tmp_root: Path) -> Project:
 
 
 def main() -> None:
-    SCREENSHOTS_DIR.mkdir(parents=True, exist_ok=True)
+    import sys
+
+    lang = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] in ("en", "ru") else "ru"
+    out_dir = SCREENSHOTS_DIR / "en" if lang == "en" else SCREENSHOTS_DIR
+    out_dir.mkdir(parents=True, exist_ok=True)
     display = os.environ.get("DISPLAY", ":99")
 
     with tempfile.TemporaryDirectory(prefix="bormostudio_shots_") as tmp:
         tmp_root = Path(tmp)
-        project = _build_demo_project(tmp_root)
+        project = _build_demo_project(tmp_root, lang)
 
         ui_module, window = load_slint_ui()
         ctrl = StudioController(ui_module, window)
         try:
             window.show_onboarding = False
-            window.ui_lang = "ru"
+            window.ui_lang = lang
             window.mode = "all"
             window.has_source = True
             window.source_display = "Episode_42_Local_AI_Production"
-            window.source_meta = "3 камеры (4K) · 1 рекордер (24-bit WAV) · 45 мин 40 сек"
+            window.source_meta = (
+                "3 cameras (4K) · 1 recorder (24-bit WAV) · 45m 40s"
+                if lang == "en"
+                else "3 камеры (4K) · 1 рекордер (24-bit WAV) · 45 мин 40 сек"
+            )
             window.hardware_profile_line = (
                 "GPU: NVIDIA GeForce RTX 3090 (24 GB VRAM) · NVENC · RAM 64 GB"
             )
@@ -225,7 +305,7 @@ def main() -> None:
                         setattr(window, k, v)
                     state["phase"] = 1
                 else:
-                    _grab_screen(SCREENSHOTS_DIR / filename, display)
+                    _grab_screen(out_dir / filename, display)
                     state["idx"] += 1
                     state["phase"] = 0
 

@@ -135,21 +135,38 @@ svg {{ width: 256px; height: 256px; display: block; }}
     print(f"Generated {svg_path.relative_to(ROOT)} and {png_path.relative_to(ROOT)}")
 
 
-def generate_donate_banner() -> None:
-    html = """<!doctype html>
+def generate_donate_banners() -> None:
+    specs = [
+        (
+            "donate_banner_ru.png",
+            "Поддержать BormoStudio",
+            "Свободная локальная студия мультикамерного монтажа, звука и рилсов без облаков.",
+            "Если проект экономит часы работы — угостите автора кофе → donationalerts.com/r/bormotoon",
+            "☕ Поддержать",
+        ),
+        (
+            "donate_banner_en.png",
+            "Support BormoStudio",
+            "Free local multicam editing, audio mastering & short-form reels studio — zero cloud.",
+            "If it saves you hours of editing — buy the author a coffee → donationalerts.com/r/bormotoon",
+            "☕ Support",
+        ),
+    ]
+    for filename, title, subtitle, cta, btn_text in specs:
+        html = f"""<!doctype html>
 <html>
 <head>
 <meta charset="utf-8" />
 <style>
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  html, body {
+  * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+  html, body {{
     width: 1120px;
     height: 156px;
     background: transparent;
     font-family: "Liberation Sans", "DejaVu Sans", system-ui, -apple-system, sans-serif;
     overflow: hidden;
-  }
-  .card {
+  }}
+  .card {{
     width: 1120px;
     height: 156px;
     border-radius: 18px;
@@ -161,30 +178,30 @@ def generate_donate_banner() -> None:
     padding: 0 42px;
     position: relative;
     overflow: hidden;
-  }
-  .glow-left {
+  }}
+  .glow-left {{
     position: absolute;
     left: -50px;
     bottom: -80px;
     width: 260px;
     height: 260px;
     background: radial-gradient(circle, rgba(99,102,241,0.28) 0%, rgba(99,102,241,0) 70%);
-  }
-  .glow-right {
+  }}
+  .glow-right {{
     position: absolute;
     right: -40px;
     top: -60px;
     width: 280px;
     height: 280px;
     background: radial-gradient(circle, rgba(139,92,246,0.32) 0%, rgba(52,211,153,0.08) 45%, rgba(139,92,246,0) 72%);
-  }
-  .left {
+  }}
+  .left {{
     display: flex;
     align-items: center;
     gap: 28px;
     z-index: 1;
-  }
-  .heart-wrap {
+  }}
+  .heart-wrap {{
     width: 72px;
     height: 72px;
     border-radius: 18px;
@@ -194,30 +211,30 @@ def generate_donate_banner() -> None:
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
-  }
-  .title {
+  }}
+  .title {{
     color: #F8FAFC;
     font-size: 34px;
     font-weight: 800;
     letter-spacing: -0.02em;
     line-height: 1.12;
-  }
-  .subtitle {
+  }}
+  .subtitle {{
     color: #94A3B8;
     font-size: 16.5px;
     margin-top: 6px;
-  }
-  .cta {
+  }}
+  .cta {{
     color: #34D399;
-    font-size: 19.5px;
+    font-size: 19px;
     font-weight: 700;
     margin-top: 6px;
-  }
-  .right {
+  }}
+  .right {{
     z-index: 1;
     flex-shrink: 0;
-  }
-  .btn {
+  }}
+  .btn {{
     display: inline-flex;
     align-items: center;
     gap: 10px;
@@ -229,7 +246,7 @@ def generate_donate_banner() -> None:
     font-weight: 700;
     border: 1.5px solid rgba(255,255,255,0.22);
     box-shadow: 0 8px 24px rgba(79,70,229,0.45);
-  }
+  }}
 </style>
 </head>
 <body>
@@ -250,20 +267,20 @@ def generate_donate_banner() -> None:
         </svg>
       </div>
       <div>
-        <div class="title">Поддержать BormoStudio</div>
-        <div class="subtitle">Свободная локальная студия мультикамерного монтажа, звука и рилсов без облаков.</div>
-        <div class="cta">Если проект экономит часы работы — угостите автора кофе → donationalerts.com/r/bormotoon</div>
+        <div class="title">{title}</div>
+        <div class="subtitle">{subtitle}</div>
+        <div class="cta">{cta}</div>
       </div>
     </div>
     <div class="right">
-      <div class="btn">☕ Поддержать</div>
+      <div class="btn">{btn_text}</div>
     </div>
   </div>
 </body>
 </html>"""
-    out = IMAGES_DIR / "donate_banner_ru.png"
-    render_html_to_png(html, out, 1120, 156)
-    print(f"Generated {out.relative_to(ROOT)}")
+        out = IMAGES_DIR / filename
+        render_html_to_png(html, out, 1120, 156)
+        print(f"Generated {out.relative_to(ROOT)}")
 
 
 def generate_pipeline_infographic() -> None:
@@ -591,11 +608,238 @@ def generate_pipeline_infographic() -> None:
     print(f"Generated {out.relative_to(ROOT)}")
 
 
+def generate_pipeline_infographic_en() -> None:
+    html = """<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 1280px;
+    height: 600px;
+    background: transparent;
+    font-family: "Liberation Sans", "DejaVu Sans", system-ui, -apple-system, sans-serif;
+    overflow: hidden;
+  }
+  .canvas {
+    width: 1280px;
+    height: 600px;
+    border-radius: 20px;
+    background: linear-gradient(145deg, #0B1120 0%, #111827 55%, #13152A 100%);
+    border: 1.5px solid #263147;
+    padding: 28px 32px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    position: relative;
+    overflow: hidden;
+  }
+  .bg-glow {
+    position: absolute;
+    inset: 0;
+    background:
+      radial-gradient(circle at 15% 20%, rgba(99,102,241,0.16), transparent 42%),
+      radial-gradient(circle at 85% 80%, rgba(52,211,153,0.12), transparent 40%),
+      radial-gradient(circle at 52% 50%, rgba(124,58,237,0.12), transparent 50%);
+    pointer-events: none;
+  }
+  .header { display: flex; justify-content: space-between; align-items: center; z-index: 1; }
+  .header-title { color: #F8FAFC; font-size: 23px; font-weight: 800; letter-spacing: -0.02em; }
+  .header-sub { color: #94A3B8; font-size: 13.5px; margin-top: 3px; }
+  .pill {
+    padding: 7px 14px; border-radius: 999px;
+    background: rgba(52, 211, 153, 0.12); border: 1px solid rgba(52, 211, 153, 0.35);
+    color: #34D399; font-size: 12.5px; font-weight: 700;
+  }
+  .flow {
+    display: grid; grid-template-columns: 235px 28px 1fr 28px 255px;
+    align-items: stretch; z-index: 1; flex: 1; margin: 18px 0 14px 0;
+  }
+  .col {
+    background: rgba(20, 27, 41, 0.85); border: 1px solid #263147;
+    border-radius: 16px; padding: 16px; display: flex; flex-direction: column; gap: 10px;
+  }
+  .col-in { border-color: rgba(96, 165, 250, 0.45); }
+  .col-core { border-color: rgba(99, 102, 241, 0.55); background: rgba(17, 23, 42, 0.92); }
+  .col-out { border-color: rgba(52, 211, 153, 0.5); }
+  .col-label {
+    font-size: 11.5px; font-weight: 800; text-transform: uppercase;
+    letter-spacing: 0.08em; display: flex; align-items: center; gap: 7px;
+  }
+  .lbl-in { color: #60A5FA; }
+  .lbl-core { color: #A5B4FC; }
+  .lbl-out { color: #34D399; }
+  .item {
+    background: rgba(15, 23, 42, 0.9); border: 1px solid #263147;
+    border-radius: 11px; padding: 10px 12px;
+  }
+  .item-title { color: #F1F5F9; font-size: 13px; font-weight: 700; }
+  .item-desc { color: #94A3B8; font-size: 11.5px; margin-top: 3px; line-height: 1.35; }
+  .core-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; flex: 1; }
+  .stage-card {
+    background: linear-gradient(180deg, rgba(26,34,51,0.95) 0%, rgba(18,24,38,0.95) 100%);
+    border: 1px solid #2E3B59; border-radius: 12px; padding: 12px 13px;
+    display: flex; flex-direction: column; justify-content: space-between;
+  }
+  .stage-num {
+    display: inline-block; font-size: 10.5px; font-weight: 800;
+    padding: 2px 8px; border-radius: 6px; margin-bottom: 6px; width: fit-content;
+  }
+  .n1 { background: rgba(99,102,241,0.2); color: #818CF8; }
+  .n2 { background: rgba(139,92,246,0.2); color: #C4B5FD; }
+  .n3 { background: rgba(14,165,233,0.2); color: #7DD3FC; }
+  .n4 { background: rgba(245,158,11,0.2); color: #FCD34D; }
+  .stage-title { color: #F8FAFC; font-size: 13.5px; font-weight: 700; }
+  .stage-list { color: #94A3B8; font-size: 11.5px; margin-top: 6px; line-height: 1.45; }
+  .tags { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+  .tag {
+    font-size: 10px; font-weight: 700; color: #CBD5E1;
+    background: rgba(99,102,241,0.14); border: 1px solid rgba(99,102,241,0.28);
+    padding: 2px 7px; border-radius: 5px;
+  }
+  .arrow { display: flex; align-items: center; justify-content: center; }
+  .footer {
+    display: flex; justify-content: space-between; align-items: center; z-index: 1;
+    padding-top: 10px; border-top: 1px solid rgba(38,49,71,0.85); color: #94A3B8; font-size: 12px;
+  }
+  .footer b { color: #E2E8F0; }
+  .badges { display: flex; gap: 10px; }
+  .fbadge {
+    background: rgba(26,34,51,0.9); border: 1px solid #2E3B59;
+    padding: 4px 10px; border-radius: 7px; color: #CBD5E1; font-size: 11px; font-weight: 600;
+  }
+</style>
+</head>
+<body>
+  <div class="canvas">
+    <div class="bg-glow"></div>
+    <div class="header">
+      <div>
+        <div class="header-title">BormoStudio — Local End-to-End Video Production Pipeline (Raw Folder → Ready Release)</div>
+        <div class="header-sub">17 deterministic stages · fingerprint caching · source files untouched · 100% on your machine</div>
+      </div>
+      <div class="pill">● Zero Cloud · GPU &amp; CPU</div>
+    </div>
+
+    <div class="flow">
+      <div class="col col-in">
+        <div class="col-label lbl-in">📥 Input (Drop Anything)</div>
+        <div class="item">
+          <div class="item-title">🎥 Cameras (1–N angles)</div>
+          <div class="item-desc">4K/HDR (HLG/PQ), Sony XML, DJI, iPhone, webcams, screencasts</div>
+        </div>
+        <div class="item">
+          <div class="item-title">🎙️ Recorders &amp; Lavaliers</div>
+          <div class="item-desc">Zoom / Tascam / BWF WAV, multitrack lanes, SMPTE LTC timecode</div>
+        </div>
+        <div class="item">
+          <div class="item-title">🌐 YouTube / Watch Folder</div>
+          <div class="item-desc">URL fetch or background daemon <code style="color:#93C5FD">bstudio watch</code></div>
+        </div>
+        <div class="item">
+          <div class="item-title">🎚️ Show Profiles</div>
+          <div class="item-desc">Intro/outro branding &amp; cross-episode host voice memory</div>
+        </div>
+      </div>
+
+      <div class="arrow">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+          <path d="M5 12H19M19 12L13 6M19 12L13 18" stroke="#6366F1" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </div>
+
+      <div class="col col-core">
+        <div class="col-label lbl-core">⚙️ Local Processing Core (Slint GUI · CLI · MCP Server)</div>
+        <div class="core-grid">
+          <div class="stage-card">
+            <div>
+              <span class="stage-num n1">STAGE 1 · SCAN &amp; SYNC</span>
+              <div class="stage-title">Precision Sync &amp; Clock Drift Correction</div>
+              <div class="stage-list">• Auto camera-body grouping &amp; BWF take stitching<br>• Clock drift repair + per-camera lip-sync offset<br>• Auto HDR (HLG/PQ) → SDR Rec.709 &amp; Auto Shot Match</div>
+            </div>
+            <div class="tags"><span class="tag">scan</span><span class="tag">sync</span><span class="tag">timeline</span><span class="tag">LTC</span></div>
+          </div>
+
+          <div class="stage-card">
+            <div>
+              <span class="stage-num n2">STAGE 2 · SPEECH, SPEAKERS &amp; CUT</span>
+              <div class="stage-title">Transcription, Speaker Cascade &amp; Rough Cut</div>
+              <div class="stage-list">• faster-whisper / MLX with word-level timestamps<br>• Cascade: pyannote → Light-ASD → LLM (Dawid–Skene)<br>• Silence, retake &amp; filler removal + Edit-by-Text</div>
+            </div>
+            <div class="tags"><span class="tag">transcribe</span><span class="tag">speakers</span><span class="tag">roughcut</span></div>
+          </div>
+
+          <div class="stage-card">
+            <div>
+              <span class="stage-num n3">STAGE 3 · SOUND &amp; MASTER</span>
+              <div class="stage-title">Broadcast Sound &amp; Multicam Program</div>
+              <div class="stage-list">• Multitrack Crossgate bleed gate + DeepFilterNet3<br>• LUFS mastering, censor beep, sidechain music ducking<br>• Cold Open teaser, punch-in zoom, lower thirds &amp; logo</div>
+            </div>
+            <div class="tags"><span class="tag">program</span><span class="tag">NVENC/VAAPI/VT</span><span class="tag">LUFS</span></div>
+          </div>
+
+          <div class="stage-card">
+            <div>
+              <span class="stage-num n4">STAGE 4 · REELS, SEO &amp; DUBBING</span>
+              <div class="stage-title">Short-Form Reels, Auto B-Roll &amp; Localization</div>
+              <div class="stage-list">• Smart vertical reels (9:16, 4:5, 1:1, 65/35 split)<br>• Contextual Auto B-Roll (BM25), face track, ASS captions<br>• YouTube SEO, chapters, article, thumbnails &amp; AI dub</div>
+            </div>
+            <div class="tags"><span class="tag">reels</span><span class="tag">publish_pack</span><span class="tag">dub</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="arrow">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+          <path d="M5 12H19M19 12L13 6M19 12L13 18" stroke="#34D399" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </div>
+
+      <div class="col col-out">
+        <div class="col-label lbl-out">📦 Output (READY/ Folder)</div>
+        <div class="item">
+          <div class="item-title">🎞️ NLE Projects</div>
+          <div class="item-desc">Final Cut Pro (<b>.fcpxml</b>), Premiere Pro (<b>XMEML</b>), DaVinci / <b>OTIO</b> + markers</div>
+        </div>
+        <div class="item">
+          <div class="item-title">🎬 Master Episode</div>
+          <div class="item-desc">Full edit + Cold Open, 24-bit PCM WAV audio, bilingual .ass/.srt</div>
+        </div>
+        <div class="item">
+          <div class="item-title">📱 Vertical Reels Pack</div>
+          <div class="item-desc">Ready-to-post Shorts/Reels with captions, face tracking, B-Roll &amp; SFX</div>
+        </div>
+        <div class="item">
+          <div class="item-title">📝 Publish Pack</div>
+          <div class="item-desc">Article, cleaned transcript, YouTube SEO, chapter timestamps, thumbnails</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="footer">
+      <div><b>Hardware-Aware:</b> Preflight v2 (VRAM/RAM/Disk) · Auto CPU Fallback · Isolated ML Module Envs</div>
+      <div class="badges">
+        <span class="fbadge">Slint GUI (EN / RU)</span>
+        <span class="fbadge">CLI: bstudio auto</span>
+        <span class="fbadge">MCP Server (10 tools)</span>
+        <span class="fbadge">GPL-3.0-or-later</span>
+      </div>
+    </div>
+  </div>
+</body>
+</html>"""
+    out = IMAGES_DIR / "pipeline_infographic_en.png"
+    render_html_to_png(html, out, 1280, 600)
+    print(f"Generated {out.relative_to(ROOT)}")
+
+
 def main() -> None:
     IMAGES_DIR.mkdir(parents=True, exist_ok=True)
     generate_logo()
-    generate_donate_banner()
+    generate_donate_banners()
     generate_pipeline_infographic()
+    generate_pipeline_infographic_en()
 
 
 if __name__ == "__main__":
