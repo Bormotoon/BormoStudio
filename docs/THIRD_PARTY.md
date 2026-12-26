@@ -66,6 +66,7 @@ None. Previously open items resolved:
 | Light-ASD active-speaker model | GitHub `Junhua-Liao/Light-ASD` | MIT (Copyright (c) 2023 Liao Junhua) |
 | DeepFilterNet3 (`deepfilternet`, optional `denoise_fast` module) | GitHub `Rikorose/DeepFilterNet` | MIT / Apache-2.0 |
 | MossFormer2_SE_48K (`clearvoice`, optional `mossformer` module) | GitHub `modelscope/ClearerVoice-Studio` | Apache-2.0 |
+| Piper TTS (`piper-tts`, optional `dub` module) | GitHub `rhasspy/piper` | MIT |
 
 ## System tools
 

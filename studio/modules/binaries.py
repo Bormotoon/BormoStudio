@@ -273,3 +273,42 @@ def resolve_binary_spec(
                 archive_member=str(entry.get("archive_member", "")),
             )
     return BINARY_CATALOG.get((name, plat))
+
+
+def auto_setup_plan_and_install(
+    *,
+    auto: bool = False,
+    manifest_path: Path | None = None,
+    dest_dir: Path | None = None,
+    vram_gb: float = 0.0,
+) -> dict[str, Any]:
+    """Inspect missing binaries and optionally download/install them from catalog/manifest."""
+    from studio.llm.discovery import find_llama_server_binary
+
+    bin_states: dict[str, str] = {}
+    checks = {
+        "ffmpeg": bool(shutil.which("ffmpeg") or (managed_bin_dir(dest_dir) / "ffmpeg").is_file()),
+        "llama-server": bool(
+            find_llama_server_binary() or (managed_bin_dir(dest_dir) / "llama-server").is_file()
+        ),
+    }
+    for name, present in checks.items():
+        if present:
+            bin_states[name] = "already_present"
+            continue
+        spec = resolve_binary_spec(name, manifest_path=manifest_path)
+        if spec is None or not spec.url or not spec.sha256:
+            bin_states[name] = "manifest_required"
+            continue
+        if not auto:
+            bin_states[name] = "available"
+            continue
+        download_and_install_binary(spec, dest_dir=dest_dir)
+        bin_states[name] = "installed"
+
+    return {
+        "platform": current_platform_key(),
+        "managed_bin_dir": str(managed_bin_dir(dest_dir)),
+        "binaries": bin_states,
+        "recommended_gguf": recommend_gguf_for_hardware(vram_gb),
+    }

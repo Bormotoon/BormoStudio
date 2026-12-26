@@ -405,7 +405,11 @@ def build_sequence(project: Project, name: str = "Studio", *, use_edit: bool = T
     # Enrich sequence with YouTube chapters and reel range markers when present.
     from studio.core.project import find_project_artifact
 
-    prog_rep_path = find_project_artifact(project, "program", "report.json")
+    prog_rep_path = find_project_artifact(project, "program_report", "render.json")
+    if prog_rep_path is None:
+        fallback_rep = project.work_dir / "program" / "render.json"
+        if fallback_rep.is_file():
+            prog_rep_path = fallback_rep
     if marker_kinds != "none" and prog_rep_path is not None:
         try:
             prog_rep = json.loads(prog_rep_path.read_text(encoding="utf-8"))

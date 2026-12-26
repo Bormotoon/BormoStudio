@@ -376,21 +376,12 @@ class ReelRenderStage:
                 local_artifacts.append(frame)
                 source_size = list(program_size) if program_size is not None else None
                 framing = str(reel.get("framing", "source"))
-                zoom_amt = float(reel.get("faceless_zoom", 0.0) or 0.0)
-                if zoom_amt > 0.0 and framing == "fit" and layout == "video":
-                    from studio.stages.reel_layout import faceless_zoom_filter
-
-                    framing_report["faceless_zoom_filter"] = faceless_zoom_filter(
-                        int(reel.get("width", 1080)),
-                        int(reel.get("height", 1920)),
-                        duration,
-                        zoom=zoom_amt,
-                        fps=str(fps),
-                    )
                 area = ({**reel, "height": int(reel.get("height", 1920))
                          - title_band_height(reel)} if layout == "title" else reel)
                 if layout == "title" and framing == "source":
                     area["framing"] = "fit"
+                if layout == "screencast":
+                    area = {**area, "framing": "source"}
                 framing_report = render_edited_reel_single_pass(
                     program_media,
                     video,
@@ -418,21 +409,12 @@ class ReelRenderStage:
                 except (OSError, RuntimeError, ValueError):
                     source_size = None
                 framing = str(reel.get("framing", "source"))
-                zoom_amt = float(reel.get("faceless_zoom", 0.0) or 0.0)
-                if zoom_amt > 0.0 and framing == "fit" and layout == "video":
-                    from studio.stages.reel_layout import faceless_zoom_filter
-
-                    framing_report["faceless_zoom_filter"] = faceless_zoom_filter(
-                        int(reel.get("width", 1080)),
-                        int(reel.get("height", 1920)),
-                        duration,
-                        zoom=zoom_amt,
-                        fps=str(fps),
-                    )
                 area = ({**reel, "height": int(reel.get("height", 1920))
                          - title_band_height(reel)} if layout == "title" else reel)
                 if layout == "title" and framing == "source":
                     area["framing"] = "fit"
+                if layout == "screencast":
+                    area = {**area, "framing": "source"}
                 separate_audio = (
                     tl_piece.audio is not None
                     and (
@@ -464,25 +446,7 @@ class ReelRenderStage:
                 info = probe(video)
                 source_size = [info.width, info.height]
                 framing = str(reel.get("framing", "source"))
-                zoom_amt = float(reel.get("faceless_zoom", 0.0) or 0.0)
-                if zoom_amt > 0.0 and framing == "fit" and layout == "video":
-                    from studio.stages.reel_layout import faceless_zoom_filter
-
-                    framing_report["faceless_zoom_filter"] = faceless_zoom_filter(
-                        int(reel.get("width", 1080)),
-                        int(reel.get("height", 1920)),
-                        duration,
-                        zoom=zoom_amt,
-                        fps=str(fps),
-                    )
-                if layout == "screencast":
-                    from studio.stages.reel_layout import compose_screencast
-
-                    framed = folder / f"{stem}-framed.mp4"
-                    compose_screencast(video, framed, duration, reel)
-                    framed.replace(video)
-                    framing_report = {"tracking": "screencast"}
-                elif layout == "title" or framing != "source":
+                if layout == "title" or (layout != "screencast" and framing != "source"):
                     framed = folder / f"{stem}-framed.mp4"
                     area = ({**reel, "height": int(reel.get("height", 1920))
                              - title_band_height(reel)} if layout == "title" else reel)
@@ -499,6 +463,43 @@ class ReelRenderStage:
                         hdr_to_sdr=hdr_mode,
                     )
                     framed.replace(video)
+            if layout == "screencast":
+                from studio.stages.reel_layout import compose_screencast
+
+                framed = folder / f"{stem}-screencast.mp4"
+                compose_screencast(video, framed, duration, reel)
+                framed.replace(video)
+                framing_report = {**framing_report, "tracking": "screencast"}
+            elif (
+                layout == "video"
+                and framing == "fit"
+                and float(reel.get("faceless_zoom", 0.0) or 0.0) > 0.0
+            ):
+                from studio.stages.reel_layout import _encode as _layout_encode
+                from studio.stages.reel_layout import faceless_zoom_filter
+
+                zoom_amt = float(reel.get("faceless_zoom", 0.0) or 0.0)
+                z_filter = faceless_zoom_filter(
+                    int(reel.get("width", 1080)),
+                    int(reel.get("height", 1920)),
+                    duration,
+                    zoom=zoom_amt,
+                    fps=str(fps),
+                )
+                zoomed = folder / f"{stem}-zoom.mp4"
+                _layout_encode(
+                    [
+                        "ffmpeg", "-nostdin", "-v", "error", "-y",
+                        "-i", str(video),
+                        "-filter_complex", z_filter + "[v]",
+                        "-map", "[v]", "-map", "0:a:0?", "-c:a", "copy",
+                    ],
+                    zoomed,
+                    timeout=max(600, duration * 20),
+                    settings=reel,
+                )
+                zoomed.replace(video)
+                framing_report = {**framing_report, "faceless_zoom": zoom_amt}
             if layout != "audiogram":
                 face_rate = framing_report.get("face_rate")
                 minimum = float(settings.get("face_min_ratio", 0.3))

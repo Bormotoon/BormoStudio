@@ -216,6 +216,7 @@ class RoughcutStage:
                 manual_raw = raw_ov.get("manual_cuts")
                 if isinstance(manual_raw, list):
                     extra_cuts: list[Cut] = []
+                    keep_spans: list[tuple[float, float]] = []
                     for _idx, item in enumerate(manual_raw, 1):
                         if not isinstance(item, dict):
                             continue
@@ -231,13 +232,36 @@ class RoughcutStage:
                             continue
                         if me <= ms:
                             continue
+                        accepted = bool(item.get("accepted", True))
                         note = str(item.get("note") or "manual cut")
-                        extra_cuts.append(Cut(ms, me, "manual", 1.0, note, True))
+                        cut_obj = Cut(ms, me, "manual", 1.0, note, accepted)
+                        extra_cuts.append(cut_obj)
+                        if not accepted:
+                            keep_spans.append((ms, me))
+                        else:
+                            bool_decisions[cut_obj.id] = True
+                    updated_cuts = list(edit.cuts)
+                    if keep_spans:
+                        for i, existing in enumerate(updated_cuts):
+                            if any(
+                                existing.start < ke and existing.end > ks
+                                for ks, ke in keep_spans
+                            ):
+                                updated_cuts[i] = Cut(
+                                    existing.start,
+                                    existing.end,
+                                    existing.reason,
+                                    existing.confidence,
+                                    existing.note,
+                                    False,
+                                )
+                                bool_decisions[existing.id] = False
                     if extra_cuts:
+                        updated_cuts.extend(extra_cuts)
                         edit = EditList(
                             edit.mode,
                             edit.keep,
-                            (*edit.cuts, *extra_cuts),
+                            tuple(updated_cuts),
                             edit.markers,
                         )
                 edit = apply_cut_overrides(edit, transcript.duration, bool_decisions)

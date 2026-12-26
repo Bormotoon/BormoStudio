@@ -90,6 +90,59 @@ def assemble_dub_track(
     return output_wav
 
 
+def _synthesize_with_dub_module(
+    python_exe: Path,
+    text: str,
+    lang: str,
+    out_wav: Path,
+    *,
+    speaker_ref_wav: Path | None = None,
+    timeout_s: float = 120.0,
+) -> Path | None:
+    """Invoke the isolated ``dub`` module venv to synthesize ``text`` into ``out_wav``."""
+    if not text.strip():
+        return None
+    script = (
+        "import json, sys, subprocess\n"
+        "payload = json.loads(sys.stdin.read())\n"
+        "text, lang, out_wav = payload['text'], payload['lang'], payload['out_wav']\n"
+        "try:\n"
+        "    import piper  # type: ignore[import-not-found]\n"
+        "    model = payload.get('model') or f'{lang}.onnx'\n"
+        "    voice = piper.PiperVoice.load(model)\n"
+        "    import wave\n"
+        "    with wave.open(out_wav, 'wb') as wf:\n"
+        "        voice.synthesize(text, wf)\n"
+        "except Exception:\n"
+        "    res = subprocess.run(\n"
+        "        [sys.executable, '-m', 'piper', '--output_file', out_wav],\n"
+        "        input=text, text=True, capture_output=True, check=False,\n"
+        "    )\n"
+        "    if res.returncode:\n"
+        "        sys.exit(res.returncode)\n"
+    )
+    payload = {
+        "text": text,
+        "lang": lang,
+        "out_wav": str(out_wav),
+        "speaker_ref_wav": str(speaker_ref_wav) if speaker_ref_wav else None,
+    }
+    try:
+        res = subprocess.run(
+            [str(python_exe), "-c", script],
+            input=json.dumps(payload),
+            text=True,
+            capture_output=True,
+            timeout=timeout_s,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if res.returncode == 0 and out_wav.is_file():
+        return out_wav
+    return None
+
+
 class DubStage:
     id = "dub"
     title = "Dubbing"
@@ -181,7 +234,14 @@ class DubStage:
             from studio.modules.manager import ModuleManager
 
             mgr = ModuleManager()
-            if not mgr.installed("dub"):
+            if mgr.installed("dub"):
+                py_exe = mgr.interpreter("dub")
+
+                def _module_synth(text: str, target_lang: str, wav_path: Path) -> Path | None:
+                    return _synthesize_with_dub_module(py_exe, text, target_lang, wav_path)
+
+                synth = _module_synth
+            else:
                 warnings.append(
                     "optional module 'dub' is not installed; install it via Modules & LLM "
                     "to synthesize speech"

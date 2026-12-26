@@ -519,12 +519,16 @@ def build_split_filter(
     target_w: int = 1080,
     target_h: int = 1920,
     zoom: float = 0.9,
+    active_speaker_spans: list[tuple[float, float, int]] | None = None,
+    inactive_dim: float = -0.12,
 ) -> str:
     """Filtergraph stacking two speakers: left one on top, right one below.
 
     Each panel is ``target_w x target_h/2``; the source crop keeps that
     aspect, is ``zoom`` of the frame height, and puts the face a little above
-    the panel centre, where a viewer's eye expects it.
+    the panel centre, where a viewer's eye expects it. When
+    ``active_speaker_spans`` are supplied as ``(start_s, end_s, active_idx)``
+    (0=top, 1=bottom), the inactive panel is gently dimmed via ``eq``.
     """
 
     panel_h = target_h // 2
@@ -538,13 +542,24 @@ def build_split_filter(
     crop_h -= crop_h % 2
 
     parts: list[str] = []
-    for label, (cx, cy) in zip(("t", "u"), centers[:2], strict=True):
+    for panel_idx, (label, (cx, cy)) in enumerate(zip(("t", "u"), centers[:2], strict=True)):
         x = int(round(cx * src_w - crop_w / 2.0))
         y = int(round(cy * src_h - crop_h * 0.45))
         x = max(0, min(src_w - crop_w, x))
         y = max(0, min(src_h - crop_h, y))
+        dim_tail = ""
+        if active_speaker_spans:
+            inactive_exprs = [
+                f"between(t,{max(0.0, s):.3f},{max(0.0, e):.3f})"
+                for s, e, active_idx in active_speaker_spans
+                if e > s and active_idx != panel_idx
+            ]
+            if inactive_exprs:
+                cond = "+".join(inactive_exprs)
+                dim_tail = f",eq=brightness={inactive_dim:.2f}:enable='{cond}'"
         parts.append(
-            f"[{label}0]crop={crop_w}:{crop_h}:{x}:{y},scale={target_w}:{panel_h}[{label}]"
+            f"[{label}0]crop={crop_w}:{crop_h}:{x}:{y},"
+            f"scale={target_w}:{panel_h}{dim_tail}[{label}]"
         )
     return "split=2[t0][u0];" + ";".join(parts) + ";[t][u]vstack=inputs=2"
 

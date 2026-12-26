@@ -156,3 +156,15 @@ def whisper_entry(model: str) -> CatalogModel | None:
         (item for item in _MODELS if item.kind == "whisper" and item.whisper_name == model),
         None,
     )
+
+
+def recommend_gguf_for_hardware(vram_gb: float) -> CatalogModel | None:
+    """Return the best starter GGUF ``CatalogModel`` from ``CATALOG`` for ``vram_gb``."""
+    vram = max(0.0, float(vram_gb))
+    if vram >= 18.0:
+        return CATALOG.get("gguf-gemma-4-26b-a4b-it-q4")
+    if vram >= 10.0:
+        return CATALOG.get("gguf-gemma-4-12b-it-q4")
+    if vram >= 6.0:
+        return CATALOG.get("gguf-gemma-4-e4b-it-q8")
+    return CATALOG.get("gguf-gemma-4-e4b-it-q8")

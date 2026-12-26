@@ -804,9 +804,15 @@ class StudioController:
             "dub": (str(i18n.mod_dub_title), str(i18n.mod_dub_desc)),
         }
         try:
+            from studio.core.capabilities import inspect_compute
             from studio.modules.binaries import recommend_gguf_for_hardware
 
-            rec = recommend_gguf_for_hardware(12.0)
+            comp = inspect_compute()
+            gpus = comp.get("gpus") if isinstance(comp, dict) else []
+            vram_gb = 0.0
+            if isinstance(gpus, list) and gpus and isinstance(gpus[0], dict):
+                vram_gb = float(gpus[0].get("memory_total_mb", 0.0)) / 1024.0
+            rec = recommend_gguf_for_hardware(vram_gb)
             self.window.recommended_gguf_summary = (
                 f"{rec['tier']} · {rec['params']} ({rec['quant']}, ~{rec['approx_size_gb']} GB)"
             )
@@ -1222,6 +1228,24 @@ class StudioController:
 
     def _update_summary(self) -> None:
         is_en = self.prefs.get("lang") == "en"
+        if self.source is not None:
+            try:
+                from studio.core.recipes import detect_recipe
+
+                recipe = detect_recipe([self.source])
+                self.window.detected_recipe = recipe.title_en if is_en else recipe.title_ru
+            except Exception:
+                self.window.detected_recipe = ""
+        elif self.batch_queue:
+            try:
+                from studio.core.recipes import detect_recipe
+
+                recipe = detect_recipe([e.source_path for e in self.batch_queue])
+                self.window.detected_recipe = recipe.title_en if is_en else recipe.title_ru
+            except Exception:
+                self.window.detected_recipe = ""
+        else:
+            self.window.detected_recipe = ""
         if str(self.window.mode) == "clips":
             count = len(self.batch_queue)
             names = ", ".join(e.name for e in self.batch_queue[:4])
@@ -1875,13 +1899,32 @@ class StudioController:
         self.window.selected_profile = clean
 
     def _install_recommended_stack(self) -> None:
-        from studio.modules.binaries import recommend_gguf_for_hardware
+        from studio.core.capabilities import inspect_compute
+        from studio.modules.binaries import auto_setup_plan_and_install
 
-        rec = recommend_gguf_for_hardware(12.0)
+        comp = inspect_compute()
+        gpus = comp.get("gpus") if isinstance(comp, dict) else []
+        vram_gb = 0.0
+        if isinstance(gpus, list) and gpus and isinstance(gpus[0], dict):
+            vram_gb = float(gpus[0].get("memory_total_mb", 0.0)) / 1024.0
+        report = auto_setup_plan_and_install(auto=False, vram_gb=vram_gb)
+        rec = report["recommended_gguf"]
         self.window.llm_status_msg = (
-            f"Recommended: {rec['params']} {rec['quant']} (~{rec['approx_size_gb']} GB). "
-            "Use `bstudio setup --auto` for unattended download."
+            f"Recommended: {rec['params']} {rec['quant']} (~{rec['approx_size_gb']} GB, "
+            f"VRAM {vram_gb:.1f} GB)."
         )
+        # Kick off background installation of missing binaries when available in catalog/manifest.
+        def _bg() -> None:
+            try:
+                res = auto_setup_plan_and_install(auto=True, vram_gb=vram_gb)
+                states = ", ".join(
+                    f"{k}:{v}" for k, v in (res.get("binaries") or {}).items()
+                )
+                self._events.put(("log", f"Setup: {states or 'done'} · {rec['params']}"))
+            except Exception as exc:
+                self._events.put(("log", str(exc)))
+
+        threading.Thread(target=_bg, daemon=True).start()
 
     # ------------------------------------------------------------------
     # F16: Post-sync visual timeline, Semantic Search & Edit by Text
@@ -2022,6 +2065,12 @@ class StudioController:
         )
 
     def _load_review_cuts(self, studio_dir: Path) -> None:
+        proj_json = studio_dir / "project.json"
+        if proj_json.is_file():
+            try:
+                self._refresh_result_timeline_and_transcript(Project.load(proj_json))
+            except (OSError, ValueError):
+                pass
         edit_file = studio_dir / "stages" / "roughcut" / "edit.json"
         if not edit_file.is_file():
             self.window.cuts = slint.ListModel([])

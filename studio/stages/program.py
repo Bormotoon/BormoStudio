@@ -73,6 +73,17 @@ class ProgramStage:
                 branding_digests.append(
                     (key, describe_artifact(project.work_dir, resolved, project.work_dir))
                 )
+        cam_luts_cfg = conf.get("camera_luts")
+        if isinstance(cam_luts_cfg, dict):
+            for cam_id, lut_raw in sorted(cam_luts_cfg.items()):
+                resolved = resolve_optional_path(
+                    str(lut_raw or ""), project.work_dir, project.source_dir
+                )
+                if resolved is not None:
+                    branding_digests.append((
+                        f"camera_lut:{cam_id}",
+                        describe_artifact(project.work_dir, resolved, project.work_dir),
+                    ))
         return stable_fingerprint(
             "program-v9",
             edit,
@@ -815,6 +826,49 @@ def render_project_program(
         total_pieces = max(1, len(pieces))
         drop_audio = crossfade_ms > 0 and len(pieces) >= 2
         tasks: list[tuple[int, list[str]]] = []
+        prog_conf = settings_program if settings_program is not None else {}
+        cam_luts = prog_conf.get("camera_luts")
+        stab_cams = prog_conf.get("stabilize_cameras") or ()
+        path_to_id = {
+            (project.source_dir / a.path): a.id
+            for a in project.assets
+            if a.role is AssetRole.CAMERA
+        }
+        # Pre-generate CIELAB Reinhard .cube LUTs for secondary cameras when color_match is enabled.
+        auto_luts: dict[str, Path] = {}
+        if bool(prog_conf.get("color_match", False)):
+            cam_samples: dict[str, tuple[Path, float]] = {}
+            for p in pieces:
+                if p.video is not None and p.video.is_file():
+                    cid = path_to_id.get(p.video, "")
+                    if cid and cid not in cam_samples:
+                        cam_samples[cid] = (p.video, p.video_in_s + max(0.0, p.duration_s * 0.5))
+            if len(cam_samples) >= 2:
+                from studio.core.color_match import extract_rgb_frame, generate_reinhard_cube_lut
+
+                ref_cid, (ref_path, ref_t) = next(iter(cam_samples.items()))
+                lut_cache_dir = project.work_dir / "cache" / "luts"
+                lut_cache_dir.mkdir(parents=True, exist_ok=True)
+                try:
+                    ref_rgb = extract_rgb_frame(ref_path, ref_t)
+                except (OSError, RuntimeError, ValueError):
+                    ref_rgb = None
+                if ref_rgb is not None:
+                    for cid, (c_path, c_t) in cam_samples.items():
+                        if cid == ref_cid:
+                            continue
+                        lut_file: Path | None = lut_cache_dir / f"{cid}.cube"
+                        if lut_file is not None and not lut_file.is_file():
+                            try:
+                                src_rgb = extract_rgb_frame(c_path, c_t)
+                                generate_reinhard_cube_lut(
+                                    ref_rgb, src_rgb, lut_file, strength=0.85
+                                )
+                            except (OSError, RuntimeError, ValueError):
+                                continue
+                        if lut_file is not None and lut_file.is_file():
+                            auto_luts[cid] = lut_file
+
         for index, piece in enumerate(pieces):
             frames = frame_counts[index]
             if frames == 0:
@@ -822,22 +876,8 @@ def render_project_program(
             rendered_duration = float(Fraction(frames) / rate)
             duration = piece.duration_s / piece.rate
             video_seek, video_in = seek_input(piece.video_in_s if piece.video else 0.0)
-            command = ["ffmpeg", "-nostdin", "-v", "error", "-y", *choice.input_options, *(
-                [*video_seek, "-i", str(piece.video)] if piece.video is not None else
-                ["-f", "lavfi", "-i", f"color=c=black:s={width}x{height}:r={fps}"])]
-            tonemap = should_tonemap(piece.video, hdr_to_sdr) if piece.video is not None else None
-            tonemap_part = f",{tonemap}" if tonemap else ""
-            lut_part = ""
-            prog_conf = settings_program if settings_program is not None else {}
-            cam_luts = prog_conf.get("camera_luts")
-            path_to_id = {
-                (project.source_dir / a.path): a.id
-                for a in project.assets
-                if a.role is AssetRole.CAMERA
-            }
             asset_id = path_to_id.get(piece.video, "") if piece.video is not None else ""
             video_src = piece.video
-            stab_cams = prog_conf.get("stabilize_cameras") or ()
             if (
                 video_src is not None
                 and isinstance(stab_cams, (list, tuple))
@@ -850,22 +890,26 @@ def render_project_program(
                     video_src, stab_out, project.work_dir / "cache" / "vidstab"
                 )
                 video_src = stab_res
+            command = ["ffmpeg", "-nostdin", "-v", "error", "-y", *choice.input_options, *(
+                [*video_seek, "-i", str(video_src)] if video_src is not None else
+                ["-f", "lavfi", "-i", f"color=c=black:s={width}x{height}:r={fps}"])]
+            tonemap = should_tonemap(video_src, hdr_to_sdr) if video_src is not None else None
+            tonemap_part = f",{tonemap}" if tonemap else ""
+            lut_part = ""
             if video_src is not None and isinstance(cam_luts, dict):
                 lut_raw = str(cam_luts.get(asset_id, "") or "").strip()
                 if lut_raw:
                     lut_file = resolve_optional_path(lut_raw, project.work_dir, project.source_dir)
                     if lut_file is not None:
-                        esc_lut = escape_ffmpeg_filter_path(lut_file)
+                        safe_lut = directory / f"lut_{index}.cube"
+                        safe_lut.write_bytes(lut_file.read_bytes())
+                        esc_lut = escape_ffmpeg_filter_path(safe_lut)
                         lut_part = f",lut3d=file='{esc_lut}':interp=tetrahedral"
-            if (
-                not lut_part
-                and video_src is not None
-                and bool(prog_conf.get("color_match", False))
-            ):
-                auto_lut = project.work_dir / "cache" / "luts" / f"{asset_id}.cube"
-                if auto_lut.is_file():
-                    esc_lut = escape_ffmpeg_filter_path(auto_lut)
-                    lut_part = f",lut3d=file='{esc_lut}':interp=tetrahedral"
+            if not lut_part and video_src is not None and asset_id in auto_luts:
+                safe_lut = directory / f"auto_lut_{index}.cube"
+                safe_lut.write_bytes(auto_luts[asset_id].read_bytes())
+                esc_lut = escape_ffmpeg_filter_path(safe_lut)
+                lut_part = f",lut3d=file='{esc_lut}':interp=tetrahedral"
             punch_filter = punch_in_crop_filter(punch_scales[index], width, height)
             punch_part = f",{punch_filter}" if punch_filter else ""
             vaapi_tail = f",{choice.vf_suffix}" if choice.vf_suffix else ""

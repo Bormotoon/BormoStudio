@@ -961,6 +961,7 @@ def build_parser() -> argparse.ArgumentParser:
         "setup", help="inspect hardware and recommend local models/binaries"
     )
     setup.add_argument("--auto", action="store_true")
+    setup.add_argument("--manifest", type=Path, default=None)
     setup.add_argument("--json", action="store_true")
     watch = commands.add_parser("watch", help="watch an inbox folder and run auto on new items")
     watch.add_argument("inbox_dir", type=Path)
@@ -1218,6 +1219,7 @@ def _main(argv: Sequence[str] | None = None) -> int:
         from studio.cli.notify import NotifyOptions
         from studio.cli.notify import send as notify_send
         from studio.cli.watch import watch_folder
+        from studio.core.host_memory import held_host_memory
         from studio.core.profiles import apply_profile_to_settings
         from studio.core.settings_store import save_settings
 
@@ -1247,13 +1249,16 @@ def _main(argv: Sequence[str] | None = None) -> int:
                 )
             return rc
 
-        results = watch_folder(
-            args.inbox_dir.resolve(),
-            _process_item,
-            settle_s=max(0.0, float(args.settle_s)),
-            poll_s=max(0.2, float(args.poll_s)),
-            once=bool(args.once),
-        )
+        from studio.core.capabilities import inspect_compute
+
+        with held_host_memory(inspect_compute()):
+            results = watch_folder(
+                args.inbox_dir.resolve(),
+                _process_item,
+                settle_s=max(0.0, float(args.settle_s)),
+                poll_s=max(0.2, float(args.poll_s)),
+                once=bool(args.once),
+            )
         if args.report is not None:
             args.report.parent.mkdir(parents=True, exist_ok=True)
             args.report.write_text(
@@ -1262,28 +1267,19 @@ def _main(argv: Sequence[str] | None = None) -> int:
         return 0
     if args.command == "setup":
         from studio.core.capabilities import inspect_compute
-        from studio.llm.discovery import find_llama_server_binary
-        from studio.modules.binaries import (
-            current_platform_key,
-            managed_bin_dir,
-            recommend_gguf_for_hardware,
-        )
+        from studio.modules.binaries import auto_setup_plan_and_install
 
         compute = inspect_compute()
         gpus = compute.get("gpus") if isinstance(compute, dict) else []
         vram_gb = 0.0
-        if isinstance(gpus, list) and gpus:
-            first_gpu = gpus[0]
-            if isinstance(first_gpu, dict):
-                vram_gb = float(first_gpu.get("memory_total_mb", 0.0)) / 1024.0
-        report = {
-            "platform": current_platform_key(),
-            "managed_bin_dir": str(managed_bin_dir()),
-            "llama_server": find_llama_server_binary(),
-            "ffmpeg": shutil.which("ffmpeg"),
-            "vram_gb": round(vram_gb, 2),
-            "recommended_gguf": recommend_gguf_for_hardware(vram_gb),
-        }
+        if isinstance(gpus, list) and gpus and isinstance(gpus[0], dict):
+            vram_gb = float(gpus[0].get("memory_total_mb", 0.0)) / 1024.0
+        report = auto_setup_plan_and_install(
+            auto=bool(args.auto),
+            manifest_path=args.manifest,
+            vram_gb=vram_gb,
+        )
+        report["vram_gb"] = round(vram_gb, 2)
         print(json.dumps(report, ensure_ascii=False, indent=2))
         return 0
     if args.command == "auto":

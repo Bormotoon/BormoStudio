@@ -708,6 +708,19 @@ export component StudioWindow inherits Window {
                                 spacing: 14px * Theme.scale;
 
                                 ModeCard {
+                                    icon: "⚡";
+                                    badge: I18n.all-badge;
+                                    accent: "green";
+                                    title: I18n.all-title;
+                                    subtitle: I18n.all-sub;
+                                    bullet-1: I18n.all-b1;
+                                    bullet-2: I18n.all-b2;
+                                    bullet-3: I18n.all-b3;
+                                    selected: root.mode == "all";
+                                    clicked => { root.mode = "all"; }
+                                    double-clicked => { root.mode = "all"; root.wizard-step = 1; }
+                                }
+                                ModeCard {
                                     icon: "🎬";
                                     badge: I18n.clips-badge;
                                     accent: "purple";
@@ -1279,10 +1292,69 @@ export component StudioWindow inherits Window {
                             spacing: 14px * Theme.scale;
 
                             Text {
-                                text: root.mode == "clips" ? I18n.params-clips-title : I18n.params-mc-title;
+                                text: root.mode == "all" ? I18n.all-title
+                                    : root.mode == "clips" ? I18n.params-clips-title
+                                    : I18n.params-mc-title;
                                 font-size: Theme.font-hero;
                                 font-weight: 700;
                                 color: Theme.text-primary;
+                            }
+
+                            // R06: Show Profiles panel (load/apply/save)
+                            BentoCard {
+                                VerticalLayout {
+                                    padding: Theme.space-lg;
+                                    spacing: 10px * Theme.scale;
+                                    Text { text: I18n.profiles-title; font-size: Theme.font-section; font-weight: 700; color: Theme.text-primary; }
+                                    if root.show-profiles.length > 0: HorizontalLayout {
+                                        spacing: 8px * Theme.scale;
+                                        for slug in root.show-profiles: OptionChip {
+                                            text: slug;
+                                            selected: root.selected-profile == slug;
+                                            clicked => { root.apply-show-profile(slug); }
+                                        }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 8px * Theme.scale;
+                                        profile-input := LineEdit {
+                                            horizontal-stretch: 1;
+                                            placeholder-text: I18n.profiles-placeholder;
+                                        }
+                                        StudioButton {
+                                            text: I18n.profiles-save;
+                                            variant: "default";
+                                            clicked => { root.save-show-profile(profile-input.text); }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // R06: Unified "all" mode parameters (detected recipe + 4 output switches + caption preset)
+                            if root.mode == "all": BentoCard {
+                                VerticalLayout {
+                                    padding: Theme.space-lg;
+                                    spacing: 12px * Theme.scale;
+                                    if root.detected-recipe != "": HorizontalLayout {
+                                        spacing: 8px * Theme.scale;
+                                        PillBadge { text: root.detected-recipe; variant: "green"; }
+                                    }
+                                    StudioSwitch { label: I18n.out-episode-label; checked <=> root.out-episode; }
+                                    StudioSwitch { label: I18n.out-nle-label; checked <=> root.out-nle; }
+                                    StudioSwitch { label: I18n.out-reels-label; checked <=> root.out-reels; }
+                                    StudioSwitch { label: I18n.out-publish-label; checked <=> root.out-publish; }
+                                    if root.out-reels && root.reels-burn-subs: VerticalLayout {
+                                        spacing: 8px * Theme.scale;
+                                        HorizontalLayout {
+                                            spacing: 8px * Theme.scale;
+                                            for p in root.caption-presets: OptionChip {
+                                                text: p;
+                                                selected: root.reels-caption-preset == p;
+                                                clicked => { root.reels-caption-preset = p; }
+                                            }
+                                        }
+                                        StudioSwitch { label: I18n.sw-use-custom-ass; checked <=> root.reels-use-custom-ass; }
+                                    }
+                                }
                             }
 
                             if root.mode == "clips": VerticalLayout {
