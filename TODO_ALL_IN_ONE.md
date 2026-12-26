@@ -220,7 +220,8 @@
       - Экспортировать дорожку субтитров в OTIO / `<title>`-клипы в FCPXML при `export.subtitles: bool = False`.
   - **Критерий приёмки и тесты:** синтетический LTC WAV-сигнал (генератор biphase-mark в тесте) → декодер восстанавливает точный `HH:MM:SS:FF` до кадра; SMPTE-теги в `locate` дают мгновенное точное совмещение; экспорт FCPXML/XMEML/OTIO проверяется XML/JSON-парсером на наличие `<chapter-marker>`, range-маркеров рилсов и отдельных рилс-секвенций с валидными `ref`.
 
-- [ ] **T15. Динамические раскладки Reels (Скринкаст 65/35, активный Split-Screen, Ken Burns, 1:1/4:5/16:9) + Submagic-акценты**
+- [x] **T15. Динамические раскладки Reels (Скринкаст 65/35, активный Split-Screen, Ken Burns, 1:1/4:5/16:9) + Submagic-акценты**
+  - Evidence: `studio/stages/reel_layout.py`, `studio/core/settings.py`, `studio/core/settings_schema.py`, `tests/stages/test_reel_dynamic_layouts.py`. `pytest -q` -> 5/5 passed (real ffmpeg 65/35 screencast at 9:16/1:1/4:5, Ken Burns `zoompan`, procedural `whoosh`/`pop` SFX mix, RU/EN emoji accents, `test_later_defaults.py`); `ruff` clean; `mypy` clean (3 files); 0 forbidden markers. Audit fixed: `np.sin(np.pi * 1.0) ** 1.5` float32 NaN warning in `synthesize_hook_sfx` (`np.maximum(0.0, ...)`).
   - **Файлы:** `studio/vision/face_track.py`, `studio/stages/reel_layout.py`, `studio/stages/reel_render.py`, `studio/core/caption_styles.py`, `studio/core/settings.py`, `studio/core/settings_schema.py`, `tests/stages/test_reel_dynamic_layouts.py`.
   - **Реализация:**
     - **Скринкаст / Презентация (`reels.layout = "screencast"`)**: верхние 65% кадра 9:16 — вписанный экран/слайд (или верхняя часть 16:9), нижние 35% — крупный план говорящего по координатам YuNet (или правый/левый угол вебкамеры по выбору `reels.webcam_corner: "auto" | "bottom_right" | "bottom_left" | "top_right" | "top_left"`).

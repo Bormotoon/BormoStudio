@@ -420,6 +420,7 @@ class ReelsSettings:
     nvenc_cq: int = 21
     nvenc_preset: str = "p5"
     framing: str = "source"
+    aspect: str = "custom"
     width: int = 1080
     height: int = 1920
     crop_x: float = 0.5
@@ -436,6 +437,7 @@ class ReelsSettings:
     # With tracking, shots without a face (screenshots, slides, wide inserts):
     # "fit" shows them whole over a blurred fill, "crop" cuts the centre out.
     faceless_shots: str = "fit"
+    faceless_zoom: float = 0.06
     # With tracking, a reel showing a face in less than this share of its
     # samples is rejected (0 keeps every reel).
     face_min_ratio: float = 0.3
@@ -449,6 +451,7 @@ class ReelsSettings:
     # "video" keeps the picture; "title" adds a top band with the hook/title;
     # "audiogram" draws a waveform under the title (works without cameras).
     layout: str = "video"
+    webcam_corner: str = "auto"
     title_field: str = "hook"
     title_band: float = 0.22
     title_seconds: float = 0.0
@@ -475,6 +478,8 @@ class ReelsSettings:
     caption_fade_min_gap_s: float = 0.3
     caption_censor: list[str] = field(default_factory=list)
     caption_censor_style: str = "middle"
+    caption_emojis: bool = False
+    hook_sfx: str = "off"
     censor_audio: str = "off"
     music_path: str = ""
     watermark_path: str = ""
@@ -637,6 +642,11 @@ LATER_DEFAULTS: dict[str, Any] = {
     "sync.pause_duck_fade_ms": 80,
     "sync.pause_duck_min_pause_s": 0.6,
     "reels.faceless_shots": "fit",
+    "reels.faceless_zoom": 0.06,
+    "reels.aspect": "custom",
+    "reels.webcam_corner": "auto",
+    "reels.caption_emojis": False,
+    "reels.hook_sfx": "off",
     "reels.caption_ass_style": "",
     "program.hdr_to_sdr": "auto",
     "program.audio_master": "off",
@@ -744,15 +754,18 @@ CHOICES: dict[str, tuple[str, ...]] = {
     "reels.prompt_language": ("auto", "ru", "en"),
     "publish.prompt_language": ("auto", "ru", "en"),
     "reels.framing": ("source", "crop", "fit"),
+    "reels.aspect": ("9:16", "1:1", "4:5", "16:9", "custom"),
     "reels.encoder": ("auto", "nvenc", "videotoolbox", "qsv", "amf", "vaapi", "libx264", "cpu"),
     "reels.censor_audio": ("off", "beep", "mute"),
+    "reels.hook_sfx": ("off", "whoosh", "pop"),
+    "reels.webcam_corner": ("auto", "bottom_right", "bottom_left", "top_right", "top_left"),
     "reels.watermark_position": ("top_right", "top_left", "bottom_right", "bottom_left"),
     "reels.caption_vertical_align": ("style", "top", "center", "bottom"),
     "reels.two_speaker_layout": ("speaker", "split"),
     "reels.speaker_switch": ("cut", "pan"),
     "reels.faceless_shots": ("fit", "crop"),
     "reels.tracking_device": ("auto", "cpu", "cuda", "mps"),
-    "reels.layout": ("video", "title", "audiogram"),
+    "reels.layout": ("video", "title", "audiogram", "screencast"),
     "reels.title_field": ("hook", "title"),
     "llm.flash_attn": ("auto", "on", "off"),
     "fetch.download": ("video", "audio"),
@@ -1042,6 +1055,10 @@ def validate_settings(settings: Settings) -> None:
     if any(not re.fullmatch(r"#[0-9a-fA-F]{6}", colour)
            for colour in settings.reels.caption_speaker_colors):
         raise SettingsError("reels.caption_speaker_colors must be #RRGGBB colours")
+    if not math.isfinite(settings.reels.faceless_zoom) or not (
+        0.0 <= settings.reels.faceless_zoom <= 0.3
+    ):
+        raise SettingsError("reels.faceless_zoom must be between 0.0 and 0.3")
     if not 0 <= settings.reels.face_min_ratio <= 1:
         raise SettingsError("reels.face_min_ratio must be between 0 and 1")
     if settings.reels.face_min_size < 1:
