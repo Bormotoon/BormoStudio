@@ -15,6 +15,7 @@ import re
 from dataclasses import dataclass, field
 from functools import lru_cache
 from importlib.resources import files
+from pathlib import Path
 from typing import Any
 
 from studio.core.ass_utils import ass_color as _ass_color
@@ -132,6 +133,251 @@ class CaptionOptions:
             vertical_offset=float(reels.get("caption_vertical_offset", 0.0)),
             look={**data["lookDefaults"], **preset.get("look", {})},
         )
+
+    @classmethod
+    def from_ass_file(
+        cls,
+        path: Path,
+        reels: dict[str, Any],
+        *,
+        play_res: tuple[int, int] = PLAY_RES,
+    ) -> CaptionOptions:
+        """Build caption options with styles imported from a user-exported ``.ass`` file."""
+        base = cls.from_settings(reels)
+        parsed_look, _source_res = parse_ass_style(path)
+        merged_look = {**base.look, **parsed_look}
+        # Respect explicit font size override only if the caller changed it from default;
+        # otherwise keep the ASS file's Fontsize verbatim.
+        font_size = int(reels.get("caption_font_size", REFERENCE_FONT_SIZE))
+        return cls(
+            preset="custom_ass",
+            highlight=base.highlight,
+            text_case=base.text_case,
+            punctuation=base.punctuation,
+            max_words=base.max_words,
+            max_chars=base.max_chars,
+            max_lines=base.max_lines,
+            width_ratio=base.width_ratio,
+            font_size=font_size,
+            highlight_color=base.highlight_color,
+            pause_split_s=base.pause_split_s,
+            max_duration_s=base.max_duration_s,
+            min_duration_s=base.min_duration_s,
+            min_gap_s=base.min_gap_s,
+            fade_in_s=base.fade_in_s,
+            fade_out_s=base.fade_out_s,
+            fade_min_gap_s=base.fade_min_gap_s,
+            blur=base.blur,
+            censor=base.censor,
+            censor_style=base.censor_style,
+            split_on_speaker=base.split_on_speaker,
+            speaker_colors=base.speaker_colors,
+            vertical_align=base.vertical_align,
+            vertical_offset=base.vertical_offset,
+            look=merged_look,
+            play_res=play_res,
+        )
+
+
+def resolve_caption_ass_style(
+    raw: str, work_dir: Path, source_dir: Path | None = None
+) -> Path | None:
+    """Resolve ``reels.caption_ass_style`` against ``work_dir`` or ``source_dir``."""
+    text = raw.strip()
+    if not text:
+        return None
+    candidate = Path(text).expanduser()
+    if candidate.is_absolute():
+        return candidate if candidate.is_file() else None
+    for base in (work_dir, source_dir):
+        if base is None:
+            continue
+        joined = base / candidate
+        if joined.is_file():
+            return joined
+    return None
+
+
+def _parse_ass_color(raw: str) -> tuple[str, float]:
+    """Parse an ASS ``&HAABBGGRR`` (or ``&HBBGGRR``) colour into ``(#RRGGBB, opacity)``."""
+    cleaned = raw.strip().lstrip("&").rstrip("&")
+    if cleaned.lower().startswith("h"):
+        cleaned = cleaned[1:]
+    if not re.fullmatch(r"[0-9a-fA-F]{6,8}", cleaned):
+        return "#FFFFFF", 1.0
+    if len(cleaned) == 8:
+        aa = int(cleaned[0:2], 16)
+        bb, gg, rr = cleaned[2:4], cleaned[4:6], cleaned[6:8]
+        opacity = max(0.0, min(1.0, round(1.0 - aa / 255.0, 4)))
+    else:
+        bb, gg, rr = cleaned[0:2], cleaned[2:4], cleaned[4:6]
+        opacity = 1.0
+    return f"#{rr.upper()}{gg.upper()}{bb.upper()}", opacity
+
+
+def _font_family_from_ttf(path: Path) -> str | None:
+    """Read a font's family name via fontTools when available."""
+    try:
+        from fontTools.ttLib import TTFont  # type: ignore[import-not-found]
+
+        font = TTFont(str(path), lazy=True)
+        name_table = font["name"]
+        for name_id in (16, 1):
+            rec = name_table.getDebugName(name_id)
+            if rec:
+                return str(rec).strip()
+    except Exception:
+        return None
+    return None
+
+
+def _match_packaged_font(font_name: str) -> tuple[str, str] | None:
+    """Match an ASS Fontname (stem or family) to a packaged font path and family."""
+    target = re.sub(r"[\s_-]+", "", font_name.strip().lower())
+    if not target:
+        return None
+    for rel_path, (family, _ratio) in FONTS.items():
+        stem = Path(rel_path).stem
+        if re.sub(r"[\s_-]+", "", stem.lower()) == target:
+            return rel_path, family
+        if re.sub(r"[\s_-]+", "", family.lower()) == target:
+            return rel_path, family
+        # Check fontTools metadata on packaged TTF if present.
+        try:
+            res_rel = rel_path.removeprefix("assets/")
+            ttf = files("studio.resources").joinpath(*res_rel.split("/"))
+            if ttf.is_file():
+                meta = _font_family_from_ttf(Path(str(ttf)))
+                if meta and re.sub(r"[\s_-]+", "", meta.lower()) == target:
+                    return rel_path, family
+        except Exception:
+            continue
+    return None
+
+
+def _ass_bool(raw: str) -> bool:
+    try:
+        return int(raw.strip()) != 0
+    except ValueError:
+        return False
+
+
+def _ass_float(raw: str, default: float = 0.0) -> float:
+    try:
+        return float(raw.strip())
+    except ValueError:
+        return default
+
+
+def parse_ass_style(path: Path) -> tuple[dict[str, Any], tuple[int, int]]:
+    """Parse ``[Script Info]`` and ``[V4+ Styles]`` from a custom ``.ass`` file.
+
+    Returns ``(look, source_play_res)`` where numeric sizes/margins in ``look``
+    are normalized to the canonical ``PLAY_RES = (1080, 1920)`` reference height
+    so ``CaptionOptions.scale`` renders consistently on both 9:16 and 16:9.
+    """
+    text = path.read_text(encoding="utf-8-sig")
+    section = ""
+    play_x, play_y = PLAY_RES
+    fmt_fields: list[str] = []
+    styles: dict[str, dict[str, str]] = {}
+
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith(";"):
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            section = line[1:-1].strip().lower()
+            continue
+        if section == "script info":
+            if ":" in line:
+                key, value = line.split(":", 1)
+                k = key.strip().lower()
+                if k == "playresx":
+                    play_x = max(1, int(round(_ass_float(value, PLAY_RES[0]))))
+                elif k == "playresy":
+                    play_y = max(1, int(round(_ass_float(value, PLAY_RES[1]))))
+        elif section == "v4+ styles":
+            if line.lower().startswith("format:"):
+                fmt_fields = [f.strip().lower() for f in line.split(":", 1)[1].split(",")]
+            elif line.lower().startswith("style:") and fmt_fields:
+                values = [v.strip() for v in line.split(":", 1)[1].split(",", len(fmt_fields) - 1)]
+                if len(values) != len(fmt_fields):
+                    continue
+                row = dict(zip(fmt_fields, values, strict=True))
+                name = row.get("name", "").strip()
+                if name:
+                    styles[name.lower()] = row
+
+    if "default" not in styles:
+        raise ValueError(f"{path}: [V4+ Styles] has no 'Default' style")
+
+    default = styles["default"]
+    norm = PLAY_RES[1] / play_y
+    font_name = default.get("fontname", "Oswald Bold").strip()
+    matched = _match_packaged_font(font_name)
+    primary_color, primary_op = _parse_ass_color(default.get("primarycolour", "&H00FFFFFF"))
+    secondary_color, secondary_op = _parse_ass_color(default.get("secondarycolour", "&H00FFFFFF"))
+    outline_color, outline_op = _parse_ass_color(default.get("outlinecolour", "&H00000000"))
+    back_color, back_op = _parse_ass_color(default.get("backcolour", "&H80000000"))
+    base_scale_x = _ass_float(default.get("scalex", "100"), 100.0)
+    base_scale_y = _ass_float(default.get("scaley", "100"), 100.0)
+
+    look: dict[str, Any] = {
+        "fontPath": matched[0] if matched else "assets/fonts/OswaldBold.ttf",
+        "customFontName": "" if matched else font_name,
+        "fontSizePx": round(_ass_float(default.get("fontsize", str(REFERENCE_FONT_SIZE)),
+                                       REFERENCE_FONT_SIZE) * norm),
+        "primaryColor": primary_color,
+        "primaryOp": primary_op,
+        "secondaryColor": secondary_color,
+        "secondaryOp": secondary_op,
+        "outlineColor": outline_color,
+        "outlineOp": outline_op,
+        "backColor": back_color,
+        "backOp": back_op,
+        "bold": _ass_bool(default.get("bold", "0")),
+        "italic": _ass_bool(default.get("italic", "0")),
+        "underline": _ass_bool(default.get("underline", "0")),
+        "strikeout": _ass_bool(default.get("strikeout", "0")),
+        "scaleX": base_scale_x,
+        "scaleY": base_scale_y,
+        "spacingPx": _ass_float(default.get("spacing", "0")) * norm,
+        "angle": _ass_float(default.get("angle", "0")),
+        "borderStyle": int(_ass_float(default.get("borderstyle", "1"), 1)),
+        "outline": _ass_float(default.get("outline", "0")) * norm,
+        "shadow": _ass_float(default.get("shadow", "0")) * norm,
+        "alignment": int(_ass_float(default.get("alignment", "2"), 2)),
+        "marginL": round(_ass_float(default.get("marginl", "140"), 140) * norm),
+        "marginR": round(_ass_float(default.get("marginr", "140"), 140) * norm),
+        "marginV": round(_ass_float(default.get("marginv", "470"), 470) * norm),
+        "hlEnabled": False,
+    }
+
+    if "highlight" in styles:
+        hl = styles["highlight"]
+        hl_color, hl_op = _parse_ass_color(hl.get("primarycolour", "&H000AD6FF"))
+        hl_outline_color, hl_outline_op = _parse_ass_color(hl.get("outlinecolour", "&H00000000"))
+        hl_back_color, hl_back_op = _parse_ass_color(hl.get("backcolour", "&H80000000"))
+        hl_scale_x = _ass_float(hl.get("scalex", str(base_scale_x)), base_scale_x)
+        hl_scale_y = _ass_float(hl.get("scaley", str(base_scale_y)), base_scale_y)
+        look.update({
+            "hlEnabled": True,
+            "hlColor": hl_color,
+            "hlOp": hl_op,
+            "hlOutlineColor": hl_outline_color,
+            "hlOutlineOp": hl_outline_op,
+            "hlBackColor": hl_back_color,
+            "hlBackOp": hl_back_op,
+            "hlBorderStyle": int(_ass_float(hl.get("borderstyle", "1"), 1)),
+            "hlOutline": _ass_float(hl.get("outline", "0")) * norm,
+            "hlShadow": _ass_float(hl.get("shadow", "0")) * norm,
+            "hlScaleX": hl_scale_x,
+            "hlScaleY": hl_scale_y,
+            "hlScale": hl_scale_x,
+        })
+
+    return look, (play_x, play_y)
 
 
 @dataclass(frozen=True, slots=True)
@@ -453,34 +699,44 @@ def style_lines(options: CaptionOptions) -> list[str]:
     look = options.look
     scale = options.scale
     margin = options.play_res[1] / PLAY_RES[1]
-    family = FONTS.get(str(look.get("fontPath")), ("Oswald Bold", 0))[0]
+    custom_font = str(look.get("customFontName") or "").strip()
+    family = custom_font or FONTS.get(str(look.get("fontPath")), ("Oswald Bold", 0))[0]
+    underline = -1 if look.get("underline") else 0
+    strikeout = -1 if look.get("strikeout") else 0
+    angle = float(look.get("angle", 0))
 
     def style(name: str, primary: str, outline: float, outline_color: str, back: str,
-              shadow: float, border: int, size_percent: float) -> str:
+              shadow: float, border: int, scale_x: float, scale_y: float) -> str:
         return (
             f"Style: {name},{family},{round(look['fontSizePx'] * scale)},{primary},"
             f"{_ass_color(look['secondaryColor'], look.get('secondaryOp', 1.0))},"
             f"{outline_color},{back},{-1 if look.get('bold') else 0},"
-            f"{-1 if look.get('italic') else 0},0,0,{size_percent:g},{size_percent:g},"
-            f"{look.get('spacingPx', 0)},0,{border},{outline * scale:g},{shadow * scale:g},"
-            f"{look.get('alignment', 2)},{round(look.get('marginL', 140) * margin)},"
+            f"{-1 if look.get('italic') else 0},{underline},{strikeout},"
+            f"{scale_x:g},{scale_y:g},"
+            f"{look.get('spacingPx', 0) * margin:g},{angle:g},{border},{outline * scale:g},"
+            f"{shadow * scale:g},{look.get('alignment', 2)},"
+            f"{round(look.get('marginL', 140) * margin)},"
             f"{round(look.get('marginR', 140) * margin)},"
             f"{round(look.get('marginV', 470) * margin)},1"
         )
 
+    base_sx = float(look.get("scaleX", 100))
+    base_sy = float(look.get("scaleY", base_sx))
     lines = [style(
         "Default", _ass_color(look["primaryColor"], look.get("primaryOp", 1.0)),
         look.get("outline", 0), _ass_color(look["outlineColor"], look.get("outlineOp", 1.0)),
         _ass_color(look["backColor"], look.get("backOp", 0.5)), look.get("shadow", 0),
-        int(look.get("borderStyle", 1)), look.get("scaleX", 100),
+        int(look.get("borderStyle", 1)), base_sx, base_sy,
     )]
     if look.get("hlEnabled"):
+        hl_sx = float(look.get("hlScaleX", look.get("hlScale", 100)))
+        hl_sy = float(look.get("hlScaleY", look.get("hlScale", 100)))
         lines.append(style(
             "Highlight", _ass_color(look["hlColor"], look.get("hlOp", 1.0)),
             look.get("hlOutline", 0),
             _ass_color(look["hlOutlineColor"], look.get("hlOutlineOp", 1.0)),
             _ass_color(look["hlBackColor"], look.get("hlBackOp", 0.5)), look.get("hlShadow", 0),
-            int(look.get("hlBorderStyle", 1)), look.get("hlScale", 100),
+            int(look.get("hlBorderStyle", 1)), hl_sx, hl_sy,
         ))
     return lines
 

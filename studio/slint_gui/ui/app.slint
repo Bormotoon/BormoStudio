@@ -158,6 +158,9 @@ export component StudioWindow inherits Window {
     in-out property <bool> reels-faceless-fit: true;
     in-out property <bool> reels-loudnorm: true;
     in-out property <bool> reels-burn-subs: true;
+    in-out property <string> reels-caption-preset: "";
+    in-out property <[string]> caption-presets: [];
+    in-out property <bool> reels-use-custom-ass: false;
     in-out property <bool> reels-proofread: false;
     in-out property <bool> reels-article: false;
 
@@ -1272,6 +1275,28 @@ export component StudioWindow inherits Window {
                                         StudioSwitch { label: I18n.sw-faceless; checked <=> root.reels-faceless-fit; }
                                         StudioSwitch { label: I18n.sw-loudnorm; checked <=> root.reels-loudnorm; }
                                         StudioSwitch { label: I18n.sw-burn-subs; checked <=> root.reels-burn-subs; }
+                                        if root.reels-burn-subs: VerticalLayout {
+                                            spacing: 6px * Theme.scale;
+                                            Text { text: I18n.lbl-caption-preset; font-size: Theme.font-body; color: Theme.text-secondary; }
+                                            ScrollView {
+                                                height: 36px * Theme.scale;
+                                                horizontal-stretch: 1;
+                                                HorizontalLayout {
+                                                    spacing: 6px * Theme.scale;
+                                                    OptionChip {
+                                                        text: I18n.preset-default;
+                                                        selected: root.reels-caption-preset == "" && !root.reels-use-custom-ass;
+                                                        clicked => { root.reels-caption-preset = ""; root.reels-use-custom-ass = false; }
+                                                    }
+                                                    for preset in root.caption-presets: OptionChip {
+                                                        text: preset;
+                                                        selected: root.reels-caption-preset == preset && !root.reels-use-custom-ass;
+                                                        clicked => { root.reels-caption-preset = preset; root.reels-use-custom-ass = false; }
+                                                    }
+                                                }
+                                            }
+                                            StudioSwitch { label: I18n.sw-use-custom-ass; checked <=> root.reels-use-custom-ass; }
+                                        }
                                         StudioSwitch { label: I18n.sw-proofread; checked <=> root.reels-proofread; }
                                         StudioSwitch { label: I18n.sw-article; checked <=> root.reels-article; }
                                     }

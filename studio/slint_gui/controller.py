@@ -20,6 +20,7 @@ from typing import Any
 import slint
 import yaml
 
+from studio.core import caption_styles
 from studio.core.ffmpeg_select import choose_ffmpeg
 from studio.core.launch import python_command
 from studio.core.proc import (
@@ -362,6 +363,8 @@ class StudioController:
 
         # Initial lightweight discovery in background so startup stays instant
         atexit.register(self.cleanup)
+        self._custom_ass_style_value: str = ""
+        self.window.caption_presets = slint.ListModel(caption_styles.preset_names())
         self._refresh_enhance_availability()
         self._refresh_llm_summary_label()
         self._update_summary()
@@ -897,6 +900,10 @@ class StudioController:
         self.window.reels_faceless_fit = s.reels.faceless_shots == "fit"
         self.window.reels_loudnorm = float(s.reels.loudness_lufs) < 0
         self.window.reels_burn_subs = bool(s.reels.burn_subtitles)
+        self.window.caption_presets = slint.ListModel(caption_styles.preset_names())
+        self.window.reels_caption_preset = str(s.reels.caption_preset or "")
+        self._custom_ass_style_value = str(s.reels.caption_ass_style or "").strip()
+        self.window.reels_use_custom_ass = bool(self._custom_ass_style_value)
         self.window.reels_proofread = bool(s.text.proofread)
         self.window.reels_article = bool(s.text.article)
 
@@ -1095,6 +1102,12 @@ class StudioController:
                     "loudness_lufs": -14.0 if bool(self.window.reels_loudnorm) else 0.0,
                     "covers": bool(self.window.reels_loudnorm),
                     "burn_subtitles": bool(self.window.reels_burn_subs),
+                    "caption_preset": str(self.window.reels_caption_preset or ""),
+                    "caption_ass_style": (
+                        (self._custom_ass_style_value or "custom_subtitles.ass")
+                        if bool(self.window.reels_use_custom_ass)
+                        else ""
+                    ),
                 },
                 "text": {
                     "proofread": bool(self.window.reels_proofread),
@@ -2010,7 +2023,17 @@ class StudioController:
                     Path(meipass) / "studio" / "resources" / "subtitle_editor" / "subtitles.html"
                 )
         if editor.is_file():
-            webbrowser.open(editor.as_uri())
+            from urllib.parse import urlencode
+
+            query_params: dict[str, str] = {"target": "_studio/custom_subtitles.ass"}
+            if self.batch_queue:
+                query_params["project"] = self.batch_queue[0].source_path.name
+            url = f"{editor.as_uri()}?{urlencode(query_params)}"
+            webbrowser.open(url)
+            self.window.status_hint = get_strings(str(self.prefs.get("language") or "ru")).get(
+                "hint_custom_ass",
+                "Save your style from the editor to _studio/custom_subtitles.ass",
+            )
 
     def _run_doctor(self) -> None:
         if self._proc is not None:

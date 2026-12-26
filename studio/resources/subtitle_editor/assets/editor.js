@@ -940,12 +940,20 @@
     // Small i18n helper: use the shared bridge if present, else fall back to the RU literal.
     const T = (key, fallback) => (window.t && window.t(key) !== key) ? window.t(key) : fallback;
 
+    const params = new URLSearchParams(window.location.search || '');
+    const targetParam = (params.get('target') || '').trim();
+    const saveRelPath = targetParam
+      ? targetParam.replace(/^[/\\]+/, '').split(/[/\\]+/).filter(p => p && p !== '.' && p !== '..')
+      : ["_studio", "custom_subtitles.ass"];
+
     document.getElementById('applyBtn').addEventListener('click', async () => {
       if (!projHandle) return alert(T('ed_pick_first', "Сначала выберите папку проекта!"));
       try {
         let dir = projHandle;
-        for (let p of ["assets", "subtitles"]) dir = await dir.getDirectoryHandle(p, { create: true });
-        let file = await dir.getFileHandle("forge_subtitles.ass", { create: true });
+        const dirs = saveRelPath.slice(0, -1);
+        const filename = saveRelPath[saveRelPath.length - 1] || "custom_subtitles.ass";
+        for (let p of dirs) dir = await dir.getDirectoryHandle(p, { create: true });
+        let file = await dir.getFileHandle(filename, { create: true });
         let writable = await file.createWritable();
         await writable.write(getASS());
         await writable.close();

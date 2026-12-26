@@ -432,6 +432,7 @@ class ReelsSettings:
     # Forge caption looks (subtitle-presets.js) for reels without manual edits;
     # "" keeps the editor's plain style. Empty/-1/0 keep the preset's choice.
     caption_preset: str = ""
+    caption_ass_style: str = ""
     caption_highlight: str = ""
     caption_case: str = ""
     caption_punctuation: str = ""
@@ -586,6 +587,7 @@ LATER_DEFAULTS: dict[str, Any] = {
     "sync.pause_duck_fade_ms": 80,
     "sync.pause_duck_min_pause_s": 0.6,
     "reels.faceless_shots": "fit",
+    "reels.caption_ass_style": "",
     "speakers.cascade_confident": 0.95,
     "speakers.cascade_vision": True,
     "speakers.cascade_llm": True,
@@ -1050,6 +1052,16 @@ def _validate_captions(reels: ReelsSettings) -> None:
 
     if reels.caption_preset and reels.caption_preset not in captions.preset_names():
         raise SettingsError(f"reels.caption_preset must be one of {captions.preset_names()}")
+    if (
+        "\x00" in reels.caption_ass_style
+        or "\n" in reels.caption_ass_style
+        or "\r" in reels.caption_ass_style
+    ):
+        raise SettingsError("reels.caption_ass_style must be a single-line file path")
+    if reels.caption_ass_style.strip() and not reels.caption_ass_style.strip().lower().endswith(
+        ".ass"
+    ):
+        raise SettingsError("reels.caption_ass_style must point to a .ass file")
     for name, choices in (("caption_highlight", captions.HIGHLIGHTS),
                           ("caption_case", captions.CASES),
                           ("caption_punctuation", captions.PUNCTUATION)):

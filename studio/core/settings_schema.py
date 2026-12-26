@@ -502,6 +502,9 @@ SECTIONS: tuple[Section, ...] = (
         Group("Captions", (
             Item("burn_subtitles", "Burn captions"),
             Item("caption_preset", "Caption style", "Empty keeps the editor's plain style."),
+            Item("caption_ass_style", "Custom ASS style file",
+                 "Path to a .ass file exported from the subtitle editor (relative to _studio/ "
+                 "or source folder, or absolute). Overrides caption_preset."),
             Item("caption_highlight", "Highlight", "Empty: the style's choice."),
             Item("caption_case", "Letter case", "Empty: the style's choice."),
             Item("caption_punctuation", "Punctuation", "Empty: the style's choice."),

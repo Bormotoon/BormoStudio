@@ -15,7 +15,13 @@ from typing import Any
 
 from studio.core.av_calibration import calibration_view, picture_shifts
 from studio.core.budget import current_budget
-from studio.core.caption_styles import CaptionOptions, TimedWord, build_cues, to_styled_ass
+from studio.core.caption_styles import (
+    CaptionOptions,
+    TimedWord,
+    build_cues,
+    resolve_caption_ass_style,
+    to_styled_ass,
+)
 from studio.core.digest import file_digest
 from studio.core.framing import load_reel_overrides, overrides_path, reel_settings
 from studio.core.launch import frozen_root
@@ -125,6 +131,13 @@ class ReelRenderStage:
         saved = project.work_dir / "subtitles"
         if saved.is_dir():
             inputs.extend(sorted(saved.glob("*.json")))
+        custom_ass_raw = str(_settings(settings).get("caption_ass_style") or "").strip()
+        if custom_ass_raw:
+            custom_ass = resolve_caption_ass_style(
+                custom_ass_raw, project.work_dir, project.source_dir
+            )
+            if custom_ass is not None:
+                inputs.append(custom_ass)
         model_dir = models_dir()
         if _settings(settings).get("tracking", False):
             inputs.extend(
@@ -468,19 +481,51 @@ class ReelRenderStage:
                                      local if edited else captions_from)
             portrait = ((framing != "source" or layout != "video")
                         and int(settings.get("height", 1920)) > int(settings.get("width", 1080)))
-            # Manual edits from the subtitle editor win over a caption preset.
-            styled = (settings.get("caption_preset")
-                      and not edit_path(context.project.work_dir, stem).is_file())
+            # Priority: manual cue edits > custom .ass style > caption_preset > default.
+            custom_ass_raw = str(settings.get("caption_ass_style") or "").strip()
+            custom_ass_path: Path | None = None
+            if custom_ass_raw:
+                custom_ass_path = resolve_caption_ass_style(
+                    custom_ass_raw, context.project.work_dir, context.project.source_dir
+                )
+                if custom_ass_path is None:
+                    local_warnings.append(
+                        f"{stem}: custom ASS style not found: {custom_ass_raw}"
+                    )
+            use_custom_ass = custom_ass_path is not None and not edited
+            use_preset = bool(settings.get("caption_preset")) and not edited and not use_custom_ass
+            styled = use_custom_ass or use_preset
             options: CaptionOptions | None = None
             caption_cues: list[Any] = []
             if styled:
-                options = replace(CaptionOptions.from_settings(settings),
-                                  play_res=(1080, 1920) if portrait else (1920, 1080))
-                caption_cues = build_cues(
-                    [TimedWord(w.text, w.start, w.end,
-                               speaker_at(turns, start + (w.start + w.end) / 2))
-                     for w in captions_from.words], options)
-                cues = [Cue(cue.start, cue.end, cue.text) for cue in caption_cues]
+                play_res = (1080, 1920) if portrait else (1920, 1080)
+                if use_custom_ass and custom_ass_path is not None:
+                    try:
+                        options = CaptionOptions.from_ass_file(
+                            custom_ass_path, settings, play_res=play_res
+                        )
+                    except (OSError, ValueError) as exc:
+                        local_warnings.append(
+                            f"{stem}: invalid custom ASS style ({custom_ass_path.name}): {exc}"
+                        )
+                        use_custom_ass = False
+                        if settings.get("caption_preset"):
+                            options = replace(
+                                CaptionOptions.from_settings(settings), play_res=play_res
+                            )
+                        else:
+                            styled = False
+                            options = None
+                else:
+                    options = replace(
+                        CaptionOptions.from_settings(settings), play_res=play_res
+                    )
+                if styled and options is not None:
+                    caption_cues = build_cues(
+                        [TimedWord(w.text, w.start, w.end,
+                                   speaker_at(turns, start + (w.start + w.end) / 2))
+                         for w in captions_from.words], options)
+                    cues = [Cue(cue.start, cue.end, cue.text) for cue in caption_cues]
             subtitle_transcript = replace(
                 local,
                 segments=[Segment(cue.start, cue.end, text_override=cue.text) for cue in cues],
@@ -550,6 +595,11 @@ class ReelRenderStage:
                 "subtitles": srt_path.name,
                 "styled_subtitles": ass_path.name,
                 "caption_preset": options.preset if styled and options is not None else None,
+                "caption_ass_style": (
+                    str(custom_ass_path)
+                    if use_custom_ass and custom_ass_path is not None
+                    else None
+                ),
                 "captioned": captioned.name if captioned is not None else None,
                 "moment_start": float(moment["start"]),
                 "moment_end": float(moment["end"]),
