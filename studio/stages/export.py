@@ -59,6 +59,7 @@ class SequenceMarker:
     at_s: float
     text: str
     kind: str
+    duration_s: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -390,6 +391,45 @@ def build_sequence(project: Project, name: str = "Studio", *, use_edit: bool = T
             at = (sum(max(0.0, min(start, keep.end_s) - keep.start_s)
                       for keep in edit.keep) if edit is not None else start)
             markers.append(SequenceMarker(at, cut["note"], cut["reason"]))
+    # Enrich sequence with YouTube chapters and reel range markers when present.
+    pub_path = project.work_dir / "publish" / "publish_pack.json"
+    if marker_kinds != "none" and pub_path.is_file():
+        try:
+            pub_data = json.loads(pub_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            pub_data = {}
+        if isinstance(pub_data, dict):
+            for chap in pub_data.get("chapters", []) if isinstance(
+                pub_data.get("chapters"), list
+            ) else ():
+                if not isinstance(chap, dict):
+                    continue
+                try:
+                    c_start = max(0.0, float(chap.get("start_s", 0.0)))
+                except (TypeError, ValueError):
+                    continue
+                c_title = str(chap.get("title") or "").strip()
+                if c_title:
+                    markers.append(SequenceMarker(c_start, c_title, "chapter"))
+    moments_path = project.work_dir / "reels" / "moments.json"
+    if marker_kinds != "none" and moments_path.is_file():
+        try:
+            moments_data = json.loads(moments_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            moments_data = []
+        if isinstance(moments_data, list):
+            for m_idx, moment in enumerate(moments_data, 1):
+                if not isinstance(moment, dict):
+                    continue
+                try:
+                    m_start = max(0.0, float(moment.get("start", 0.0)))
+                    m_end = max(m_start, float(moment.get("end", m_start)))
+                except (TypeError, ValueError):
+                    continue
+                m_title = str(moment.get("title") or f"Reel {m_idx:02d}").strip()
+                markers.append(
+                    SequenceMarker(m_start, f"Reel {m_idx:02d}: {m_title}", "reel", m_end - m_start)
+                )
     placed_ids = {placement.asset_id for placement in project.placements}
     # Sony proxies (C0030S03.MP4 beside C0030.MP4 on the card) are copies, not
     # material: furry listed each ZV-E10 clip twice in the Final Cut browser.
@@ -612,11 +652,16 @@ def write_fcpxml(
                                           1_000_000), interp="linear")
             element.insert(0, time_map)
     for marker in sequence.markers:
-        ET.SubElement(
-            bed, "marker", start=_frame_time(marker.at_s, sequence.fps),
-            duration=_frame_time(1 / float(sequence.fps), sequence.fps),
-            value=marker.text, note=marker.kind,
-        )
+        tag = "chapter-marker" if marker.kind == "chapter" else "marker"
+        dur_s = marker.duration_s if marker.duration_s > 0 else 1 / float(sequence.fps)
+        attrs: dict[str, str] = {
+            "start": _frame_time(marker.at_s, sequence.fps),
+            "value": marker.text,
+        }
+        if tag == "marker":
+            attrs["duration"] = _frame_time(dur_s, sequence.fps)
+            attrs["note"] = marker.kind
+        ET.SubElement(bed, tag, attrs)
     ET.indent(root)
     ET.ElementTree(root).write(output, encoding="utf-8", xml_declaration=True)
     return output
@@ -687,8 +732,10 @@ def write_xmeml(sequence: Sequence, output: Path) -> Path:
         element = ET.SubElement(sequence_el, "marker")
         ET.SubElement(element, "name").text = marker.text
         ET.SubElement(element, "comment").text = marker.kind
-        ET.SubElement(element, "in").text = str(_frames(marker.at_s, sequence.fps))
-        ET.SubElement(element, "out").text = "-1"
+        in_f = _frames(marker.at_s, sequence.fps)
+        ET.SubElement(element, "in").text = str(in_f)
+        out_f = in_f + _frames(marker.duration_s, sequence.fps) if marker.duration_s > 0 else -1
+        ET.SubElement(element, "out").text = str(out_f)
     media = ET.SubElement(sequence_el, "media")
     video = ET.SubElement(media, "video")
     audio = ET.SubElement(media, "audio")

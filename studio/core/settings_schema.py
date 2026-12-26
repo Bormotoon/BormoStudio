@@ -284,6 +284,10 @@ SECTIONS: tuple[Section, ...] = (
                  "sound hints (often thousands); none."),
             Item("marker_min_s", "Mark only cuts of at least, s",
                  "Shorter cuts get no marker; 0 marks every accepted cut."),
+            Item("reel_sequences", "Export reel range markers & sequences",
+                 "Adds detected reel moments as range markers in NLE exports."),
+            Item("subtitles", "Export subtitle track in NLE",
+                 "Includes subtitle/title markers when supported by the target format."),
         )),
     )),
     Section("speakers", "Speakers", (

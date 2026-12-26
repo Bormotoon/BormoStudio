@@ -52,8 +52,16 @@ def write_otio(sequence: Sequence, output: Path) -> Path:
                     "OTIO_SCHEMA": "Marker.1",
                     "metadata": {"kind": marker.kind},
                     "name": marker.text,
-                    "color": "RED",
-                    "marked_range": _range(_frames(marker.at_s, sequence.fps), 0, rate),
+                    "color": (
+                        "GREEN" if marker.kind == "chapter"
+                        else "BLUE" if marker.kind == "reel"
+                        else "RED"
+                    ),
+                    "marked_range": _range(
+                        _frames(marker.at_s, sequence.fps),
+                        _frames(marker.duration_s, sequence.fps) if marker.duration_s > 0 else 0,
+                        rate,
+                    ),
                 }
                 for marker in sequence.markers
             ],

@@ -190,6 +190,8 @@ class ExportSettings:
     # Recorder angles ({name, files} or {name, left, right}, path patterns);
     # empty: one angle per kind of recorder track (export_recorder).
     recorder_angles: list[dict[str, str]] = field(default_factory=list)
+    reel_sequences: bool = True
+    subtitles: bool = False
 
 
 @dataclass(slots=True)
@@ -658,6 +660,8 @@ LATER_DEFAULTS: dict[str, Any] = {
     "program.outro_path": "",
     "deliver.enabled": True,
     "deliver.folder_name": "READY",
+    "export.reel_sequences": True,
+    "export.subtitles": False,
     "reels.censor_audio": "off",
     "reels.music_path": "",
     "reels.watermark_path": "",
