@@ -102,6 +102,7 @@ _STAGE_ARBITER_PROFILES = {
     "program": "studio-render",
     "program_subtitles": "studio-render",
     "reel_render": "studio-render",
+    "publish_pack": "studio-render",
 }
 
 _NON_CUDA_DEVICES = frozenset({"cpu", "mlx"})

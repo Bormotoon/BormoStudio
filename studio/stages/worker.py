@@ -22,6 +22,7 @@ from studio.stages.locate import LocateStage
 from studio.stages.prepare import PrepareStage
 from studio.stages.program import ProgramStage
 from studio.stages.program_subtitles import ProgramSubtitlesStage
+from studio.stages.publish_pack import PublishPackStage
 from studio.stages.reel_render import ReelRenderStage
 from studio.stages.reels import ReelsStage
 from studio.stages.roughcut import RoughcutStage
@@ -49,6 +50,7 @@ def stage_registry() -> dict[str, Stage]:
         ExportStage(),
         ProgramStage(),
         ProgramSubtitlesStage(),
+        PublishPackStage(),
     ]
     return {stage.id: stage for stage in stages}
 

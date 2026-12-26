@@ -542,6 +542,16 @@ class BatchSettings:
 
 
 @dataclass(slots=True)
+class PublishSettings:
+    enabled: bool = False
+    chapters: bool = True
+    social_posts: bool = True
+    thumbnails: bool = True
+    thumbnail_count: int = 8
+    prompt_language: str = "auto"
+
+
+@dataclass(slots=True)
 class Settings:
     llm: LlmSettings = field(default_factory=LlmSettings)
     scan: ScanSettings = field(default_factory=ScanSettings)
@@ -554,6 +564,7 @@ class Settings:
     speakers: SpeakerSettings = field(default_factory=SpeakerSettings)
     text: TextSettings = field(default_factory=TextSettings)
     reels: ReelsSettings = field(default_factory=ReelsSettings)
+    publish: PublishSettings = field(default_factory=PublishSettings)
     fetch: FetchSettings = field(default_factory=FetchSettings)
     batch: BatchSettings = field(default_factory=BatchSettings)
 
@@ -679,6 +690,7 @@ CHOICES: dict[str, tuple[str, ...]] = {
     "speakers.device": ("auto", "cuda", "mps", "cpu"),
     "text.prompt_language": ("auto", "ru", "en"),
     "reels.prompt_language": ("auto", "ru", "en"),
+    "publish.prompt_language": ("auto", "ru", "en"),
     "reels.framing": ("source", "crop", "fit"),
     "reels.encoder": ("auto", "nvenc", "videotoolbox", "qsv", "amf", "vaapi", "libx264", "cpu"),
     "reels.censor_audio": ("off", "beep", "mute"),
@@ -827,6 +839,8 @@ def validate_settings(settings: Settings) -> None:
         ("http://", "https://")
     ):
         raise SettingsError("batch.notify_webhook must be an http(s) URL")
+    if not 1 <= settings.publish.thumbnail_count <= 24:
+        raise SettingsError("publish.thumbnail_count must be between 1 and 24")
     _non_negative("batch.min_free_disk_gb", settings.batch.min_free_disk_gb)
     for name in ("cut_lead_s", "max_switches", "switch_window_s", "max_shot_s"):
         _non_negative(f"program.{name}", getattr(settings.program, name))
@@ -1182,6 +1196,7 @@ def _construct(data: dict[str, Any]) -> Settings:
             speakers=SpeakerSettings(**_section(data, "speakers")),
             text=TextSettings(**_section(data, "text")),
             reels=ReelsSettings(**_section(data, "reels")),
+            publish=PublishSettings(**_section(data, "publish")),
             fetch=FetchSettings(**_section(data, "fetch")),
             batch=BatchSettings(**_section(data, "batch")),
         )

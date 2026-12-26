@@ -238,3 +238,56 @@ ROUGHCUT_DELIVERY_SCHEMA: dict[str, Any] = _flat_list_schema(
     {"group": "integer", "take": "integer", "reason": "string", "confidence": "number"},
     ["group", "take", "confidence"],
 )
+
+PUBLISH_PACK_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "titles": {"type": "array", "items": {"type": "string"}},
+        "description": {"type": "string"},
+        "chapters": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "start_s": {"type": "number"},
+                    "title": {"type": "string"},
+                },
+                "required": ["start_s", "title"],
+            },
+        },
+        "tags": {"type": "array", "items": {"type": "string"}},
+        "show_notes": {"type": "array", "items": {"type": "string"}},
+        "mentions": {"type": "array", "items": {"type": "string"}},
+        "posts": {
+            "type": "object",
+            "properties": {
+                "telegram": {"type": "string"},
+                "vk": {"type": "string"},
+                "x_threads": {"type": "string"},
+                "newsletter": {"type": "string"},
+            },
+            "required": ["telegram", "vk", "x_threads", "newsletter"],
+        },
+    },
+    "required": ["titles", "description", "chapters", "tags", "show_notes", "mentions", "posts"],
+}
+
+PUBLISH_PACK_FALLBACK_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "titles": {"type": "array", "items": {"type": "string"}},
+        "description": {"type": "string"},
+        "chapters": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "start_s": {"type": "number"},
+                    "title": {"type": "string"},
+                },
+                "required": ["start_s", "title"],
+            },
+        },
+    },
+    "required": ["titles", "description", "chapters"],
+}

@@ -113,7 +113,8 @@
     - Добавить новые опции в Slint GUI (чипы выбора голоса + карточка модуля на странице `Models & LLM`).
   - **Критерий приёмки и тесты:** unit + integration тесты с моком и реальным conform-циклом: проверка доступности, недоступности (понятная подсказка), сохранения точной длины WAV и частоты, корректный fallback при ошибке.
 
-- [~] **T07. Единый контент-пакет публикации `publish_pack` (YouTube SEO, главы, шоуноты, соцсети, авто-обложки)**
+- [x] **T07. Единый контент-пакет публикации `publish_pack` (YouTube SEO, главы, шоуноты, соцсети, авто-обложки)**
+  - Evidence: `studio/stages/publish_pack.py`, `studio/core/thumbnails.py`, `studio/resources/prompts/{ru,en}/publish_pack_default.txt`, `studio/llm/schemas.py`, `studio/stages/worker.py`, `studio/stages/runner.py`, `studio/core/settings.py`, `studio/core/settings_schema.py`, `tests/stages/test_publish_pack.py`. `pytest -q` -> 37 passed (incl. real ffmpeg mixed black/blurred/sharp thumbnail ranking & `test_arbiter.py`); `ruff` clean; `mypy` clean (7 files); 0 forbidden markers. Audit fixed: replaced wrong LLM import with `role_provider` + `LlamaProvider.complete(..., schemas=(PUBLISH_PACK_SCHEMA, PUBLISH_PACK_FALLBACK_SCHEMA))` + `parse_json_response`.
   - **Файлы:** `[NEW] studio/stages/publish_pack.py`, `[NEW] studio/core/thumbnails.py`, `[NEW] studio/resources/prompts/{ru,en}/publish_pack_default.txt`, `studio/llm/schemas.py`, `studio/stages/worker.py`, `studio/stages/runner.py`, `studio/core/settings.py`, `studio/core/settings_schema.py`, `tests/stages/test_publish_pack.py`.
   - **Реализация:**
     - Новая стадия `PublishPackStage` (`id = "publish_pack"`, `after = ("timeline", "text", "program", "reels")`, `optional_after = ("text", "program", "reels")`, `effective_gpu` → `GpuUse.LLM` когда включена LLM-упаковка).
@@ -127,7 +128,7 @@
     - Настройки в новой секции `PublishSettings` (`publish.enabled`, `publish.chapters`, `publish.social_posts`, `publish.thumbnails`, `publish.thumbnail_count`, `publish.prompt_language`).
   - **Критерий приёмки и тесты:** валидация монотонных глав и обрезка выдуманных таймкодов за пределами длительности; реальное извлечение резких кадров (тест на смеси размытого, чёрного и чёткого кадров выбирает чёткий); проверка всех промптов `ru`/`en` на полноту плейсхолдеров; интеграция в `worker.py`, `runner.py` (`_STAGE_ARBITER_PROFILES`), `settings_schema.py`.
 
-- [ ] **T08. Авто-тизер «Cold Open» в начале основного выпуска**
+- [~] **T08. Авто-тизер «Cold Open» в начале основного выпуска**
   - **Файлы:** `studio/stages/program.py`, `studio/stages/export.py`, `studio/stages/multicam.py`, `studio/core/settings.py`, `studio/core/settings_schema.py`, `tests/stages/test_cold_open.py`.
   - **Реализация:**
     - Настройки `program.cold_open: bool = False`, `program.cold_open_clips: int = 2`, `program.cold_open_max_s: float = 20.0`, `program.cold_open_bumper: str = ""` (опциональный файл короткой отбивки/интро между тизером и началом выпуска).

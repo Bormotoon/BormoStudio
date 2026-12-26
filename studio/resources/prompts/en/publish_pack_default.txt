@@ -1,0 +1,17 @@
+You are a podcast editor and YouTube producer. Based on the episode transcript (duration: {duration_s} s, language: {language}), generate a complete publishing content pack as strict JSON.
+
+Key episode moments (if available):
+{moments_summary}
+
+Rules:
+- Use only facts, claims, and quotes actually present in the transcript. Do not fabricate anything.
+- `chapters`: the first chapter must have `start_s: 0`; all others must be strictly increasing and within {duration_s} s.
+- `titles`: 5–10 compelling, honest title options.
+- `description`: SEO-friendly episode description (2–4 paragraphs).
+- `tags`: 8–15 relevant tags without `#`.
+- `show_notes`: concise bullet-point takeaways.
+- `mentions`: books, people, tools, or resources mentioned in the episode.
+- `posts`: ready-to-publish drafts for `telegram`, `vk`, `x_threads`, and `newsletter`.
+
+Transcript:
+{transcript}

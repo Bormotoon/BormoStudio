@@ -561,6 +561,18 @@ SECTIONS: tuple[Section, ...] = (
             Item("caption_sync_threshold_s", "Retime from a drift of, s"),
         )),
     )),
+    Section("publish", "Publish pack", (
+        Group("Outputs", (
+            Item("enabled", "Generate publish pack",
+                 "Creates YouTube chapters, SEO description, titles, show notes, social posts "
+                 "and sharp episode thumbnails."),
+            Item("chapters", "Generate YouTube chapters"),
+            Item("social_posts", "Generate social media posts"),
+            Item("thumbnails", "Extract episode thumbnails"),
+            Item("thumbnail_count", "Thumbnail count", "1 to 24 sharpest frames."),
+            Item("prompt_language", "Prompt language"),
+        )),
+    )),
     Section("llm", "Local LLM server", (
         Group("Owned llama-server", (
             Item("managed", "Launch owned llama-server for LLM processing"),
