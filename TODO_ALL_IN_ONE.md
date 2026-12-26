@@ -311,7 +311,7 @@
 
 ### Milestone Gate 3 (MG3) — Финальный аудит всего комбайна
 - [x] **MG3. Финальная приёмка «100% готовности»**
-  - Evidence: `ruff check studio tools tests` -> `All checks passed!`; `mypy studio tools` -> `Success: no issues found in 188 source files`; `python -m studio.app --check-resources` -> `Studio package resources: OK`; Phase 3 + packaging/licensing/arbiter/later_defaults suite (10 files) -> `56 passed in 3.80s`; Slint GUI key suite -> `5 passed in 3.45s`; forbidden-marker grep across all 18 new modules -> 0 hits. All T00–T21 and MG1–MG3 are `[x]`.
+  - Evidence: Full `xvfb-run` `pytest -q` (incl. Slint GUI & characterization) -> `1054 passed, 2 skipped, 0 failed` (0 warnings after `speaker_identity.py` `log10(0)` guard); `ruff check studio tools tests` -> `All checks passed!`; `mypy studio tools` -> `Success: no issues found in 188 source files`; `python -m studio.app --check-resources` -> `Studio package resources: OK`; `python -m build` + wheel install outside checkout -> OK; `pyinstaller packaging/pyinstaller/studio.spec` + `dist/bormostudio` smoke (`--cli --version`, `--check-resources`, `--worker --help`, `--cli doctor`) -> OK; 394/394 settings synced 1-to-1 with `settings_schema.py`; 0 forbidden markers (`TODO`/`FIXME`/`NotImplementedError`/`shell=True`/`PyQt`) in `studio/`; 0 edits in `legacy/`; Python 3.10 (`timezone.utc`) and Windows (`.exe` / `url2pathname`) fixes verified. All T00–T21 and MG1–MG3 are `[x]`.
   - Полный прогон:
     - `pytest -q` (весь набор, включая `tests/gui/test_slint_gui.py` и `tests/characterization/`)
     - `ruff check studio tools tests`
