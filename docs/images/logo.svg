@@ -1,0 +1,78 @@
+<svg width="512" height="512" viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bg" x1="32" y1="24" x2="480" y2="488" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E1B4B"/>
+      <stop offset="48%" stop-color="#111827"/>
+      <stop offset="100%" stop-color="#0B1120"/>
+    </linearGradient>
+    <linearGradient id="borderGrad" x1="24" y1="24" x2="488" y2="488" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#818CF8" stop-opacity="0.85"/>
+      <stop offset="50%" stop-color="#7C3AED" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#34D399" stop-opacity="0.75"/>
+    </linearGradient>
+    <radialGradient id="ambient" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse"
+      gradientTransform="translate(256 230) rotate(90) scale(210)">
+      <stop offset="0%" stop-color="#6366F1" stop-opacity="0.34"/>
+      <stop offset="60%" stop-color="#7C3AED" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#0F141F" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="waveGrad" x1="96" y1="160" x2="416" y2="352" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#60A5FA"/>
+      <stop offset="45%" stop-color="#6366F1"/>
+      <stop offset="100%" stop-color="#A855F7"/>
+    </linearGradient>
+    <linearGradient id="playGrad" x1="204" y1="176" x2="342" y2="336" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F8FAFC"/>
+      <stop offset="100%" stop-color="#E0E7FF"/>
+    </linearGradient>
+    <linearGradient id="pulseGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#34D399"/>
+      <stop offset="100%" stop-color="#10B981"/>
+    </linearGradient>
+    <filter id="glow" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="8" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- Squircle App Base -->
+  <rect x="20" y="20" width="472" height="472" rx="112" fill="url(#bg)" stroke="url(#borderGrad)" stroke-width="6"/>
+  <rect x="20" y="20" width="472" height="472" rx="112" fill="url(#ambient)"/>
+
+  <!-- Subtle top sheen -->
+  <path d="M132 26H380C438 26 486 74 486 132V156C392 110 120 110 26 156V132C26 74 74 26 132 26Z"
+        fill="#FFFFFF" fill-opacity="0.045"/>
+
+  <!-- Outer Cinema/Lens Ring -->
+  <circle cx="256" cy="256" r="158" stroke="url(#waveGrad)" stroke-width="10" stroke-opacity="0.32" stroke-dasharray="18 14"/>
+  <circle cx="256" cy="256" r="134" fill="#0F172A" fill-opacity="0.72" stroke="url(#waveGrad)" stroke-width="4.5"/>
+
+  <!-- Synchronized Audio Waveform Bars (Left & Right) -->
+  <g filter="url(#glow)">
+    <!-- Left waveform -->
+    <rect x="86" y="226" width="18" height="60" rx="9" fill="url(#waveGrad)"/>
+    <rect x="116" y="190" width="18" height="132" rx="9" fill="url(#waveGrad)"/>
+    <rect x="146" y="212" width="18" height="88" rx="9" fill="#818CF8"/>
+
+    <!-- Right waveform -->
+    <rect x="348" y="212" width="18" height="88" rx="9" fill="#A78BFA"/>
+    <rect x="378" y="190" width="18" height="132" rx="9" fill="url(#waveGrad)"/>
+    <rect x="408" y="226" width="18" height="60" rx="9" fill="url(#waveGrad)"/>
+  </g>
+
+  <!-- Central Play / Studio Cut Triangle -->
+  <path d="M218 184.5C218 175.2 228.1 169.4 236.2 174.1L332.8 230.6C340.8 235.3 340.8 246.7 332.8 251.4L236.2 307.9C228.1 312.6 218 306.8 218 297.5V184.5Z"
+        fill="url(#playGrad)" transform="translate(0, 15)"/>
+
+  <!-- Sync Lock Timeline Track Bar at Bottom -->
+  <rect x="164" y="346" width="184" height="12" rx="6" fill="#1E293B"/>
+  <rect x="164" y="346" width="118" height="12" rx="6" fill="url(#pulseGrad)"/>
+  <circle cx="282" cy="352" r="9" fill="#ECFDF5" stroke="#10B981" stroke-width="4"/>
+
+  <!-- Live Sync Emerald Indicator Dot -->
+  <circle cx="388" cy="124" r="14" fill="url(#pulseGrad)" filter="url(#glow)"/>
+  <circle cx="388" cy="124" r="24" stroke="#34D399" stroke-opacity="0.35" stroke-width="3"/>
+</svg>
