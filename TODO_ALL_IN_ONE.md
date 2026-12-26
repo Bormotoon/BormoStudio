@@ -271,7 +271,8 @@
     - Команда CLI: `bstudio mcp [--root <dir>]`.
   - **Критерий приёмки и тесты:** сквозной JSON-RPC stdio-тест: `initialize` → `tools/list` → `tools/call` для каждого инструмента на реальном проекте (включая отказ при попытке path traversal за пределы `--root`).
 
-- [ ] **T18. Zero-CLI установщик бинарников (`llama-server`, `ffmpeg`) и автоподбор GGUF под VRAM**
+- [x] **T18. Zero-CLI установщик бинарников (`llama-server`, `ffmpeg`) и автоподбор GGUF под VRAM**
+  - Evidence: `studio/modules/binaries.py`, `studio/llm/discovery.py`, `studio/core/ffmpeg_select.py`, `studio/cli/main.py`, `tests/modules/test_binaries.py`. `pytest -q` -> 3/3 passed (real HTTP tar.gz download + SHA-256 verification + executable bit, hard SHA-256 mismatch rejection, zip-slip traversal rejection, 4-tier VRAM GGUF recommender); `ruff` clean; `mypy` clean (4 files); 0 forbidden markers.
   - **Файлы:** `[NEW] studio/modules/binaries.py`, `studio/modules/catalog.py`, `studio/modules/models.py`, `studio/llm/discovery.py`, `studio/core/ffmpeg_select.py`, `studio/cli/main.py`, `studio/slint_gui/ui/app.slint`, `studio/slint_gui/controller.py`, `studio/slint_gui/i18n.py`, `studio/slint_gui/ui/i18n.slint`, `docs/THIRD_PARTY.md`, `tests/modules/test_binaries.py`.
   - **Реализация:**
     - Создать `studio/modules/binaries.py`: декларативный каталог проверенных релизов `llama-server` и статического `ffmpeg` (Linux x86_64 CUDA/CPU, macOS arm64, Windows x86_64) с **обязательной проверкой SHA-256**, докачкой через `downloads.py`, атомарной распаковкой в `user_data_dir(APP) / "bin"` и автоматическим подхватом из `find_llama_server_binary()` и `choose_ffmpeg()`.

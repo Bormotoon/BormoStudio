@@ -957,6 +957,11 @@ def build_parser() -> argparse.ArgumentParser:
     search.add_argument("--json", action="store_true")
     mcp = commands.add_parser("mcp", help="run built-in stdio MCP JSON-RPC server")
     mcp.add_argument("--root", type=Path, default=Path.cwd())
+    setup = commands.add_parser(
+        "setup", help="inspect hardware and recommend local models/binaries"
+    )
+    setup.add_argument("--auto", action="store_true")
+    setup.add_argument("--json", action="store_true")
     return parser
 
 
@@ -1200,6 +1205,32 @@ def _main(argv: Sequence[str] | None = None) -> int:
         from studio.mcp.server import serve_stdio
 
         return serve_stdio(args.root.resolve())
+    if args.command == "setup":
+        from studio.core.capabilities import inspect_compute
+        from studio.llm.discovery import find_llama_server_binary
+        from studio.modules.binaries import (
+            current_platform_key,
+            managed_bin_dir,
+            recommend_gguf_for_hardware,
+        )
+
+        compute = inspect_compute()
+        gpus = compute.get("gpus") if isinstance(compute, dict) else []
+        vram_gb = 0.0
+        if isinstance(gpus, list) and gpus:
+            first_gpu = gpus[0]
+            if isinstance(first_gpu, dict):
+                vram_gb = float(first_gpu.get("memory_total_mb", 0.0)) / 1024.0
+        report = {
+            "platform": current_platform_key(),
+            "managed_bin_dir": str(managed_bin_dir()),
+            "llama_server": find_llama_server_binary(),
+            "ffmpeg": shutil.which("ffmpeg"),
+            "vram_gb": round(vram_gb, 2),
+            "recommended_gguf": recommend_gguf_for_hardware(vram_gb),
+        }
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return 0
     if args.command == "auto":
         from studio.core.recipes import (
             detect_recipe,

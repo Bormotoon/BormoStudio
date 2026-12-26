@@ -49,6 +49,11 @@ def choose_ffmpeg() -> Path | None:
     Best: it runs, then libass, then NVENC; ties keep PATH order.
     """
     path = os.environ.get("PATH", "")
+    from studio.modules.binaries import managed_bin_dir
+
+    managed = managed_bin_dir()
+    if managed.is_dir():
+        path = os.pathsep.join([str(managed), path])
     chosen = env("FFMPEG_DIR") or os.environ.get(_CHOSEN)
     if not chosen:
         scored = [(_capabilities(folder / "ffmpeg"), -order, folder)

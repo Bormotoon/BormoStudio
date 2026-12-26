@@ -57,6 +57,12 @@ class DiscoveryReport:
 
 def find_llama_server_binary() -> str | None:
     """Locate an installed ``llama-server`` executable."""
+    from studio.modules.binaries import managed_bin_dir
+
+    exe_name = "llama-server.exe" if os.name == "nt" else "llama-server"
+    managed = managed_bin_dir() / exe_name
+    if managed.is_file() and os.access(managed, os.X_OK):
+        return str(managed)
     found = shutil.which("llama-server")
     if found:
         return found
