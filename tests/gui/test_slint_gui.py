@@ -329,6 +329,12 @@ def test_slint_typed_settings_rows_and_validation_error(tmp_path: Path) -> None:
         ctrl._filter_settings("all", "sync.strategy")
         strat_row = next(r for r in win.settings_rows if r.key == "sync.strategy")
         assert strat_row.error_msg != ""
+
+        # Saving while _setting_errors is non-empty must be blocked.
+        settings_yaml = tmp_path / "_studio" / "settings.yaml"
+        ctrl._save_all_settings()
+        assert not settings_yaml.exists()
+        assert "sync.strategy" in win.settings_status
     finally:
         ctrl.cleanup()
 
@@ -483,6 +489,18 @@ def test_slint_recorder_tracks_and_speaker_cameras_editing(
         speaker_cameras={"Host": "cam_a"},
     )
     project.save(studio_dir / "project.json")
+    import json
+
+    diar_dir = studio_dir / "stages" / "speakers"
+    diar_dir.mkdir(parents=True, exist_ok=True)
+    (diar_dir / "diarization.json").write_text(
+        json.dumps([
+            {"start": 0.0, "end": 1.0, "speaker": "unknown"},
+            {"start": 1.0, "end": 2.0, "speaker": "overlap"},
+            {"start": 2.0, "end": 3.0, "speaker": "SPEAKER_01"},
+        ]),
+        encoding="utf-8",
+    )
 
     ui_mod, win = load_slint_ui()
     ctrl = StudioController(ui_mod, win, prefs_path=tmp_path / "ui_prefs.json")
@@ -495,7 +513,12 @@ def test_slint_recorder_tracks_and_speaker_cameras_editing(
         ctrl._load_tracks_and_cameras(studio_dir)
         assert len(win.recorder_tracks) == 1
         assert win.recorder_tracks[0].speaker == "Host"
-        assert win.speaker_cameras[0].camera == "cam_a"
+        speaker_names = [row.speaker for row in win.speaker_cameras]
+        assert "SPEAKER_01" in speaker_names
+        assert "unknown" not in speaker_names
+        assert "overlap" not in speaker_names
+        host_row = next(row for row in win.speaker_cameras if row.speaker == "Host")
+        assert host_row.camera == "cam_a"
 
         ctrl._update_track("rec1", "0", "Alice", False)
         reloaded = Project.load(studio_dir / "project.json")

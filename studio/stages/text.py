@@ -458,7 +458,11 @@ def _load_speaker_turns(project: Project, transcript: Transcript) -> list[dict[s
 def _identify_speaker_names(
     turns: list[dict[str, Any]], provider: LlamaProvider, language: str
 ) -> dict[str, str]:
-    labels = sorted({str(t["speaker"]) for t in turns if t.get("speaker")})
+    labels = sorted({
+        str(t["speaker"])
+        for t in turns
+        if t.get("speaker") and str(t["speaker"]).strip().lower() not in {"unknown", "overlap"}
+    })
     if not labels:
         return {}
     sample = "\n".join(f"{t['speaker']}: {t['text']}" for t in turns[:40])

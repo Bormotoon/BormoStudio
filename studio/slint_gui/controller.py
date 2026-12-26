@@ -1026,6 +1026,10 @@ class StudioController:
             )
 
     def _save_all_settings(self) -> None:
+        if self._setting_errors:
+            bad_keys = ", ".join(sorted(self._setting_errors))
+            self.window.settings_status = f"Fix invalid settings before saving: {bad_keys}"
+            return
         if not self._edited_settings:
             self.window.settings_status = "No changes to save."
             return
@@ -1884,7 +1888,10 @@ class StudioController:
                         known_speakers.append(str(turn["speaker"]))
             except (OSError, ValueError):
                 pass
-        unique_speakers = sorted({sp for sp in known_speakers if sp.strip()})
+        unique_speakers = sorted({
+            sp for sp in known_speakers
+            if sp.strip() and sp.strip().lower() not in {"unknown", "overlap"}
+        })
         cam_rows = [
             self.ui.SpeakerCamRow(
                 speaker=sp, camera=str(project.speaker_cameras.get(sp, ""))

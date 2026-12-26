@@ -151,6 +151,8 @@ def test_text_stage_reads_real_diarization_and_speaker_names_schema(tmp_path: Pa
         [
             SpeakerTurn(0.0, 5.0, "SPEAKER_00", "test"),
             SpeakerTurn(5.0, 10.0, "SPEAKER_01", "test"),
+            SpeakerTurn(10.0, 11.0, "unknown", "test"),
+            SpeakerTurn(11.0, 12.0, "overlap", "test"),
         ],
     )
 
@@ -203,3 +205,10 @@ def test_text_stage_reads_real_diarization_and_speaker_names_schema(tmp_path: Pa
     assert "Bob" in content
     assert "Alice" in content
     assert any("Bob" in p and "Alice" in p for p in seen_prompts)
+    naming_prompts = [p for p in seen_prompts if "technical speaker labels" in p]
+    assert naming_prompts
+    assert "unknown" not in naming_prompts[0].splitlines()[0].lower()
+    assert "overlap" not in naming_prompts[0].splitlines()[0].lower()
+    assert "SPEAKER_00, SPEAKER_01" in naming_prompts[0]
+    assert "SPEAKER_01, unknown" not in naming_prompts[0]
+    assert "overlap" not in naming_prompts[0]
