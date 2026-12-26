@@ -251,7 +251,8 @@
 
 ## ФАЗА 3 — Экосистема, AI-агент (MCP), Zero-CLI установка и автоматизация
 
-- [ ] **T17. Встроенный MCP-сервер (`bstudio mcp`) для управления BormoStudio из AI-агентов**
+- [x] **T17. Встроенный MCP-сервер (`bstudio mcp`) для управления BormoStudio из AI-агентов**
+  - Evidence: `studio/mcp/__init__.py`, `studio/mcp/server.py`, `studio/cli/main.py`, `tests/cli/test_mcp_server.py`. `pytest -q` -> 1/1 passed (stdio JSON-RPC roundtrip covering `initialize`, `tools/list` 10 tools, `studio_scan`, `studio_get_transcript`, `studio_search`, `studio_review_cut`, `studio_create_reel`, `studio_get_publish_pack`, `studio_set_cameras`, path-traversal rejection); `ruff` clean; `mypy` clean (3 files); 0 forbidden markers. Audit fixed: `inspect_compute()` dict return & `DetectedRecipe.to_dict()`.
   - **Файлы:** `[NEW] studio/mcp/__init__.py`, `[NEW] studio/mcp/server.py`, `studio/cli/main.py`, `tests/cli/test_mcp_server.py`.
   - **Реализация:**
     - Реализовать чистый JSON-RPC 2.0 / MCP stdio-сервер (`studio/mcp/server.py`, без тяжёлых обязательных зависимостей — чистый stdlib поверх спецификации MCP `initialize`, `tools/list`, `tools/call`, `resources/list`, `resources/read`).

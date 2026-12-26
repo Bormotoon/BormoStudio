@@ -955,6 +955,8 @@ def build_parser() -> argparse.ArgumentParser:
     search.add_argument("--embeddings", action="store_true")
     search.add_argument("--base-url", default="")
     search.add_argument("--json", action="store_true")
+    mcp = commands.add_parser("mcp", help="run built-in stdio MCP JSON-RPC server")
+    mcp.add_argument("--root", type=Path, default=Path.cwd())
     return parser
 
 
@@ -1194,6 +1196,10 @@ def _main(argv: Sequence[str] | None = None) -> int:
         return _handle_profile(args)
     if args.command == "search":
         return _handle_search(args)
+    if args.command == "mcp":
+        from studio.mcp.server import serve_stdio
+
+        return serve_stdio(args.root.resolve())
     if args.command == "auto":
         from studio.core.recipes import (
             detect_recipe,
