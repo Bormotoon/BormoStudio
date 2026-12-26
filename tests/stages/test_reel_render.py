@@ -365,3 +365,125 @@ def test_title_layout_batch_tracking_subtracts_title_band(
     ReelRenderStage().run(StageContext(project, settings, project.work_dir))
     expected_h = 320 - title_band_height(settings["reels"])
     assert seen_heights == [expected_h, expected_h]
+
+
+def test_timeline_single_camera_reels_use_batch_tracking_and_single_pass(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from studio.core.project import Asset, AssetKind, AssetRole
+    from studio.core.timeline import SourcePlacement
+    from studio.stages import reel_render as rr
+
+    camera = tmp_path / "cam_a.mp4"
+    _make_test_program(camera, duration_s=5.0)
+    transcript_path = tmp_path / "timeline.json"
+    Transcript(
+        camera, "en", 5.0,
+        [
+            Segment(0.2, 1.2, (Word("one", 0.2, 1.2),)),
+            Segment(1.6, 2.6, (Word("two", 1.6, 2.6),)),
+            Segment(3.0, 4.0, (Word("three", 3.0, 4.0),)),
+        ],
+        time_domain=TimeDomain.TIMELINE,
+    ).save(transcript_path)
+    moments = tmp_path / "moments.json"
+    moments.write_text(json.dumps([
+        {"start": 0.2, "end": 1.2, "candidate_id": "keep1", "title": "Keep 1"},
+        {"start": 1.6, "end": 2.6, "candidate_id": "drop_face", "title": "Drop Face"},
+        {"start": 3.0, "end": 4.0, "candidate_id": "keep2", "title": "Keep 2"},
+    ]))
+    project = Project(
+        tmp_path,
+        tmp_path / "work",
+        assets=[
+            Asset(
+                "cam_a",
+                Path("cam_a.mp4"),
+                AssetKind.VIDEO,
+                AssetRole.CAMERA,
+                manual={"media_info": {"audio_codec": "aac"}},
+            )
+        ],
+        placements=[SourcePlacement("cam_a", offset_s=0.0, in_s=0.5, duration_s=4.5, k=1.0)],
+        transcripts={"timeline": transcript_path},
+        outputs={"reels": [moments]},
+    )
+
+    batch_calls: list[list[dict[str, object]]] = []
+    single_pass_calls: list[tuple[Path, float, float]] = []
+    fallback_calls: list[str] = []
+
+    def _fake_worker(request: dict[str, object], timeout: float = 3600) -> dict[str, object]:
+        assert request["mode"] == "track_batch"
+        items = request["items"]
+        assert isinstance(items, list)
+        batch_calls.append(items)
+        return {
+            "items": {
+                item["id"]: {
+                    "filter": None,
+                    "face_rate": 0.05 if item["id"] == "reel-002" else 0.9,
+                    "plan": "crop",
+                }
+                for item in items
+            }
+        }
+
+    orig_single_pass = rr.render_edited_reel_single_pass
+
+    def _spy_single_pass(
+        source: Path,
+        output: Path,
+        start: float,
+        duration: float,
+        fps: str,
+        area_settings: dict[str, object],
+        **kwargs: object,
+    ) -> dict[str, object]:
+        single_pass_calls.append((source, start, duration))
+        return orig_single_pass(
+            source, output, start, duration, fps, area_settings, **kwargs  # type: ignore[arg-type]
+        )
+
+    def _spy_fallback(*args: object, **kwargs: object) -> None:
+        fallback_calls.append("render_reel_source")
+        raise AssertionError("render_reel_source should not run for single-camera TIMELINE reels")
+
+    monkeypatch.setattr(rr, "run_vision_worker", _fake_worker)
+    monkeypatch.setattr(rr, "render_edited_reel_single_pass", _spy_single_pass)
+    monkeypatch.setattr(rr, "render_reel_source", _spy_fallback)
+
+    settings: dict[str, dict[str, object]] = {
+        "reels": {
+            "render": True,
+            "tracking": True,
+            "framing": "crop",
+            "face_min_ratio": 0.3,
+            "render_rejected": False,
+            "width": 180,
+            "height": 320,
+            "loudness_lufs": 0,
+            "covers": False,
+            "preview_reel": False,
+            "min_score": 0,
+            "min_duration_s": 0,
+        }
+    }
+    output = ReelRenderStage().run(StageContext(project, settings, project.work_dir))
+
+    # Batch tracking ran once across all 3 reels using the camera source with in_s=0.5 offset.
+    assert len(batch_calls) == 1
+    assert [item["id"] for item in batch_calls[0]] == ["reel-001", "reel-002", "reel-003"]
+    assert all(Path(str(item["video"])) == camera.resolve() for item in batch_calls[0])
+    assert batch_calls[0][0]["start"] == pytest.approx(0.7, abs=0.25)
+
+    # Single-pass ran only for the 2 accepted reels; reel-002 was rejected before ffmpeg.
+    assert len(single_pass_calls) == 2
+    assert fallback_calls == []
+
+    report = json.loads(next(p for p in output.artifacts if p.name == "render.json").read_text())
+    assert [row["candidate_id"] for row in report["reels"]] == ["keep1", "keep2"]
+    rejected_path = next(p for p in output.artifacts if p.name == "rejected.json")
+    rejected = json.loads(rejected_path.read_text())
+    assert [row["candidate_id"] for row in rejected] == ["drop_face"]
+    assert rejected[0]["encoded"] is False

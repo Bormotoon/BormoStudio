@@ -36,7 +36,7 @@ from studio.reels.markdown import write_reel_instagram_txt, write_reel_markdown
 from studio.reels.subtitle_sync import TimedWord as SyncWord
 from studio.reels.subtitle_sync import heard_words, judge, load_model
 from studio.stages.base import Decision, GpuUse, Requirement, StageContext, StageOutput
-from studio.stages.program import render_project_program
+from studio.stages.program import ProgramPiece, program_pieces, render_project_program
 from studio.stages.reel_codec import encoder_report, video_codec_args
 from studio.stages.reel_finish import (
     check_clip,
@@ -198,7 +198,20 @@ class ReelRenderStage:
             warnings.append(f"speaker turns unavailable for captions: {exc}")
         batch_tracking: dict[str, dict[str, Any]] = {}
         program_media = next(iter(context.project.outputs.get("program", ())), None)
-        if settings.get("tracking", False) and len(moments) > 1 and program_media is not None:
+        timeline_pieces: dict[str, ProgramPiece] = {}
+        if transcript.time_domain is TimeDomain.TIMELINE:
+            for number, moment in enumerate(moments, 1):
+                stem = f"reel-{number:03d}"
+                reasons = quality_reasons(moment, filters)
+                if reasons and not settings.get("render_rejected", False):
+                    continue
+                b_start, b_end = intervals[number - 1]
+                piece = _single_source_piece(
+                    context.project, b_start, b_end, context.settings, stem=stem
+                )
+                if piece is not None:
+                    timeline_pieces[stem] = piece
+        if settings.get("tracking", False) and len(moments) > 1:
             batch_items: list[tuple[str, Path, float, float, int, int]] = []
             for number, moment in enumerate(moments, 1):
                 stem = f"reel-{number:03d}"
@@ -216,9 +229,19 @@ class ReelRenderStage:
                 th = int(reel_cfg.get("height", 1920))
                 if layout_cfg == "title":
                     th -= title_band_height(reel_cfg)
-                batch_items.append(
-                    (stem, program_media, b_start, max(0.01, b_end - b_start), tw, th)
-                )
+                if transcript.time_domain is TimeDomain.EDITED and program_media is not None:
+                    batch_items.append(
+                        (stem, program_media, b_start, max(0.01, b_end - b_start), tw, th)
+                    )
+                elif transcript.time_domain is TimeDomain.TIMELINE:
+                    span = _single_source_span(
+                        context.project, b_start, b_end, context.settings, stem=stem
+                    )
+                    if span is not None:
+                        src_path, f_start, f_end = span
+                        batch_items.append(
+                            (stem, src_path, f_start, max(0.01, f_end - f_start), tw, th)
+                        )
             if len(batch_items) > 1:
                 context.progress(0.05, f"tracking {len(batch_items)} reels")
                 batch_tracking = tracking_filter_batch(batch_items, settings)
@@ -278,6 +301,23 @@ class ReelRenderStage:
             frame: Path | None = None
             source_size: list[int | None] | None = None
             framing_report: dict[str, object] = {"tracking": "disabled"}
+            precomputed = batch_tracking.get(stem)
+            if layout != "audiogram" and isinstance(precomputed, dict):
+                pre_face = precomputed.get("face_rate")
+                minimum = float(settings.get("face_min_ratio", 0.3))
+                if (isinstance(pre_face, (int, float)) and minimum > 0
+                        and pre_face < minimum and not reasons
+                        and not settings.get("render_rejected", False)):
+                    reasons.append(f"face ratio {pre_face:.2f} < {minimum:.2f}")
+                    local_rejected.append({
+                        "reel": stem, "candidate_id": moment.get("candidate_id"),
+                        "start": moment["start"], "end": moment["end"],
+                        "title": moment.get("title"), "score": moment.get("score"),
+                        "reasons": reasons, "encoded": False})
+                    return {"artifacts": local_artifacts, "warnings": local_warnings,
+                            "rejected": local_rejected, "sync": local_sync,
+                            "entry": None, "finished": None}
+            tl_piece = timeline_pieces.get(stem)
             if layout == "audiogram":
                 with tempfile.TemporaryDirectory(prefix="bstudio-reel-audio-") as temporary:
                     audio = Path(temporary) / "audio.wav"
@@ -306,7 +346,46 @@ class ReelRenderStage:
                     area,
                     title=title if layout == "title" else "",
                     title_settings=reel if layout == "title" else None,
-                    precomputed_tracking=batch_tracking.get(stem),
+                    precomputed_tracking=precomputed,
+                )
+            elif (
+                transcript.time_domain is TimeDomain.TIMELINE
+                and tl_piece is not None
+                and tl_piece.video is not None
+            ):
+                # Single-pass fast path for single-camera TIMELINE reels (Short Clips).
+                frame = folder / f"{stem}-frame.jpg"
+                render_cover(tl_piece.video, frame, tl_piece.video_in_s + tl_piece.duration_s / 3)
+                local_artifacts.append(frame)
+                try:
+                    p_info = probe(tl_piece.video)
+                    source_size = [p_info.width, p_info.height]
+                except (OSError, RuntimeError, ValueError):
+                    source_size = None
+                framing = str(reel.get("framing", "source"))
+                area = ({**reel, "height": int(reel.get("height", 1920))
+                         - title_band_height(reel)} if layout == "title" else reel)
+                if layout == "title" and framing == "source":
+                    area["framing"] = "fit"
+                separate_audio = (
+                    tl_piece.audio is not None
+                    and (
+                        tl_piece.audio != tl_piece.video
+                        or abs(tl_piece.video_in_s - tl_piece.audio_in_s) > 1e-4
+                    )
+                )
+                framing_report = render_edited_reel_single_pass(
+                    tl_piece.video,
+                    video,
+                    tl_piece.video_in_s,
+                    tl_piece.duration_s,
+                    fps,
+                    area,
+                    title=title if layout == "title" else "",
+                    title_settings=reel if layout == "title" else None,
+                    precomputed_tracking=precomputed,
+                    audio_source=tl_piece.audio if separate_audio else None,
+                    audio_start=tl_piece.audio_in_s if separate_audio else None,
                 )
             else:
                 render_reel_source(context.project, context.settings, transcript,
@@ -331,7 +410,7 @@ class ReelRenderStage:
                         title=title if layout == "title" else "",
                         title_duration=duration,
                         title_settings=reel if layout == "title" else None,
-                        precomputed_tracking=batch_tracking.get(stem),
+                        precomputed_tracking=precomputed,
                     )
                     framed.replace(video)
             if layout != "audiogram":
@@ -786,6 +865,49 @@ def _framing_filter_expr(
     return filters, tracking, found, width, height
 
 
+def _single_source_piece(
+    project: Project,
+    start: float,
+    end: float,
+    settings: dict[str, Any],
+    *,
+    stem: str = "reel",
+) -> ProgramPiece | None:
+    """Return the sole ``ProgramPiece`` when ``[start, end]`` maps to one camera at k≈1."""
+    if not project.placements:
+        return None
+    try:
+        edit = reel_camera_plan(project, settings, EditMap(stem, (KeepRange(start, end),)))
+        pieces = program_pieces(project, edit, picture_shifts(project, settings))
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if len(pieces) != 1:
+        return None
+    piece = pieces[0]
+    if piece.video is None or not piece.video.is_file():
+        return None
+    if abs(piece.rate - 1.0) > 1e-4:
+        return None
+    if piece.audio is not None and not piece.audio.is_file():
+        return None
+    return piece
+
+
+def _single_source_span(
+    project: Project,
+    start: float,
+    end: float,
+    settings: dict[str, Any],
+    *,
+    stem: str = "reel",
+) -> tuple[Path, float, float] | None:
+    """When a TIMELINE interval is covered by one camera at k≈1, return (file, start, end)."""
+    piece = _single_source_piece(project, start, end, settings, stem=stem)
+    if piece is None or piece.video is None:
+        return None
+    return piece.video, piece.video_in_s, piece.video_in_s + piece.duration_s
+
+
 def render_edited_reel_single_pass(
     source: Path,
     output: Path,
@@ -797,6 +919,8 @@ def render_edited_reel_single_pass(
     title: str = "",
     title_settings: dict[str, Any] | None = None,
     precomputed_tracking: dict[str, Any] | None = None,
+    audio_source: Path | None = None,
+    audio_start: float | None = None,
 ) -> dict[str, object]:
     """Encode trim + fps + framing/tracking + optional title band in ONE ffmpeg pass."""
     frame_filter, tracking, found, width, height = _framing_filter_expr(
@@ -815,34 +939,37 @@ def render_edited_reel_single_pass(
             chain.append(f"pad={tw}:{th}:0:{band}:color={background},setsar=1")
             if title:
                 chain.append(title_filter(Path(temporary), title, duration, title_settings))
-        result = run_logged(
-            [
-                "ffmpeg",
-                "-nostdin",
-                "-v",
-                "error",
-                "-y",
-                "-ss",
-                f"{start:.6f}",
-                "-i",
-                str(source),
-                "-t",
-                f"{duration:.6f}",
-                "-map",
-                "0:v:0",
-                "-map",
-                "0:a:0?",
-                "-vf",
-                ",".join(chain),
-                *video_codec_args(codec_settings),
-                "-c:a",
-                "aac",
-                "-movflags",
-                "+faststart",
-                str(output),
-            ],
-            timeout=max(600, duration * 20),
-        )
+        cmd = [
+            "ffmpeg",
+            "-nostdin",
+            "-v",
+            "error",
+            "-y",
+            "-ss",
+            f"{start:.6f}",
+            "-i",
+            str(source),
+        ]
+        if audio_source is not None:
+            a_start = start if audio_start is None else audio_start
+            cmd.extend(["-ss", f"{a_start:.6f}", "-i", str(audio_source)])
+            maps = ["-map", "0:v:0", "-map", "1:a:0?"]
+        else:
+            maps = ["-map", "0:v:0", "-map", "0:a:0?"]
+        cmd.extend([
+            "-t",
+            f"{duration:.6f}",
+            *maps,
+            "-vf",
+            ",".join(chain),
+            *video_codec_args(codec_settings),
+            "-c:a",
+            "aac",
+            "-movflags",
+            "+faststart",
+            str(output),
+        ])
+        result = run_logged(cmd, timeout=max(600, duration * 20))
         if result.returncode:
             raise RuntimeError(result.stderr)
     return {"tracking": tracking, "width": width, "height": height, **found}
