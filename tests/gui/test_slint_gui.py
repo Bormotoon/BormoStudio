@@ -200,18 +200,24 @@ def test_slint_multicam_preview_timeline_and_enhance_availability(tmp_path: Path
     assert win.enhance_status_msg != ""
 
 
-def test_polling_stays_alive_while_pending_jobs_exist(tmp_path: Path) -> None:
+def test_polling_stays_alive_while_pending_jobs_exist(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(StudioController, "_rescan_llm_async", lambda self: None)
     ui_mod, win = load_slint_ui()
     ctrl = StudioController(ui_mod, win, prefs_path=tmp_path / "ui_prefs.json")
-    ctrl._pending_jobs = 1
-    ctrl._start_polling()
-    ctrl._drain_events()
-    assert ctrl._poll_timer.running is True
+    try:
+        ctrl._pending_jobs = 1
+        ctrl._start_polling()
+        ctrl._drain_events()
+        assert ctrl._poll_timer.running is True
 
-    ctrl._events.put(("job_done", None))
-    ctrl._drain_events()
-    assert ctrl._pending_jobs == 0
-    assert ctrl._poll_timer.running is False
+        ctrl._events.put(("job_done", None))
+        ctrl._drain_events()
+        assert ctrl._pending_jobs == 0
+        assert ctrl._poll_timer.running is False
+    finally:
+        ctrl.cleanup()
 
 
 def test_ui_prefs_migration_from_legacy_dir(tmp_path: Path) -> None:
