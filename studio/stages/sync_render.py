@@ -795,15 +795,17 @@ def mix_clips_on_timeline(
             f"adelay={delay_arg}:all=1[a{i}]"
         )
         mix_labels.append(f"[a{i}]")
+    total_samples = max(1, round(total_duration * sample_rate))
+    pad_samples = total_samples + max(4800, round(0.1 * sample_rate))
     filter_parts.append(
         f"{''.join(mix_labels)}amix=inputs={len(clips)}:duration=longest:normalize=0,"
         # Sum in float so the mix itself never clips, then bound the result at
         # full scale before it reaches an integer codec.
         "aformat=sample_fmts=fltp,"
-        f"apad=whole_dur={total_duration + 0.1:.6f},"
+        f"apad=whole_len={pad_samples},"
         "alimiter=level_in=1:level_out=1:limit=1.0:attack=5:release=50:"
         "level=disabled:latency=1,"
-        f"atrim=0:{total_duration:.6f},asetpts=PTS-STARTPTS[out]"
+        f"asetpts=PTS-STARTPTS,atrim=start_sample=0:end_sample={total_samples}[out]"
     )
     filter_complex = ";".join(filter_parts)
 

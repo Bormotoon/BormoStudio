@@ -39,6 +39,8 @@ def _make_video(
         "ffmpeg", "-nostdin", "-v", "error", "-y",
         "-f", "lavfi", "-i", f"testsrc2=s=320x180:r=25:d={duration}",
         "-f", "lavfi", "-i", f"sine=f=440:r=48000:d={duration}",
+        "-vf",
+        f"setparams=color_primaries={primaries}:color_trc={transfer}:colorspace={colorspace}",
         "-c:v", "libx264", "-preset", "ultrafast",
         "-pix_fmt", pix_fmt,
         "-color_primaries", primaries,
