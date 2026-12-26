@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Documentation & Usage Guide
+    url: https://github.com/Bormotoon/BormoStudio/blob/main/docs/USAGE.md
+    about: Full reference for all pipeline stages, settings, and CLI commands.
+  - name: Support Development
+    url: https://www.donationalerts.com/r/bormotoon
+    about: Support BormoStudio development with a coffee.

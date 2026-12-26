@@ -1,0 +1,53 @@
+name: Bug Report
+description: Report a bug, crash, sync issue, or unexpected output in BormoStudio
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping improve **BormoStudio**! Please fill out the details below so we can reproduce the issue quickly.
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and what you expected to happen instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: CLI command or GUI steps, plus the media setup (e.g., 2 cameras + Zoom WAV, HDR footage, etc.).
+      placeholder: |
+        1. Run `bstudio auto ./my_episode`
+        2. Stage `sync` fails with ...
+    validations:
+      required: true
+  - type: dropdown
+    id: interface
+    attributes:
+      label: Interface used
+      options:
+        - Desktop GUI (Slint)
+        - CLI (`bstudio`)
+        - MCP Server (`bstudio mcp`)
+        - Watch Folder (`bstudio watch`)
+        - Subtitle Editor
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Environment (`bstudio doctor` output)
+      description: Paste the output of `bstudio doctor` (redact personal usernames/paths if needed).
+      render: shell
+    validations:
+      required: false
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs or traceback
+      description: Paste the error output or tail of `_studio/logs/`.
+      render: shell
+    validations:
+      required: false
