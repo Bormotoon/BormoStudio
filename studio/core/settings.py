@@ -276,6 +276,8 @@ class SpeakerSettings:
     cascade_min_source_s: float = 30.0
     # Language model of the cascade when Studio does not own a llama server.
     base_url: str = ""
+    profile: str = ""
+    update_profile_voices: bool = False
 
 
 @dataclass(slots=True)
@@ -669,6 +671,8 @@ LATER_DEFAULTS: dict[str, Any] = {
     "speakers.cascade_llm": True,
     "speakers.cascade_min_source_s": 30.0,
     "speakers.base_url": "",
+    "speakers.profile": "",
+    "speakers.update_profile_voices": False,
     "roughcut.llm_slips_min_confidence": None,
 }
 # Kept under a section whose stage does not read them. The lip-sync calibration
@@ -842,6 +846,10 @@ def validate_settings(settings: Settings) -> None:
     _non_negative("speakers.margin_db", settings.speakers.margin_db)
     if settings.speakers.num_speakers < 0:
         raise SettingsError("speakers.num_speakers must be 0 (automatic) or a count")
+    if "\x00" in settings.speakers.profile or "\n" in settings.speakers.profile or (
+        ".." in settings.speakers.profile
+    ):
+        raise SettingsError("speakers.profile must be a valid profile name")
     _positive("speakers.step_s", settings.speakers.step_s)
     _non_negative("speakers.cascade_min_source_s", settings.speakers.cascade_min_source_s)
     _non_negative("speakers.min_turn_s", settings.speakers.min_turn_s)

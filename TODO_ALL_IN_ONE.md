@@ -186,7 +186,8 @@
     - **Бренд-слой** (`studio/core/branding.py`): `program.watermark_path`, `program.watermark_position` (`top_right|top_left|bottom_right|bottom_left`), `program.watermark_opacity`, `program.intro_path`, `program.outro_path` (и аналогично `reels.watermark_path`). Интро/аутро приводятся к разрешению/fps/48кГц проекта и склеиваются с мягким кроссфейдом звука, при этом `edited`-транскрипт и YouTube-главы сдвигаются на точную длительность интро.
   - **Критерий приёмки и тесты:** реальный рендер `program.mp4` с 2 вырезками и `auto_punch_in=True` (проверка изменения кропа между склейками и точной длительности); тест генерации и вжигания Lower Thirds (кириллица + отсутствие перекрытий); тест интро+выпуск+аутро+логотип со сдвигом таймкодов глав.
 
-- [ ] **T12. Профили шоу (Show Profiles) и кросс-проектная память голосов ведущих**
+- [x] **T12. Профили шоу (Show Profiles) и кросс-проектная память голосов ведущих**
+  - Evidence: `studio/core/profiles.py`, `studio/stages/speakers.py`, `studio/cli/main.py`, `studio/core/settings.py`, `studio/core/settings_schema.py`, `tests/core/test_profiles.py`. `pytest -q` -> 11/11 passed (CRUD, Cyrillic slug, cross-project MFCC voice matching, `test_later_defaults.py`, `test_speaker_identity.py`); `ruff` clean; `mypy` clean (5 files); 0 forbidden markers. Audit fixed: undefined `_project_for_source` -> `Project.load(work_dir / "project.json")` in `cli/main.py`.
   - **Файлы:** `[NEW] studio/core/profiles.py`, `studio/stages/speaker_identity.py`, `studio/stages/speakers.py`, `studio/cli/main.py`, `studio/slint_gui/ui/app.slint`, `studio/slint_gui/controller.py`, `studio/slint_gui/i18n.py`, `studio/slint_gui/ui/i18n.slint`, `tests/core/test_profiles.py`.
   - **Реализация:**
     - Профили шоу в `user_config_dir(APP) / "profiles" / "<slug>.yaml"` + голосовая библиотека `profiles/<slug>.voices.json`.

@@ -932,6 +932,22 @@ def build_parser() -> argparse.ArgumentParser:
     auto.add_argument("--json", action="store_true")
     auto.add_argument("--cancel-file", type=Path)
     auto.add_argument("--set", action="append", default=[])
+    profile = commands.add_parser("profile", help="manage show profiles and speaker voice memory")
+    profile_cmds = profile.add_subparsers(dest="profile_command", required=True)
+    p_list = profile_cmds.add_parser("list", help="list saved show profiles")
+    p_list.add_argument("--json", action="store_true")
+    p_create = profile_cmds.add_parser("create", help="create or update a show profile")
+    p_create.add_argument("name")
+    p_create.add_argument("--from", dest="from_project", type=Path, default=None)
+    p_create.add_argument("--set", action="append", default=[])
+    p_apply = profile_cmds.add_parser("apply", help="apply a show profile to a project")
+    p_apply.add_argument("profile")
+    p_apply.add_argument("project", type=Path)
+    p_enroll = profile_cmds.add_parser(
+        "enroll-voices", help="save speaker voice signatures from a project into a profile"
+    )
+    p_enroll.add_argument("project", type=Path)
+    p_enroll.add_argument("profile")
     return parser
 
 
@@ -1167,6 +1183,8 @@ def _main(argv: Sequence[str] | None = None) -> int:
                 flush=True,
             )
         return status
+    if args.command == "profile":
+        return _handle_profile(args)
     if args.command == "auto":
         from studio.core.recipes import (
             detect_recipe,
@@ -1297,6 +1315,100 @@ def _main(argv: Sequence[str] | None = None) -> int:
         }
     print(json.dumps(data, ensure_ascii=False, indent=2) if args.json else data)
     return 0
+
+
+def _handle_profile(args: argparse.Namespace) -> int:
+    from studio.core.media import decode_audio_f32
+    from studio.core.profiles import (
+        apply_profile_to_settings,
+        enroll_voice,
+        list_profiles,
+        save_profile,
+    )
+    from studio.core.settings_store import save_settings
+    from studio.stages.speaker_identity import voice_signature
+    from studio.stages.speakers import microphone_tracks, recorder_audio
+
+    sub = args.profile_command
+    if sub == "list":
+        profiles = list_profiles()
+        data = [
+            {
+                "slug": p.slug,
+                "name": p.name,
+                "updated_at": p.updated_at,
+                "speaker_cameras": p.speaker_cameras,
+            }
+            for p in profiles
+        ]
+        if args.json:
+            print(json.dumps(data, ensure_ascii=False, indent=2))
+        else:
+            for item in data:
+                print(f"{item['slug']}: {item['name']}")
+        return 0
+
+    if sub == "create":
+        base_settings: dict[str, Any] = {}
+        cams: dict[str, str] = {}
+        if args.from_project is not None:
+            proj_dir = args.from_project.resolve()
+            settings_file = proj_dir / "_studio" / "settings.yaml"
+            if not settings_file.is_file():
+                settings_file = proj_dir / "settings.yaml"
+            if settings_file.is_file():
+                base_settings = _settings(settings_file, args.set)
+            elif args.set:
+                base_settings = _settings(proj_dir / "settings.yaml", args.set)
+            prog = base_settings.get("program", {})
+            if isinstance(prog, dict) and isinstance(prog.get("speaker_cameras"), dict):
+                cams = {str(k): str(v) for k, v in prog["speaker_cameras"].items()}
+        elif args.set:
+            base_settings = _settings(Path("/nonexistent-profile-settings.yaml"), args.set)
+        profile = save_profile(args.name, base_settings, speaker_cameras=cams)
+        print(f"saved profile {profile.slug} ({profile.name})")
+        return 0
+
+    if sub == "apply":
+        proj_dir = args.project.resolve()
+        work_dir = proj_dir if (proj_dir / "project.json").is_file() else proj_dir / "_studio"
+        settings_file = work_dir / "settings.yaml"
+        current = _settings(settings_file, [])
+        merged = apply_profile_to_settings(args.profile, current)
+        save_settings(settings_file, merged)
+        print(f"applied profile {args.profile} to {settings_file}")
+        return 0
+
+    if sub == "enroll-voices":
+        proj_dir = args.project.resolve()
+        work_dir = proj_dir if (proj_dir / "project.json").is_file() else proj_dir / "_studio"
+        project = Project.load(work_dir / "project.json")
+        settings = _settings(project.work_dir / "settings.yaml", [])
+        sp_raw = settings.get("speakers", {})
+        sp_conf = sp_raw if isinstance(sp_raw, dict) else {}
+        tracks = microphone_tracks(project, sp_conf)
+        assets = {a.id: a for a in project.assets}
+        enrolled: list[str] = []
+        for track_id, speaker in tracks.items():
+            if not speaker or speaker.startswith(("SPEAKER_", "mic", "track")):
+                continue
+            asset_id, ch_text = track_id.rsplit(":", 1)
+            asset = assets.get(asset_id)
+            if asset is None:
+                continue
+            audio_path = recorder_audio(project, asset)
+            n_ch = int(asset.manual.get("media_info", {}).get("audio_channels") or 1)
+            pan = f"pan=mono|c0=c{int(ch_text)}" if n_ch > 1 else None
+            samples = decode_audio_f32(audio_path, sample_rate=16000, channels=1, pan=pan,
+                                       duration_s=120.0)
+            sig = voice_signature(samples)
+            if sig is not None:
+                enroll_voice(args.profile, speaker, mfcc=sig)
+                enrolled.append(speaker)
+        print(f"enrolled {len(enrolled)} voice(s) into {args.profile}: {', '.join(enrolled)}")
+        return 0
+
+    raise ValueError(f"unknown profile command: {sub}")
 
 
 if __name__ == "__main__":

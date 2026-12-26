@@ -144,12 +144,25 @@ class SpeakersStage:
                       for asset in project.assets if asset.id in selected]
         from studio.core.settings import fingerprint_view
 
+        profile_digest = ""
+        profile_name = str(conf.get("profile", "") or "").strip()
+        if profile_name:
+            try:
+                from studio.core.profiles import voices_path
+
+                vp = voices_path(profile_name)
+                if vp.is_file():
+                    profile_digest = vp.read_text(encoding="utf-8")
+            except (OSError, ValueError):
+                profile_digest = ""
+
         return stable_fingerprint(
             "speakers-v7", content, tracks, identities, project.placements,
             [warp for warp in project.audio_warp_maps if warp.source_asset_id in selected],
             # num_speakers came later: at its default it leaves results reusable.
             {key: value for key, value in fingerprint_view("speakers", conf).items()
              if not (key == "num_speakers" and not value)},
+            *([] if not profile_digest else [profile_digest]),
             *([] if llm_identity is None else [llm_identity]),
         )
 
@@ -209,6 +222,37 @@ class SpeakersStage:
                 context.project, conf, tracks, signatures, placements,
                 threshold=float(conf.get("match_threshold", 0.9)),
             )
+        profile_slug = str(conf.get("profile", "") or "").strip()
+        profile_matches: dict[str, dict[str, object]] = {}
+        if profile_slug and signatures:
+            from studio.core.profiles import enroll_voice, match_tracks_to_profile
+
+            matched = match_tracks_to_profile(
+                profile_slug,
+                signatures,
+                threshold=float(conf.get("match_threshold", 0.9)),
+            )
+            if matched:
+                old_to_new: dict[str, str] = {}
+                for track_id, (saved_name, score) in matched.items():
+                    if track_id in tracks:
+                        old_label = tracks[track_id]
+                        old_to_new[old_label] = saved_name
+                        profile_matches[track_id] = {
+                            "previous": old_label,
+                            "speaker": saved_name,
+                            "similarity": score,
+                        }
+                if old_to_new:
+                    tracks = {k: old_to_new.get(v, v) for k, v in tracks.items()}
+            if bool(conf.get("update_profile_voices", False)):
+                for track_id, sig in signatures.items():
+                    if sig is None or track_id not in tracks:
+                        continue
+                    speaker_name = tracks[track_id]
+                    if speaker_name.startswith(("SPEAKER_", "mic", "track")):
+                        continue
+                    enroll_voice(profile_slug, speaker_name, mfcc=sig)
         envelopes: dict[str, np.ndarray] = {}
         for track, speaker in tracks.items():
             envelope = lane_envelopes[track]
@@ -240,6 +284,7 @@ class SpeakersStage:
                           "max_gap_s": float(conf.get("max_gap_s", 0.3)),
                           "policy": "isolated A-B-A known-speaker islands only"},
             "identities": identities,
+            "profile_matches": profile_matches or None,
         }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         return StageOutput((output, report, raw_output), {
             "outputs": {**context.project.outputs, "speakers": [output, report],

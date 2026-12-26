@@ -322,6 +322,10 @@ SECTIONS: tuple[Section, ...] = (
             Item("cascade_min_source_s", "Shortest clip to diarize, s"),
             Item("base_url", "Language model address",
                  "Used when Studio does not run its own llama server."),
+            Item("profile", "Show profile",
+                 "Optional show profile slug for cross-project speaker voice recognition."),
+            Item("update_profile_voices", "Update profile voices",
+                 "Saves confirmed speaker voice signatures back into the show profile."),
         )),
     )),
     Section("program", "Review video", (
