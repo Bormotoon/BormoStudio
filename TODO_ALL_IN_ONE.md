@@ -151,7 +151,8 @@
       - `MANIFEST.txt` — краткая человекочитаемая сводка что готово, где лежит и какие предупреждения (если были).
     - Кнопка «Открыть папку экспорта» в Slint GUI (`_open_export_folder`) открывает `READY/` (если она существует).
   - **Критерий приёмки и тесты:** проверка структуры `READY/`, человеческих кириллических имён рилсов без коллизий, валидности всех путей в FCPXML/XMEML из `02_Edit_Projects/` (ни одной битой ссылки на медиа!), идемпотентности при повторном запуске и отсутствии старых удалённых файлов.
-  - [~] **T10. Единый сквозной UX «Одна кнопка» и «Drop Anything» в Slint GUI + `bstudio auto`**
+  - [x] **T10. Единый сквозной UX «Одна кнопка» и «Drop Anything» в Slint GUI + `bstudio auto`**
+    - Evidence: `studio/core/recipes.py`, `studio/cli/main.py`, `studio/slint_gui/controller.py`, `studio/slint_gui/ui/app.slint`, `studio/slint_gui/i18n.py`, `studio/slint_gui/ui/i18n.slint`, `tests/core/test_recipes.py`. `pytest -q` -> 3 passed + 2 i18n passed; `ruff` clean; `mypy` clean (4 files); 0 forbidden markers. Audit fixed: replaced undefined `_run` with `_run_pipeline` in `cli/main.py` and fixed mypy `no-redef` in `controller.py`.
   - **Файлы:** `[NEW] studio/core/recipes.py`, `studio/slint_gui/ui/app.slint`, `studio/slint_gui/controller.py`, `studio/slint_gui/i18n.py`, `studio/slint_gui/ui/i18n.slint`, `studio/cli/main.py`, `tests/core/test_recipes.py`, `tests/gui/test_slint_gui.py`.
   - **Реализация:**
     - Создать `studio/core/recipes.py` — детерминированный детектор сценария `detect_recipe(source_paths) -> DetectedRecipe`:
@@ -166,7 +167,7 @@
   - **Критерий приёмки и тесты:** тесты автодетекта для всех 3 типов материала; Slint GUI тесты проверяют одновременное включение `export` + `program` + `reels.render` + `publish_pack` + `deliver` в `build_changes()`; `test_i18n_ru_en_and_slint_keys_are_in_sync` зелёный; сквозной CLI-тест `bstudio auto` на синтетической фикстуре `tools/make_fixtures.py`.
 
 ### Milestone Gate 1 (MG1) — Обязательная остановка и полный прогон Фазы 1
-- [ ] **MG1. Сквозная проверка Фазы 1**
+- [~] **MG1. Сквозная проверка Фазы 1**
   - Прогнать полный `pytest -q` (включая `tests/gui/test_slint_gui.py`), `ruff check studio tools tests`, `mypy studio tools`, `python -m studio.app --check-resources`.
   - Прогнать `bstudio auto` на синтетической мультикам-фикстуре (`tools/make_fixtures.py`): убедиться, что в `READY/` появились валидные `01_Episode/`, `02_Edit_Projects/` (проверить `fcpxml_intervals` + `xmeml_intervals` + существование всех медиассылок), `03_Reels/`, `04_Texts_and_YouTube/`, `05_Thumbnails/`, `MANIFEST.txt`.
   - Запрещено переходить к Фазе 2, пока есть хотя бы 1 падение, предупреждение типизации или незакрытая дыра.

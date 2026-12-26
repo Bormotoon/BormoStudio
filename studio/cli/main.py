@@ -919,6 +919,19 @@ def build_parser() -> argparse.ArgumentParser:
     fetch.add_argument("--json", action="store_true")
     fetch.add_argument("--cancel-file", type=Path)
     fetch.add_argument("--set", action="append", default=[])
+    auto = commands.add_parser(
+        "auto", help="detect scenario and run full production pipeline to READY/"
+    )
+    auto.add_argument("source", type=Path)
+    auto.add_argument(
+        "--only-outputs",
+        default="",
+        help="comma-separated subset of: episode,nle,reels,publish",
+    )
+    auto.add_argument("--dry-run", action="store_true")
+    auto.add_argument("--json", action="store_true")
+    auto.add_argument("--cancel-file", type=Path)
+    auto.add_argument("--set", action="append", default=[])
     return parser
 
 
@@ -1154,6 +1167,48 @@ def _main(argv: Sequence[str] | None = None) -> int:
                 flush=True,
             )
         return status
+    if args.command == "auto":
+        from studio.core.recipes import (
+            detect_recipe,
+            parse_only_outputs,
+            recipe_settings_overlay,
+        )
+        from studio.core.settings_store import save_settings
+
+        source = args.source.resolve()
+        if not source.exists():
+            raise ValueError(f"source path does not exist: {source}")
+        target_dir = source if source.is_dir() else source.parent
+        recipe = detect_recipe([source])
+        only = parse_only_outputs(args.only_outputs)
+        overlay = recipe_settings_overlay(recipe, only_outputs=only)
+        if args.dry_run:
+            payload = {
+                "recipe": recipe.to_dict(),
+                "only_outputs": sorted(only),
+                "settings_overlay": overlay,
+            }
+            if args.json:
+                print(json.dumps(payload, ensure_ascii=False, indent=2), flush=True)
+            else:
+                print(f"{recipe.title_en} ({recipe.id}): {recipe.summary_en}")
+            return 0
+        _project_obj, _project_path, _settings_path = _project(target_dir)
+        save_settings(target_dir / "_studio", overlay)
+        project = _run_pipeline(
+            target_dir,
+            args.set,
+            stream=not args.json,
+            cancel_file=args.cancel_file,
+            auto_fallback=True,
+        )
+        if args.json:
+            print(json.dumps({
+                "recipe": recipe.to_dict(),
+                "only_outputs": sorted(only),
+                "outputs": {k: [str(p) for p in v] for k, v in project.outputs.items()},
+            }, ensure_ascii=False, indent=2), flush=True)
+        return 0
     if args.command == "fetch":
         _, report = _fetch_project(
             args.url, args.destination,

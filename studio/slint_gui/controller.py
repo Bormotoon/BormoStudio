@@ -1080,10 +1080,58 @@ class StudioController:
 
     def build_changes(self) -> dict[str, dict[str, object]]:
         overlay = self._llm_settings_overlay()
-        if str(self.window.mode) == "clips":
+        mode = str(self.window.mode)
+        targets: list[str] = []
+        changes: dict[str, dict[str, object]]
+        if mode in {"all", "full"}:
+            want_ep = bool(self.window.out_episode)
+            want_nle = bool(self.window.out_nle)
+            want_reels = bool(self.window.out_reels)
+            want_pub = bool(self.window.out_publish)
+            if want_nle:
+                if bool(self.window.exp_fcpxml):
+                    targets.append("multicam")
+                if bool(self.window.exp_xmeml):
+                    targets.append("xmeml")
+                if bool(self.window.exp_otio):
+                    targets.append("otio")
+                if not targets:
+                    targets = ["multicam", "xmeml"]
+            changes = {
+                "transcribe": {"language": str(self.window.language)},
+                "sync": {
+                    "mode": str(self.window.sync_mode),
+                    "voice_enhance": str(self.window.sync_enhance),
+                    "crossgate": "auto",
+                },
+                "roughcut": {"enabled": True},
+                "program": {
+                    "enabled": want_ep,
+                    "audio_master": "broadcast",
+                    "loudness_lufs": -14.0,
+                    "hdr_to_sdr": "auto",
+                },
+                "export": {"targets": targets},
+                "reels": {
+                    "enabled": want_reels,
+                    "render": want_reels,
+                    "framing": "crop",
+                    "burn_subtitles": bool(self.window.reels_burn_subs),
+                    "caption_preset": str(self.window.reels_caption_preset or ""),
+                    "caption_ass_style": (
+                        (self._custom_ass_style_value or "custom_subtitles.ass")
+                        if bool(self.window.reels_use_custom_ass)
+                        else ""
+                    ),
+                },
+                "text": {"proofread": want_pub, "article": want_pub},
+                "publish": {"enabled": want_pub, "thumbnails": want_pub},
+                "deliver": {"enabled": True},
+            }
+        elif mode == "clips":
             min_s = float(self.window.reel_min_s)
             max_s = float(max(int(self.window.reel_max_s), int(self.window.reel_min_s) + 5))
-            changes: dict[str, dict[str, object]] = {
+            changes = {
                 "transcribe": {"language": str(self.window.language)},
                 "sync": {"mode": "camera"},
                 "roughcut": {"enabled": False},
@@ -1115,7 +1163,6 @@ class StudioController:
                 },
             }
         else:
-            targets: list[str] = []
             if bool(self.window.exp_fcpxml):
                 targets.append("multicam")
             if bool(self.window.exp_xmeml):
