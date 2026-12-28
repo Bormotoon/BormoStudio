@@ -1,0 +1,26 @@
+sync:
+  mode: auto
+speakers:
+  method: pyannote
+  device: auto
+roughcut:
+  enabled: false
+program:
+  enabled: false
+text:
+  proofread: true
+  article: true
+  term_check: false
+reels:
+  enabled: true
+  render: false
+  layout: audiogram
+  tracking: false
+  loudness_lufs: -16.0
+publish:
+  enabled: true
+  chapters: true
+  social_posts: true
+  thumbnails: false
+deliver:
+  enabled: true

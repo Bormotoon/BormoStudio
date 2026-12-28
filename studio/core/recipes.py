@@ -152,9 +152,12 @@ def recipe_settings_overlay(
     want_publish = "publish" in want
 
     if recipe.id == "audio_podcast":
+        from studio.stages import speaker_backend
+
         return {
             "sync": {"mode": "auto", "crossgate": "auto"},
-            "roughcut": {"enabled": True},
+            "speakers": {"method": "pyannote" if speaker_backend.is_available() else "off"},
+            "roughcut": {"enabled": False},
             "program": {
                 "enabled": False,
                 "audio_master": "podcast",
@@ -163,9 +166,10 @@ def recipe_settings_overlay(
             "export": {"targets": ["fcpxml"] if want_nle else []},
             "reels": {
                 "enabled": want_reels,
-                "render": want_reels,
+                "render": False,
                 "layout": "audiogram",
                 "framing": "crop",
+                "tracking": False,
                 "burn_subtitles": want_reels,
                 "loudness_lufs": -16.0,
             },

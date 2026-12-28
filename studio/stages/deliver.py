@@ -175,6 +175,8 @@ class DeliverStage:
         "export",
         "program",
         "program_subtitles",
+        "speakers",
+        "reels",
         "reel_render",
         "text",
         "publish_pack",
@@ -183,6 +185,8 @@ class DeliverStage:
         "export",
         "program",
         "program_subtitles",
+        "speakers",
+        "reels",
         "reel_render",
         "text",
         "publish_pack",
@@ -206,11 +210,13 @@ class DeliverStage:
                 "export",
                 "program",
                 "program_subtitles",
+                "speakers",
+                "reels",
                 "reel_render",
                 "text",
                 "publish_pack",
             )
-        )
+        ) or ("timeline" in project.transcripts)
         if not has_any:
             return Decision.skip("no finished outputs to deliver yet")
         return Decision.run({})
@@ -223,6 +229,8 @@ class DeliverStage:
             "export",
             "program",
             "program_subtitles",
+            "speakers",
+            "reels",
             "reel_render",
             "text",
             "publish_pack",
@@ -235,11 +243,18 @@ class DeliverStage:
                 else:
                     entries.append([str(p), None, None, None])
             outputs[key] = entries
+        tl_path = project.transcripts.get("timeline")
+        tl_entry = (
+            [str(tl_path), tl_path.stat().st_size, tl_path.stat().st_mtime_ns, file_digest(tl_path)]
+            if tl_path is not None and tl_path.is_file()
+            else None
+        )
         return stable_fingerprint(
-            "deliver-v2",
+            "deliver-v3",
             fingerprint_view("deliver", settings.get("deliver", {})),
             _project_label(project, settings),
             outputs,
+            tl_entry,
         )
 
     def run(self, context: StageContext) -> StageOutput:
@@ -355,6 +370,8 @@ class DeliverStage:
                 _place(path, "04_Texts_and_YouTube", "YouTube_SEO_and_Chapters.md")
             elif path.name == "youtube_chapters.txt":
                 _place(path, "04_Texts_and_YouTube", "YouTube_Chapters.txt")
+            elif path.name == "publish_pack.json":
+                _place(path, "04_Texts_and_YouTube", "Publish_Pack.json")
             elif path.parent.name == "thumbnails" and path.suffix.lower() in {".jpg", ".jpeg",
                                                                               ".png"}:
                 _place(path, "05_Thumbnails", path.name)
@@ -364,10 +381,48 @@ class DeliverStage:
                 continue
             if path.name == "article.md":
                 _place(path, "04_Texts_and_YouTube", "Article.md")
+            elif path.name == "article.json":
+                _place(path, "04_Texts_and_YouTube", "Article.json")
+            elif path.name == "proofread.json":
+                _place(path, "04_Texts_and_YouTube", "Transcript_Proofread.json")
+            elif path.name == "proofread-report.json":
+                _place(path, "04_Texts_and_YouTube", "Proofread_Report.json")
             elif path.suffix.lower() == ".srt":
                 _place(path, "04_Texts_and_YouTube", "Transcript.srt")
             elif path.suffix.lower() == ".txt":
                 _place(path, "04_Texts_and_YouTube", "Transcript.txt")
+
+        for path in project.outputs.get("speakers", ()):
+            if path.is_file() and path.name == "diarization.json":
+                _place(path, "04_Texts_and_YouTube", "diarization.json")
+
+        for path in project.outputs.get("reels", ()):
+            if not path.is_file():
+                continue
+            if path.name == "reels_summary.md":
+                _place(path, "04_Texts_and_YouTube", "Reels_Moments.md")
+            elif path.name == "moments.json":
+                _place(path, "04_Texts_and_YouTube", "Reels_Moments.json")
+            elif path.name == "report.json":
+                _place(path, "04_Texts_and_YouTube", "Reels_Report.json")
+
+        tl_path = project.transcripts.get("timeline")
+        if tl_path is not None and tl_path.is_file():
+            _place(tl_path, "04_Texts_and_YouTube", "Transcript_Raw.json")
+            raw_srt = tl_path.with_suffix(".srt")
+            if raw_srt.is_file():
+                _place(raw_srt, "04_Texts_and_YouTube", "Transcript_Raw.srt")
+            else:
+                try:
+                    from studio.core.transcript import Transcript, to_srt
+
+                    dst_srt = target / "04_Texts_and_YouTube" / "Transcript_Raw.srt"
+                    dst_srt.parent.mkdir(parents=True, exist_ok=True)
+                    dst_srt.write_text(to_srt(Transcript.load(tl_path)), encoding="utf-8")
+                    expected.add(dst_srt)
+                    delivered["04_Texts_and_YouTube"].append("Transcript_Raw.srt")
+                except (OSError, ValueError):
+                    pass
 
         # MANIFEST.txt
         manifest_lines = [

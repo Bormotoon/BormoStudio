@@ -56,7 +56,11 @@ class SpeakersStage:
     def requirements(self, settings: dict[str, Any]) -> list[Requirement]:
         speakers = settings.get("speakers", {})
         if isinstance(speakers, dict) and speakers.get("method") in {"pyannote", "cascade"}:
-            reqs = [Requirement("module", "diarization", "pyannote speaker diarization")]
+            from studio.stages import speaker_backend
+
+            reqs: list[Requirement] = []
+            if not speaker_backend.is_available():
+                reqs.append(Requirement("module", "diarization", "pyannote speaker diarization"))
             if (
                 speakers.get("method") == "cascade"
                 and speakers.get("cascade_llm")
@@ -76,11 +80,11 @@ class SpeakersStage:
         if method == "off":
             return Decision.skip("speaker detection is off")
         if method in {"pyannote", "cascade"}:
-            from studio.modules.manager import ModuleManager
+            from studio.stages import speaker_backend
 
             if "timeline" not in project.transcripts:
                 return Decision.blocked("timeline transcript is missing", "run timeline")
-            if not ModuleManager().installed("diarization"):
+            if not speaker_backend.is_available():
                 return Decision.blocked("diarization module is missing",
                                         "install diarization module")
             return Decision.run({"method": method})
@@ -447,7 +451,16 @@ def diarization_sources(
     primary = transcript.metadata.get("source_asset_id") or _primary_source_id(project)
     placements = {item.asset_id: item for item in project.placements}
     if primary not in placements:
-        raise ValueError("pyannote source placement is missing; run sync")
+        asset = next((item for item in project.assets if item.id == primary), None)
+        if asset is not None and not project.placements:
+            duration = float(
+                asset.manual.get("media_info", {}).get("duration_s") or transcript.duration or 0.0
+            )
+            placements[str(primary)] = SourcePlacement(
+                str(primary), 0.0, 0.0, max(duration, 1e-6), provenance="metadata"
+            )
+        else:
+            raise ValueError("pyannote source placement is missing; run sync")
     roles = {asset.id: asset.role for asset in project.assets}
     others = sorted(
         (item for item in project.placements

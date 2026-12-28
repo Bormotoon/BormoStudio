@@ -124,6 +124,8 @@ def _stage_arbiter_profile(stage_id: str, settings: dict[str, Any]) -> str | Non
         gpu = stage_gpu(stage, settings)
         if gpu is GpuUse.NONE:
             return None
+        if gpu is GpuUse.LLM and not bool((settings.get("llm") or {}).get("managed", False)):
+            return None
         if stage_id in {"sync", "speakers", "program_subtitles", "reel_render"}:
             return profile
     if stage_id == "transcribe":
