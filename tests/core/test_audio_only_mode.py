@@ -154,12 +154,12 @@ def test_deliver_stage_collects_audio_only_outputs_to_custom_folder(tmp_path: Pa
     DeliverStage().run(StageContext(project=project, settings=settings, work_dir=work))
 
     texts = out_desktop / "04_Texts_and_YouTube"
-    assert (texts / "Transcript_Raw.json").is_file()
-    assert (texts / "Transcript_Raw.srt").is_file()
-    assert (texts / "diarization.json").is_file()
-    assert (texts / "Transcript.srt").is_file()
-    assert (texts / "Transcript_Proofread.json").is_file()
-    assert (texts / "Proofread_Report.json").is_file()
+    assert (texts / "01_Whisper" / "transcript.whisper.json").is_file()
+    assert (texts / "01_Whisper" / "transcript.whisper.srt").is_file()
+    assert (texts / "01_Whisper" / "diarization.json").is_file()
+    assert (texts / "02_Proofread" / "transcript.proofread.srt").is_file()
+    assert (texts / "02_Proofread" / "transcript.proofread.json").is_file()
+    assert (texts / "02_Proofread" / "proofread_report.json").is_file()
     assert (texts / "Article.md").is_file()
     assert (texts / "Article.json").is_file()
     assert (texts / "Reels_Moments.md").is_file()

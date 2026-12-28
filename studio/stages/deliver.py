@@ -250,7 +250,7 @@ class DeliverStage:
             else None
         )
         return stable_fingerprint(
-            "deliver-v3",
+            "deliver-v4",
             fingerprint_view("deliver", settings.get("deliver", {})),
             _project_label(project, settings),
             outputs,
@@ -384,17 +384,17 @@ class DeliverStage:
             elif path.name == "article.json":
                 _place(path, "04_Texts_and_YouTube", "Article.json")
             elif path.name == "proofread.json":
-                _place(path, "04_Texts_and_YouTube", "Transcript_Proofread.json")
+                _place(path, "04_Texts_and_YouTube", "02_Proofread/transcript.proofread.json")
             elif path.name == "proofread-report.json":
-                _place(path, "04_Texts_and_YouTube", "Proofread_Report.json")
+                _place(path, "04_Texts_and_YouTube", "02_Proofread/proofread_report.json")
             elif path.suffix.lower() == ".srt":
-                _place(path, "04_Texts_and_YouTube", "Transcript.srt")
+                _place(path, "04_Texts_and_YouTube", "02_Proofread/transcript.proofread.srt")
             elif path.suffix.lower() == ".txt":
-                _place(path, "04_Texts_and_YouTube", "Transcript.txt")
+                _place(path, "04_Texts_and_YouTube", "02_Proofread/transcript.proofread.txt")
 
         for path in project.outputs.get("speakers", ()):
             if path.is_file() and path.name == "diarization.json":
-                _place(path, "04_Texts_and_YouTube", "diarization.json")
+                _place(path, "04_Texts_and_YouTube", "01_Whisper/diarization.json")
 
         for path in project.outputs.get("reels", ()):
             if not path.is_file():
@@ -408,19 +408,26 @@ class DeliverStage:
 
         tl_path = project.transcripts.get("timeline")
         if tl_path is not None and tl_path.is_file():
-            _place(tl_path, "04_Texts_and_YouTube", "Transcript_Raw.json")
+            _place(tl_path, "04_Texts_and_YouTube", "01_Whisper/transcript.whisper.json")
             raw_srt = tl_path.with_suffix(".srt")
             if raw_srt.is_file():
-                _place(raw_srt, "04_Texts_and_YouTube", "Transcript_Raw.srt")
+                _place(raw_srt, "04_Texts_and_YouTube", "01_Whisper/transcript.whisper.srt")
             else:
                 try:
                     from studio.core.transcript import Transcript, to_srt
 
-                    dst_srt = target / "04_Texts_and_YouTube" / "Transcript_Raw.srt"
+                    dst_srt = (
+                        target
+                        / "04_Texts_and_YouTube"
+                        / "01_Whisper"
+                        / "transcript.whisper.srt"
+                    )
                     dst_srt.parent.mkdir(parents=True, exist_ok=True)
                     dst_srt.write_text(to_srt(Transcript.load(tl_path)), encoding="utf-8")
                     expected.add(dst_srt)
-                    delivered["04_Texts_and_YouTube"].append("Transcript_Raw.srt")
+                    delivered["04_Texts_and_YouTube"].append(
+                        "01_Whisper/transcript.whisper.srt"
+                    )
                 except (OSError, ValueError):
                     pass
 
