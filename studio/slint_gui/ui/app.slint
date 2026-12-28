@@ -158,7 +158,7 @@ export component StudioWindow inherits Window {
     in-out property <[CheckRow]> system-checks: [];
 
     // Workflow & batch queue state
-    in-out property <string> mode: "clips";     // "clips" | "multicam"
+    in-out property <string> mode: "clips";     // "all" | "audio" | "clips" | "multicam"
     in-out property <string> manual-path-input: "";
     in-out property <string> youtube-url-input: "";
     in-out property <[QueueItem]> queue-items: [];
@@ -166,6 +166,14 @@ export component StudioWindow inherits Window {
     in-out property <string> source-meta: "";
     in-out property <bool> has-source: false;
     in-out property <string> status-hint: "";
+
+    // Audio-only parameters
+    in-out property <bool> audio-diarize: true;
+    in-out property <bool> audio-proofread: true;
+    in-out property <bool> audio-article: true;
+    in-out property <bool> audio-reels: true;
+    in-out property <bool> audio-audiograms: false;
+    in-out property <bool> audio-publish: true;
 
     // Short Clips parameters
     in-out property <string> language: "ru";
@@ -657,50 +665,73 @@ export component StudioWindow inherits Window {
                             Text { text: I18n.wizard-mode-title; font-size: Theme.font-hero; font-weight: 700; color: Theme.text-primary; }
                             Text { text: I18n.wizard-mode-sub; font-size: Theme.font-body; color: Theme.text-muted; wrap: word-wrap; }
 
-                            if !root.compact: HorizontalLayout {
-                                spacing: 18px * Theme.scale;
+                            if !root.compact: VerticalLayout {
+                                spacing: 14px * Theme.scale;
 
-                                ModeCard {
-                                    horizontal-stretch: 1;
-                                    icon: "⚡";
-                                    badge: I18n.all-badge;
-                                    accent: "green";
-                                    title: I18n.all-title;
-                                    subtitle: I18n.all-sub;
-                                    bullet-1: I18n.all-b1;
-                                    bullet-2: I18n.all-b2;
-                                    bullet-3: I18n.all-b3;
-                                    selected: root.mode == "all";
-                                    clicked => { root.mode = "all"; }
-                                    double-clicked => { root.mode = "all"; root.wizard-step = 1; }
+                                HorizontalLayout {
+                                    spacing: 18px * Theme.scale;
+
+                                    ModeCard {
+                                        horizontal-stretch: 1;
+                                        icon: "⚡";
+                                        badge: I18n.all-badge;
+                                        accent: "green";
+                                        title: I18n.all-title;
+                                        subtitle: I18n.all-sub;
+                                        bullet-1: I18n.all-b1;
+                                        bullet-2: I18n.all-b2;
+                                        bullet-3: I18n.all-b3;
+                                        selected: root.mode == "all";
+                                        clicked => { root.mode = "all"; }
+                                        double-clicked => { root.mode = "all"; root.wizard-step = 1; }
+                                    }
+                                    ModeCard {
+                                        horizontal-stretch: 1;
+                                        icon: "🎙️";
+                                        badge: I18n.audio-badge;
+                                        accent: "purple";
+                                        title: I18n.audio-title;
+                                        subtitle: I18n.audio-sub;
+                                        bullet-1: I18n.audio-b1;
+                                        bullet-2: I18n.audio-b2;
+                                        bullet-3: I18n.audio-b3;
+                                        selected: root.mode == "audio";
+                                        clicked => { root.mode = "audio"; }
+                                        double-clicked => { root.mode = "audio"; root.wizard-step = 1; }
+                                    }
                                 }
-                                ModeCard {
-                                    horizontal-stretch: 1;
-                                    icon: "🎬";
-                                    badge: I18n.clips-badge;
-                                    accent: "purple";
-                                    title: I18n.clips-title;
-                                    subtitle: I18n.clips-sub;
-                                    bullet-1: I18n.clips-b1;
-                                    bullet-2: I18n.clips-b2;
-                                    bullet-3: I18n.clips-b3;
-                                    selected: root.mode == "clips";
-                                    clicked => { root.mode = "clips"; }
-                                    double-clicked => { root.mode = "clips"; root.wizard-step = 1; }
-                                }
-                                ModeCard {
-                                    horizontal-stretch: 1;
-                                    icon: "🎛️";
-                                    badge: I18n.multicam-badge;
-                                    accent: "blue";
-                                    title: I18n.multicam-title;
-                                    subtitle: I18n.multicam-sub;
-                                    bullet-1: I18n.multicam-b1;
-                                    bullet-2: I18n.multicam-b2;
-                                    bullet-3: I18n.multicam-b3;
-                                    selected: root.mode == "multicam";
-                                    clicked => { root.mode = "multicam"; }
-                                    double-clicked => { root.mode = "multicam"; root.wizard-step = 1; }
+
+                                HorizontalLayout {
+                                    spacing: 18px * Theme.scale;
+
+                                    ModeCard {
+                                        horizontal-stretch: 1;
+                                        icon: "🎬";
+                                        badge: I18n.clips-badge;
+                                        accent: "purple";
+                                        title: I18n.clips-title;
+                                        subtitle: I18n.clips-sub;
+                                        bullet-1: I18n.clips-b1;
+                                        bullet-2: I18n.clips-b2;
+                                        bullet-3: I18n.clips-b3;
+                                        selected: root.mode == "clips";
+                                        clicked => { root.mode = "clips"; }
+                                        double-clicked => { root.mode = "clips"; root.wizard-step = 1; }
+                                    }
+                                    ModeCard {
+                                        horizontal-stretch: 1;
+                                        icon: "🎛️";
+                                        badge: I18n.multicam-badge;
+                                        accent: "blue";
+                                        title: I18n.multicam-title;
+                                        subtitle: I18n.multicam-sub;
+                                        bullet-1: I18n.multicam-b1;
+                                        bullet-2: I18n.multicam-b2;
+                                        bullet-3: I18n.multicam-b3;
+                                        selected: root.mode == "multicam";
+                                        clicked => { root.mode = "multicam"; }
+                                        double-clicked => { root.mode = "multicam"; root.wizard-step = 1; }
+                                    }
                                 }
                             }
 
@@ -719,6 +750,19 @@ export component StudioWindow inherits Window {
                                     selected: root.mode == "all";
                                     clicked => { root.mode = "all"; }
                                     double-clicked => { root.mode = "all"; root.wizard-step = 1; }
+                                }
+                                ModeCard {
+                                    icon: "🎙️";
+                                    badge: I18n.audio-badge;
+                                    accent: "purple";
+                                    title: I18n.audio-title;
+                                    subtitle: I18n.audio-sub;
+                                    bullet-1: I18n.audio-b1;
+                                    bullet-2: I18n.audio-b2;
+                                    bullet-3: I18n.audio-b3;
+                                    selected: root.mode == "audio";
+                                    clicked => { root.mode = "audio"; }
+                                    double-clicked => { root.mode = "audio"; root.wizard-step = 1; }
                                 }
                                 ModeCard {
                                     icon: "🎬";
@@ -754,13 +798,17 @@ export component StudioWindow inherits Window {
                             spacing: 14px * Theme.scale;
 
                             Text {
-                                text: root.mode == "clips" ? I18n.source-clips-title : I18n.source-mc-title;
+                                text: root.mode == "audio" ? I18n.source-audio-title
+                                    : root.mode == "clips" ? I18n.source-clips-title
+                                    : I18n.source-mc-title;
                                 font-size: Theme.font-hero;
                                 font-weight: 700;
                                 color: Theme.text-primary;
                             }
                             Text {
-                                text: root.mode == "clips" ? I18n.source-clips-sub : I18n.source-mc-sub;
+                                text: root.mode == "audio" ? I18n.source-audio-sub
+                                    : root.mode == "clips" ? I18n.source-clips-sub
+                                    : I18n.source-mc-sub;
                                 font-size: Theme.font-body;
                                 color: Theme.text-muted;
                                 wrap: word-wrap;
@@ -773,17 +821,17 @@ export component StudioWindow inherits Window {
 
                                     HorizontalLayout {
                                         spacing: 10px * Theme.scale;
-                                        if root.mode == "clips": StudioButton {
-                                            text: I18n.btn-add-videos;
+                                        if root.mode == "clips" || root.mode == "audio": StudioButton {
+                                            text: root.mode == "audio" ? I18n.btn-add-audio : I18n.btn-add-videos;
                                             variant: "primary";
                                             clicked => { root.choose-video-files(); }
                                         }
                                         StudioButton {
                                             text: I18n.btn-add-folder;
-                                            variant: root.mode == "clips" ? "default" : "primary";
+                                            variant: (root.mode == "clips" || root.mode == "audio") ? "default" : "primary";
                                             clicked => { root.choose-folder(); }
                                         }
-                                        if root.has-source && root.mode == "clips": StudioButton {
+                                        if root.has-source && (root.mode == "clips" || root.mode == "audio"): StudioButton {
                                             text: I18n.btn-clear-queue;
                                             variant: "ghost";
                                             clicked => { root.clear-queue(); }
@@ -830,8 +878,8 @@ export component StudioWindow inherits Window {
                                 }
                             }
 
-                            // Batch Queue Card (Short Clips mode)
-                            if root.mode == "clips": BentoCard {
+                            // Batch Queue Card (Short Clips & Audio-Only modes)
+                            if root.mode == "clips" || root.mode == "audio": BentoCard {
                                 highlighted: root.has-source;
                                 VerticalLayout {
                                     padding: Theme.space-lg;
@@ -1293,6 +1341,7 @@ export component StudioWindow inherits Window {
 
                             Text {
                                 text: root.mode == "all" ? I18n.all-title
+                                    : root.mode == "audio" ? I18n.params-audio-title
                                     : root.mode == "clips" ? I18n.params-clips-title
                                     : I18n.params-mc-title;
                                 font-size: Theme.font-hero;
@@ -1353,6 +1402,51 @@ export component StudioWindow inherits Window {
                                             }
                                         }
                                         StudioSwitch { label: I18n.sw-use-custom-ass; checked <=> root.reels-use-custom-ass; }
+                                    }
+                                }
+                            }
+
+                            if root.mode == "audio": VerticalLayout {
+                                spacing: 14px * Theme.scale;
+
+                                BentoCard {
+                                    VerticalLayout {
+                                        padding: Theme.space-lg;
+                                        spacing: 12px * Theme.scale;
+                                        Text { text: I18n.card-audio-pipeline; font-size: Theme.font-section; font-weight: 700; color: Theme.text-primary; }
+
+                                        HorizontalLayout {
+                                            spacing: 8px * Theme.scale;
+                                            Text { text: I18n.lbl-lang; font-size: Theme.font-body; color: Theme.text-secondary; vertical-alignment: center; }
+                                            OptionChip { text: I18n.lang-ru; selected: root.language == "ru"; clicked => { root.language = "ru"; } }
+                                            OptionChip { text: I18n.lang-en; selected: root.language == "en"; clicked => { root.language = "en"; } }
+                                            OptionChip { text: I18n.lang-auto; selected: root.language == "auto"; clicked => { root.language = "auto"; } }
+                                            Rectangle { horizontal-stretch: 1; }
+                                        }
+
+                                        StudioSwitch { label: I18n.sw-audio-diarize; checked <=> root.audio-diarize; }
+                                        StudioSwitch { label: I18n.sw-proofread; checked <=> root.audio-proofread; }
+                                        StudioSwitch { label: I18n.sw-article; checked <=> root.audio-article; }
+                                        StudioSwitch { label: I18n.sw-audio-publish; checked <=> root.audio-publish; }
+                                    }
+                                }
+
+                                BentoCard {
+                                    VerticalLayout {
+                                        padding: Theme.space-lg;
+                                        spacing: 12px * Theme.scale;
+                                        Text { text: I18n.card-audio-reels; font-size: Theme.font-section; font-weight: 700; color: Theme.text-primary; }
+
+                                        StudioSwitch { label: I18n.sw-audio-reels; checked <=> root.audio-reels; }
+                                        if root.audio-reels: VerticalLayout {
+                                            spacing: 10px * Theme.scale;
+                                            StepCounter { label: I18n.lbl-reels-count; value <=> root.reels-count; min-value: 1; max-value: 30; }
+                                            StepCounter { label: I18n.lbl-stories-count; value <=> root.stories-count; min-value: 0; max-value: 15; }
+                                            StepCounter { label: I18n.lbl-min-s; value <=> root.reel-min-s; min-value: 10; max-value: 120; step: 5; suffix: " s"; }
+                                            StepCounter { label: I18n.lbl-max-s; value <=> root.reel-max-s; min-value: 15; max-value: 240; step: 5; suffix: " s"; }
+                                            StudioSwitch { label: I18n.sw-audio-audiograms; checked <=> root.audio-audiograms; }
+                                            if root.audio-audiograms: StudioSwitch { label: I18n.sw-burn-subs; checked <=> root.reels-burn-subs; }
+                                        }
                                     }
                                 }
                             }
@@ -1535,8 +1629,13 @@ export component StudioWindow inherits Window {
                                     HorizontalLayout {
                                         alignment: space-between;
                                         PillBadge {
-                                            text: root.mode == "clips" ? I18n.clips-badge : I18n.multicam-badge;
-                                            variant: root.mode == "clips" ? "purple" : "blue";
+                                            text: root.mode == "audio" ? I18n.audio-badge
+                                                : root.mode == "clips" ? I18n.clips-badge
+                                                : root.mode == "all" ? I18n.all-badge
+                                                : I18n.multicam-badge;
+                                            variant: root.mode == "all" ? "green"
+                                                : (root.mode == "clips" || root.mode == "audio") ? "purple"
+                                                : "blue";
                                         }
                                         if root.llm-active-summary != "": PillBadge {
                                             text: "LLM: " + root.llm-active-summary;

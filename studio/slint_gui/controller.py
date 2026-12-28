@@ -529,14 +529,19 @@ class StudioController:
             for entry in self.batch_queue
         ]
         self.window.queue_items = slint.ListModel(rows)
-        if str(self.window.mode) == "clips":
+        if str(self.window.mode) in {"clips", "audio"}:
             self.window.has_source = len(self.batch_queue) > 0
             if self.batch_queue:
                 is_en = self.prefs.get("lang") == "en"
                 n = len(self.batch_queue)
-                self.window.source_meta = (
-                    f"{n} video(s) in queue" if is_en else f"В очереди видео: {n}"
-                )
+                if str(self.window.mode) == "audio":
+                    self.window.source_meta = (
+                        f"{n} audio file(s) in queue" if is_en else f"В очереди аудио: {n}"
+                    )
+                else:
+                    self.window.source_meta = (
+                        f"{n} video(s) in queue" if is_en else f"В очереди видео: {n}"
+                    )
             else:
                 self.window.source_meta = ""
         else:
@@ -556,14 +561,15 @@ class StudioController:
         self.window.status_hint = ""
         self.window.manual_path_input = ""
 
-        if str(self.window.mode) == "clips":
+        if str(self.window.mode) in {"clips", "audio"}:
             if path.is_file():
                 self._add_clip_file(path)
             elif path.is_dir():
+                allowed = AUDIO_EXTENSIONS if str(self.window.mode) == "audio" else MEDIA_EXTENSIONS
                 media_files = sorted(
                     p
                     for p in path.iterdir()
-                    if p.is_file() and p.suffix.lower() in MEDIA_EXTENSIONS
+                    if p.is_file() and p.suffix.lower() in allowed
                 )
                 if len(media_files) > 1:
                     for item in media_files:
@@ -1156,6 +1162,48 @@ class StudioController:
                 "publish": {"enabled": want_pub, "thumbnails": want_pub},
                 "deliver": {"enabled": True},
             }
+        elif mode == "audio":
+            min_s = float(self.window.reel_min_s)
+            max_s = float(max(int(self.window.reel_max_s), int(self.window.reel_min_s) + 5))
+            want_reels = bool(self.window.audio_reels)
+            want_audiograms = want_reels and bool(self.window.audio_audiograms)
+            want_publish = bool(self.window.audio_publish)
+            changes = {
+                "transcribe": {"language": str(self.window.language)},
+                "sync": {"mode": "auto"},
+                "speakers": {
+                    "method": "pyannote" if bool(self.window.audio_diarize) else "off",
+                    "device": "auto",
+                },
+                "roughcut": {"enabled": False},
+                "program": {"enabled": False},
+                "text": {
+                    "proofread": bool(self.window.audio_proofread),
+                    "article": bool(self.window.audio_article),
+                },
+                "reels": {
+                    "enabled": want_reels,
+                    "render": want_audiograms,
+                    "layout": "audiogram",
+                    "framing": "crop",
+                    "tracking": False,
+                    "reel_count": int(self.window.reels_count),
+                    "story_count": int(self.window.stories_count),
+                    "target_min_s": min_s,
+                    "reel_max_s": max_s,
+                    "loudness_lufs": -16.0,
+                    "burn_subtitles": (
+                        bool(self.window.reels_burn_subs) if want_audiograms else False
+                    ),
+                },
+                "publish": {
+                    "enabled": want_publish,
+                    "chapters": True,
+                    "social_posts": True,
+                    "thumbnails": False,
+                },
+                "deliver": {"enabled": True},
+            }
         elif mode == "clips":
             min_s = float(self.window.reel_min_s)
             max_s = float(max(int(self.window.reel_max_s), int(self.window.reel_min_s) + 5))
@@ -1246,7 +1294,37 @@ class StudioController:
                 self.window.detected_recipe = ""
         else:
             self.window.detected_recipe = ""
-        if str(self.window.mode) == "clips":
+        if str(self.window.mode) == "audio":
+            count = len(self.batch_queue)
+            names = ", ".join(e.name for e in self.batch_queue[:4])
+            if count > 4:
+                names += f" (+{count - 4})"
+            src_line = names or ("none" if is_en else "не выбрано")
+            steps = ["Whisper"]
+            if bool(self.window.audio_diarize):
+                steps.append("Pyannote")
+            if bool(self.window.audio_proofread):
+                steps.append("Proofread" if is_en else "Вычитка")
+            if bool(self.window.audio_article):
+                steps.append("Article" if is_en else "Статья")
+            if bool(self.window.audio_reels):
+                steps.append(
+                    ("Audiograms 9:16" if is_en else "Аудиограммы 9:16")
+                    if bool(self.window.audio_audiograms)
+                    else ("Moments" if is_en else "Моменты")
+                )
+            if bool(self.window.audio_publish):
+                steps.append("Publish pack" if is_en else "Публикация")
+            self.window.summary_text = (
+                f"Audio ({count}): {src_line}\n"
+                f"Language: {self.window.language}\n"
+                f"Pipeline: {' → '.join(steps)}"
+                if is_en
+                else f"Аудио ({count}): {src_line}\n"
+                f"Язык речи: {self.window.language}\n"
+                f"Этапы: {' → '.join(steps)}"
+            )
+        elif str(self.window.mode) == "clips":
             count = len(self.batch_queue)
             names = ", ".join(e.name for e in self.batch_queue[:4])
             if count > 4:
