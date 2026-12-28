@@ -205,7 +205,7 @@ bstudio doctor
 ```bash
 bstudio-gui
 ```
-1. Choose a mode: **All-in-One**, **Short Clips (Reels)**, or **Multicam Sync (WhisperSync)**.
+1. Choose a mode: **All-in-One**, **Audio Only (Podcast / Interview)**, **Short Clips (Reels)**, or **Multicam Sync (WhisperSync)**.
 2. Drop your shoot folder (or paste a YouTube URL).
 3. Click **Start** — then inspect the timeline and open `READY/` from the **Result** tab.
 
@@ -245,13 +245,21 @@ my_episode/
 bstudio run ./podcast_ep42 --auto-fallback
 ```
 
-### 2. YouTube Video → Vertical Reels, Article & SEO Pack
+### 2. Audio-Only Podcast / Interview (No Video) → Transcript, Diarization, Proofread, Article, Moments & Posts
+```bash
+# Apply the audio-only preset (Whisper + Pyannote + LLM proofread/article + moments + publish pack)
+bstudio preset apply ./audio_episode audio-only
+bstudio run ./audio_episode --auto-fallback
+# Or simply drop an MP3/WAV/FLAC/M4A into the Audio Only mode in bstudio-gui
+```
+
+### 3. YouTube Video → Vertical Reels, Article & SEO Pack
 ```bash
 bstudio fetch "https://www.youtube.com/watch?v=VIDEO_ID" -o ./yt_episode
 bstudio auto ./yt_episode
 ```
 
-### 3. Show Profiles & Cross-Episode Host Voice Memory
+### 4. Show Profiles & Cross-Episode Host Voice Memory
 ```bash
 # Create a reusable profile from a configured episode
 bstudio profile create podcast-weekly --from ./podcast_ep42
@@ -263,13 +271,13 @@ bstudio profile enroll-voices podcast-weekly ./podcast_ep42
 bstudio profile apply podcast-weekly ./podcast_ep43
 ```
 
-### 4. Automated Watch Folder Pipeline
+### 5. Automated Watch Folder Pipeline
 ```bash
 # Watches ./inbox, waits for file copies to settle, and processes each new episode automatically
 bstudio watch ./inbox
 ```
 
-### 5. Semantic Search Across an Episode Transcript
+### 6. Semantic Search Across an Episode Transcript
 ```bash
 bstudio search ./podcast_ep42 "clock drift correction"
 ```

@@ -202,7 +202,7 @@ bstudio doctor
 ```bash
 bstudio-gui
 ```
-1. Выберите режим: **«Всё сразу»**, **«Короткие клипы (Reels)»** или **«Синхронизация (WhisperSync)»**.
+1. Выберите режим: **«Всё сразу»**, **«Обработка аудио (без видео)»**, **«Короткие клипы (Reels)»** или **«Синхронизация (WhisperSync)»**.
 2. Перетащите папку со съёмкой (или вставьте ссылку на YouTube).
 3. Нажмите **«Запустить»** — и заберите готовые файлы на вкладке **«Результат»**.
 
@@ -243,13 +243,21 @@ my_episode/
 bstudio run ./podcast_ep42 --auto-fallback
 ```
 
-### 2. Видео с YouTube → короткие рилсы, статья и SEO-пакет
+### 2. Обработка аудио без видео (подкаст / интервью) → транскрипт, диаризация, вычитка, статья, моменты и посты
+```bash
+# Применить пресет audio-only (Whisper + Pyannote + вычитка/статья + моменты + пакет публикации)
+bstudio preset apply ./audio_episode audio-only
+bstudio run ./audio_episode --auto-fallback
+# Или выберите режим «Обработка аудио (подкаст / интервью)» в bstudio-gui
+```
+
+### 3. Видео с YouTube → короткие рилсы, статья и SEO-пакет
 ```bash
 bstudio fetch "https://www.youtube.com/watch?v=VIDEO_ID" -o ./yt_episode
 bstudio auto ./yt_episode
 ```
 
-### 3. Профили шоу и память голосов постоянных ведущих
+### 4. Профили шоу и память голосов постоянных ведущих
 ```bash
 # Создать профиль для еженедельного шоу
 bstudio profile create podcast-weekly --from ./podcast_ep42
@@ -261,13 +269,13 @@ bstudio profile enroll-voices podcast-weekly ./podcast_ep42
 bstudio profile apply podcast-weekly ./podcast_ep43
 ```
 
-### 4. Автоматическая обработка новых съёмок (Watch Folder)
+### 5. Автоматическая обработка новых съёмок (Watch Folder)
 ```bash
 # Следит за папкой ./inbox, ждёт окончания копирования файлов и запускает обработку
 bstudio watch ./inbox
 ```
 
-### 5. Семантический поиск цитат по всему выпуску
+### 6. Семантический поиск цитат по всему выпуску
 ```bash
 bstudio search ./podcast_ep42 "коррекция дрейфа часов"
 ```

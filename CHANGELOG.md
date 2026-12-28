@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Audio-Only Processing Mode (`mode="audio"`, `audio-only` preset)**: full ReelsForge-style pipeline for audio files (`.mp3`, `.wav`, `.flac`, `.m4a`, `.ogg`, `.opus`) without video — Whisper transcription, Pyannote speaker diarization, LLM transcript proofreading, speaker-attributed article generation, reels/moments discovery (with optional 9:16 audiogram rendering), YouTube chapters/SEO/social posts (`publish_pack`), and clean `READY/04_Texts_and_YouTube/` delivery.
+- **Slint GUI Audio-Only Workflow (`studio/slint_gui/`)**: added 4th mode card (*Audio Only / Обработка аудио*), audio file batch queue, dedicated audio-only parameter controls, RU/EN localization, and summary view.
+- **Packaged `audio-only` Preset (`studio/resources/presets/audio-only.yaml`)**: one-step CLI/project preset enabling `speakers.method=pyannote`, `text.proofread=true`, `text.article=true`, `reels.enabled=true` (`render=false`, `layout=audiogram`), `publish.enabled=true` (`thumbnails=false`), and `deliver.enabled=true`.
+- **Expanded `DeliverStage` (`studio/stages/deliver.py`)**: delivers raw & proofread transcripts (`Transcript_Raw.json/.srt`, `Transcript_Proofread.json`, `Transcript.srt`, `Proofread_Report.json`), `diarization.json`, `Article.md/.json`, `Reels_Moments.md/.json`, `Reels_Report.json`, and `Publish_Pack.json` alongside YouTube SEO & chapters into `READY/04_Texts_and_YouTube/`.
+
+### Fixed
+- **Pyannote 4.x & Single-File Diarization (`studio/stages/speaker_backend.py`, `studio/stages/speakers.py`)**: added `pyannote.audio 4.x` compatibility (`token=` argument, `DiarizeOutput.speaker_diarization` / `speaker_embeddings` unpacking), offline Hugging Face cache fallback, `gpu_device_env()` pinning, sibling `Podcast Reels Forge/whisper-env` discovery, and identity-placement fallback in `diarization_sources()` when `sync` is skipped for a single audio/video file.
+- **GPU Arbiter & External LLM Stages (`studio/stages/runner.py`)**: `_stage_arbiter_profile()` now skips acquiring an exclusive GPU render lease when a stage's GPU use is `GpuUse.LLM` and `llm.managed` is `false`, preventing `publish_pack` from evicting an external `llama-server` model on GPU 0 right before calling it over HTTP.
+- **`audio_podcast` Recipe (`studio/core/recipes.py`)**: enabled Pyannote diarization when available and disabled `roughcut` / default video rendering so timestamps remain aligned 1:1 with the original audio file.
+
 ## [1.0.0] — 2026-12-26
 
 ### Added
