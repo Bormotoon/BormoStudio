@@ -27,8 +27,29 @@ export global I18n {
 
     in-out property <string> step-1: "1. Сценарий";
     in-out property <string> step-2: "2. Материал";
-    in-out property <string> step-3: "3. Параметры";
-    in-out property <string> step-4: "4. Запуск";
+    in-out property <string> step-3: "3. Быстрые настройки";
+    in-out property <string> step-4: "4. Параметры";
+    in-out property <string> step-5: "5. Запуск";
+
+    // Quick Settings wizard step
+    in-out property <string> quick-title: "Быстрые настройки монтажа";
+    in-out property <string> quick-sub: "Настройте, что и как вырезать автоматически. Эти параметры можно в любой момент изменить.";
+    in-out property <string> quick-card-what: "Что вырезать";
+    in-out property <string> quick-sw-pauses: "Вырезать паузы";
+    in-out property <string> quick-sw-pauses-desc: "Автоматически сокращать тишину между фразами.";
+    in-out property <string> quick-pause-len-lbl: "Считать паузой тишину длиннее:";
+    in-out property <string> unit-sec: "с";
+    in-out property <string> quick-sw-fillers: "Вырезать ohs, ahs (слова-паразиты)";
+    in-out property <string> quick-sw-fillers-desc: "Вырезать отдельные заминки и междометия: oh, ah, um, uh, ээ, мм, эм.";
+    in-out property <string> quick-sw-retakes: "Вырезать повторные дубли";
+    in-out property <string> quick-sw-retakes-desc: "Находить перезаписанные фразы и оставлять финальный удачный дубль.";
+    in-out property <string> quick-card-how: "Как вырезать";
+    in-out property <string> quick-card-how-sub: "Выберите поведение вырезок на таймлайне видеоредактора.";
+    in-out property <string> quick-default-badge: "По умолчанию";
+    in-out property <string> quick-mode-cut-title: "Удалять + маркер";
+    in-out property <string> quick-mode-cut-desc: "Вырезанные фрагменты удаляются со склейкой таймлайна; на месте склейки ставится маркер.";
+    in-out property <string> quick-mode-disable-title: "Резать, но не удалять, а отключать + маркер";
+    in-out property <string> quick-mode-disable-desc: "Клип разрезается и ненужный фрагмент отключается (Disable) без сдвига таймлайна + ставится маркер. Можно вернуть в 1 клик в монтажке.";
 
     in-out property <string> wizard-mode-title: "Что будем делать?";
     in-out property <string> wizard-mode-sub: "Выберите сценарий — BormoStudio сам подстроит шаги, фильтры и экспорт.";

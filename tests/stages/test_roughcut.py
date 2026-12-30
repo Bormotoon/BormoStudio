@@ -202,3 +202,31 @@ def test_apply_cut_overrides_fuzzy_window_fallback() -> None:
     far_hints = [{"reason": "filler", "start": 11.0, "end": 13.0, "accepted": False}]
     kept = apply_cut_overrides(edit, 20.0, {}, tolerance_s=0.25, hints=far_hints)
     assert kept.cuts[0].accepted is True
+
+
+def test_quick_roughcut_options_cut_pauses_fillers_and_disable_mode() -> None:
+    words = [
+        Word("Hello", 0.0, 0.5),
+        Word("um", 0.6, 0.9),
+        Word("world", 3.5, 4.0),
+        Word("ээ", 4.2, 4.5),
+        Word("done", 4.6, 5.0),
+    ]
+    transcript = Transcript(Path("audio.wav"), "ru", 5.2, [Segment(0.0, 5.0, words)])
+
+    # cut_pauses=False skips the 2.6s gap, while cut_fillers=True cuts "um" and "ээ"
+    edit = build_edit_list(
+        transcript,
+        mode="disable",
+        minimum_pause_s=1.0,
+        keep_pause_s=0.4,
+        edge_pad_s=0.2,
+        cut_pauses=False,
+        cut_fillers=True,
+        silence=None,
+    )
+    assert edit.mode == "disable"
+    reasons = [cut.reason for cut in edit.cuts]
+    assert "pause" not in reasons
+    assert reasons.count("filler") == 2
+    assert edit.keep != ((0.0, 5.2),)

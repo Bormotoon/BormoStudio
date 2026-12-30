@@ -154,7 +154,7 @@ export component StudioWindow inherits Window {
     in-out property <int> onboarding-step: 0;   // 0..2
     in-out property <bool> advanced-mode: false;
     in-out property <int> active-nav: 0;        // 0=Start, 1=Work, 2=Result, 3=LLM, 4=Settings, 5=Help
-    in-out property <int> wizard-step: 0;       // 0=Mode, 1=Source, 2=Params, 3=Launch
+    in-out property <int> wizard-step: 0;       // 0=Mode, 1=Source, 2=Quick, 3=Params, 4=Launch
     in-out property <bool> dark-mode <=> Theme.dark-mode;
     in-out property <float> ui-scale <=> Theme.scale;
     in-out property <string> ui-lang <=> I18n.lang;
@@ -172,6 +172,13 @@ export component StudioWindow inherits Window {
     in-out property <string> source-meta: "";
     in-out property <bool> has-source: false;
     in-out property <string> status-hint: "";
+
+    // Quick Settings (Wizard Step 2)
+    in-out property <bool> quick-cut-pauses: true;
+    in-out property <int> quick-pause-min-ds: 10; // deciseconds: 10 = 1.0 s (3..50)
+    in-out property <bool> quick-cut-fillers: false;
+    in-out property <bool> quick-cut-retakes: true;
+    in-out property <string> quick-cut-action: "cut"; // "cut" | "disable"
 
     // Audio-only parameters
     in-out property <bool> audio-diarize: true;
@@ -642,7 +649,7 @@ export component StudioWindow inherits Window {
                         padding: 5px * Theme.scale;
                         spacing: 6px * Theme.scale;
 
-                        for step[idx] in [I18n.step-1, I18n.step-2, I18n.step-3, I18n.step-4]: Rectangle {
+                        for step[idx] in [I18n.step-1, I18n.step-2, I18n.step-3, I18n.step-4, I18n.step-5]: Rectangle {
                             horizontal-stretch: 1;
                             border-radius: Theme.radius-md;
                             property <bool> is-active: root.wizard-step == idx;
@@ -672,7 +679,7 @@ export component StudioWindow inherits Window {
                                 mouse-cursor: can-click ? pointer : default;
                                 clicked => {
                                     root.wizard-step = idx;
-                                    if (idx == 3) { root.refresh-summary(); }
+                                    if (idx == 4) { root.refresh-summary(); }
                                 }
                             }
                         }
@@ -1408,8 +1415,294 @@ export component StudioWindow inherits Window {
                             }
                         }
 
-                        // STEP 2: Parameters
+                        // STEP 2: Quick Settings
                         if root.wizard-step == 2: VerticalLayout {
+                            spacing: 14px * Theme.scale;
+
+                            Text {
+                                text: I18n.quick-title;
+                                font-size: Theme.font-hero;
+                                font-weight: 700;
+                                color: Theme.text-primary;
+                            }
+                            Text {
+                                text: I18n.quick-sub;
+                                font-size: Theme.font-body;
+                                color: Theme.text-muted;
+                                wrap: word-wrap;
+                            }
+
+                            BentoCard {
+                                VerticalLayout {
+                                    padding: Theme.space-lg;
+                                    spacing: 14px * Theme.scale;
+
+                                    Text {
+                                        text: I18n.quick-card-what;
+                                        font-size: Theme.font-section;
+                                        font-weight: 700;
+                                        color: Theme.text-primary;
+                                    }
+
+                                    StudioSwitch {
+                                        label: I18n.quick-sw-pauses;
+                                        description: I18n.quick-sw-pauses-desc;
+                                        checked <=> root.quick-cut-pauses;
+                                    }
+
+                                    if root.quick-cut-pauses: Rectangle {
+                                        border-radius: Theme.radius-md;
+                                        background: Theme.surface-subtle;
+                                        border-width: 1px;
+                                        border-color: Theme.border;
+
+                                        VerticalLayout {
+                                            padding: 12px * Theme.scale;
+                                            spacing: 10px * Theme.scale;
+
+                                            HorizontalLayout {
+                                                spacing: 10px * Theme.scale;
+                                                alignment: space-between;
+
+                                                Text {
+                                                    text: I18n.quick-pause-len-lbl;
+                                                    font-size: Theme.font-sm;
+                                                    font-weight: 600;
+                                                    color: Theme.text-secondary;
+                                                    vertical-alignment: center;
+                                                }
+
+                                                // Fine ±0.1s stepper
+                                                Rectangle {
+                                                    background: Theme.surface;
+                                                    border-width: 1px;
+                                                    border-color: Theme.border;
+                                                    border-radius: Theme.radius-sm;
+
+                                                    HorizontalLayout {
+                                                        padding: 3px * Theme.scale;
+                                                        spacing: 4px * Theme.scale;
+
+                                                        Rectangle {
+                                                            width: 26px * Theme.scale;
+                                                            height: 24px * Theme.scale;
+                                                            border-radius: 6px * Theme.scale;
+                                                            background: p-dec.has-hover ? Theme.surface-hover : transparent;
+                                                            Text {
+                                                                text: "−";
+                                                                font-size: Theme.font-body;
+                                                                font-weight: 700;
+                                                                color: root.quick-pause-min-ds > 3 ? Theme.text-primary : Theme.text-disabled;
+                                                                horizontal-alignment: center;
+                                                                vertical-alignment: center;
+                                                            }
+                                                            p-dec := TouchArea {
+                                                                mouse-cursor: root.quick-pause-min-ds > 3 ? pointer : default;
+                                                                clicked => {
+                                                                    if (root.quick-pause-min-ds > 3) {
+                                                                        root.quick-pause-min-ds -= 1;
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+
+                                                        Text {
+                                                            min-width: 56px * Theme.scale;
+                                                            text: Math.floor(root.quick-pause-min-ds / 10) + "." + Math.mod(root.quick-pause-min-ds, 10) + " " + I18n.unit-sec;
+                                                            font-size: Theme.font-sm;
+                                                            font-weight: 700;
+                                                            color: Theme.primary;
+                                                            horizontal-alignment: center;
+                                                            vertical-alignment: center;
+                                                        }
+
+                                                        Rectangle {
+                                                            width: 26px * Theme.scale;
+                                                            height: 24px * Theme.scale;
+                                                            border-radius: 6px * Theme.scale;
+                                                            background: p-inc.has-hover ? Theme.surface-hover : transparent;
+                                                            Text {
+                                                                text: "+";
+                                                                font-size: Theme.font-body;
+                                                                font-weight: 700;
+                                                                color: root.quick-pause-min-ds < 50 ? Theme.text-primary : Theme.text-disabled;
+                                                                horizontal-alignment: center;
+                                                                vertical-alignment: center;
+                                                            }
+                                                            p-inc := TouchArea {
+                                                                mouse-cursor: root.quick-pause-min-ds < 50 ? pointer : default;
+                                                                clicked => {
+                                                                    if (root.quick-pause-min-ds < 50) {
+                                                                        root.quick-pause-min-ds += 1;
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            HorizontalLayout {
+                                                spacing: 8px * Theme.scale;
+                                                OptionChip { text: "0.5 " + I18n.unit-sec; selected: root.quick-pause-min-ds == 5; clicked => { root.quick-pause-min-ds = 5; } }
+                                                OptionChip { text: "0.8 " + I18n.unit-sec; selected: root.quick-pause-min-ds == 8; clicked => { root.quick-pause-min-ds = 8; } }
+                                                OptionChip { text: "1.0 " + I18n.unit-sec; selected: root.quick-pause-min-ds == 10; clicked => { root.quick-pause-min-ds = 10; } }
+                                                OptionChip { text: "1.5 " + I18n.unit-sec; selected: root.quick-pause-min-ds == 15; clicked => { root.quick-pause-min-ds = 15; } }
+                                                OptionChip { text: "2.0 " + I18n.unit-sec; selected: root.quick-pause-min-ds == 20; clicked => { root.quick-pause-min-ds = 20; } }
+                                                OptionChip { text: "3.0 " + I18n.unit-sec; selected: root.quick-pause-min-ds == 30; clicked => { root.quick-pause-min-ds = 30; } }
+                                                Rectangle { horizontal-stretch: 1; }
+                                            }
+                                        }
+                                    }
+
+                                    StudioSwitch {
+                                        label: I18n.quick-sw-fillers;
+                                        description: I18n.quick-sw-fillers-desc;
+                                        checked <=> root.quick-cut-fillers;
+                                    }
+
+                                    StudioSwitch {
+                                        label: I18n.quick-sw-retakes;
+                                        description: I18n.quick-sw-retakes-desc;
+                                        checked <=> root.quick-cut-retakes;
+                                    }
+                                }
+                            }
+
+                            BentoCard {
+                                VerticalLayout {
+                                    padding: Theme.space-lg;
+                                    spacing: 12px * Theme.scale;
+
+                                    VerticalLayout {
+                                        spacing: 2px * Theme.scale;
+                                        Text {
+                                            text: I18n.quick-card-how;
+                                            font-size: Theme.font-section;
+                                            font-weight: 700;
+                                            color: Theme.text-primary;
+                                        }
+                                        Text {
+                                            text: I18n.quick-card-how-sub;
+                                            font-size: Theme.font-xs;
+                                            color: Theme.text-muted;
+                                            wrap: word-wrap;
+                                        }
+                                    }
+
+                                    // Option 1: Delete + marker (default)
+                                    Rectangle {
+                                        border-radius: Theme.radius-md;
+                                        border-width: root.quick-cut-action == "cut" ? 1.5px : 1px;
+                                        border-color: root.quick-cut-action == "cut" ? Theme.primary : Theme.border;
+                                        background: root.quick-cut-action == "cut" ? Theme.primary-soft
+                                                  : cut-opt-touch.has-hover ? Theme.surface-hover
+                                                  : Theme.surface-subtle;
+                                        animate background { duration: 140ms; }
+                                        animate border-color { duration: 140ms; }
+
+                                        HorizontalLayout {
+                                            padding: 12px * Theme.scale;
+                                            spacing: 10px * Theme.scale;
+
+                                            Text {
+                                                text: root.quick-cut-action == "cut" ? "●" : "○";
+                                                font-size: Theme.font-body;
+                                                font-weight: 700;
+                                                color: root.quick-cut-action == "cut" ? Theme.primary : Theme.text-muted;
+                                                vertical-alignment: top;
+                                            }
+
+                                            VerticalLayout {
+                                                horizontal-stretch: 1;
+                                                spacing: 4px * Theme.scale;
+
+                                                HorizontalLayout {
+                                                    spacing: 8px * Theme.scale;
+                                                    alignment: start;
+                                                    Text {
+                                                        text: I18n.quick-mode-cut-title;
+                                                        font-size: Theme.font-body;
+                                                        font-weight: 700;
+                                                        color: root.quick-cut-action == "cut" ? Theme.primary : Theme.text-primary;
+                                                        vertical-alignment: center;
+                                                    }
+                                                    PillBadge {
+                                                        text: I18n.quick-default-badge;
+                                                        variant: "green";
+                                                    }
+                                                }
+
+                                                Text {
+                                                    text: I18n.quick-mode-cut-desc;
+                                                    font-size: Theme.font-xs;
+                                                    color: Theme.text-muted;
+                                                    wrap: word-wrap;
+                                                }
+                                            }
+                                        }
+
+                                        cut-opt-touch := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.quick-cut-action = "cut"; }
+                                        }
+                                    }
+
+                                    // Option 2: Split & disable + marker
+                                    Rectangle {
+                                        border-radius: Theme.radius-md;
+                                        border-width: root.quick-cut-action == "disable" ? 1.5px : 1px;
+                                        border-color: root.quick-cut-action == "disable" ? Theme.primary : Theme.border;
+                                        background: root.quick-cut-action == "disable" ? Theme.primary-soft
+                                                  : dis-opt-touch.has-hover ? Theme.surface-hover
+                                                  : Theme.surface-subtle;
+                                        animate background { duration: 140ms; }
+                                        animate border-color { duration: 140ms; }
+
+                                        HorizontalLayout {
+                                            padding: 12px * Theme.scale;
+                                            spacing: 10px * Theme.scale;
+
+                                            Text {
+                                                text: root.quick-cut-action == "disable" ? "●" : "○";
+                                                font-size: Theme.font-body;
+                                                font-weight: 700;
+                                                color: root.quick-cut-action == "disable" ? Theme.primary : Theme.text-muted;
+                                                vertical-alignment: top;
+                                            }
+
+                                            VerticalLayout {
+                                                horizontal-stretch: 1;
+                                                spacing: 4px * Theme.scale;
+
+                                                Text {
+                                                    text: I18n.quick-mode-disable-title;
+                                                    font-size: Theme.font-body;
+                                                    font-weight: 700;
+                                                    color: root.quick-cut-action == "disable" ? Theme.primary : Theme.text-primary;
+                                                    wrap: word-wrap;
+                                                }
+
+                                                Text {
+                                                    text: I18n.quick-mode-disable-desc;
+                                                    font-size: Theme.font-xs;
+                                                    color: Theme.text-muted;
+                                                    wrap: word-wrap;
+                                                }
+                                            }
+                                        }
+
+                                        dis-opt-touch := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.quick-cut-action = "disable"; }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // STEP 3: Parameters
+                        if root.wizard-step == 3: VerticalLayout {
                             spacing: 14px * Theme.scale;
 
                             Text {
@@ -1791,8 +2084,8 @@ export component StudioWindow inherits Window {
                             }
                         }
 
-                        // STEP 3: Summary & Launch
-                        if root.wizard-step == 3: VerticalLayout {
+                        // STEP 4: Summary & Launch
+                        if root.wizard-step == 4: VerticalLayout {
                             spacing: 14px * Theme.scale;
 
                             Text { text: I18n.launch-title; font-size: Theme.font-hero; font-weight: 700; color: Theme.text-primary; }
@@ -1847,17 +2140,17 @@ export component StudioWindow inherits Window {
                         wrap: word-wrap;
                     }
 
-                    if root.wizard-step < 3: StudioButton {
+                    if root.wizard-step < 4: StudioButton {
                         text: I18n.btn-next;
                         variant: "primary";
                         enabled: root.wizard-step != 1 || root.has-source;
                         clicked => {
                             root.wizard-step += 1;
-                            if (root.wizard-step == 3) { root.refresh-summary(); }
+                            if (root.wizard-step == 4) { root.refresh-summary(); }
                         }
                     }
 
-                    if root.wizard-step == 3: StudioButton {
+                    if root.wizard-step == 4: StudioButton {
                         text: I18n.btn-start;
                         variant: "forge";
                         enabled: root.has-source && !root.is-running;

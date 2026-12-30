@@ -29,6 +29,7 @@ def _child(parent: ET.Element, path: str) -> ET.Element:
 def write_multicam(sequence: Sequence, output: Path, *, media_base: Path,
                    version: str = "1.9", published_dir: Path | None = None,
                    edit: EditMap | None = None,
+                   disabled_spans: tuple[tuple[float, float], ...] | None = None,
                    camera_plan: EditMap | None = None,
                    markers: tuple[SequenceMarker, ...] = ()) -> Path:
     """Write ``sequence`` (uncut, original time) as a multicam clip and a project.
@@ -100,26 +101,56 @@ def write_multicam(sequence: Sequence, output: Path, *, media_base: Path,
     # The clip itself in the event browser, ready to cut with.
     event = _child(root, "./library/event")
     event.insert(0, deepcopy(template))
-    keep = edit.keep if edit is not None else (KeepRange(0.0, end),)
     videos = [clip for clip in clips if clip.has_video]
-    choices = _choices(keep, videos, camera_plan)
     spine.remove(bed)
-    edited = 0.0
     position = 0
-    for item, pieces in zip(keep, choices, strict=True):
-        for start, stop, video in pieces:
-            # Frame positions come from edited time so clips stay contiguous.
-            offset = _frames(edited + start - item.start_s, fps)
-            duration = _frames(edited + stop - item.start_s, fps) - offset
-            if duration <= 0:
-                continue
-            element = piece(video)
-            element.attrib.update(name=sequence.name, offset=_time(offset, fps),
-                                  start=_frame_time(start, fps),
-                                  duration=_time(duration, fps))
-            spine.append(element)
-            position = offset + duration
-        edited += item.end_s - item.start_s
+    if disabled_spans:
+        segments: list[tuple[KeepRange, bool]] = []
+        cursor = 0.0
+        for d_start, d_end in disabled_spans:
+            s = max(cursor, min(end, d_start))
+            e = max(s, min(end, d_end))
+            if s > cursor:
+                segments.append((KeepRange(cursor, s), True))
+            if e > s:
+                segments.append((KeepRange(s, e), False))
+            cursor = max(cursor, e)
+        if cursor < end:
+            segments.append((KeepRange(cursor, end), True))
+        seg_ranges = tuple(item for item, _ in segments)
+        choices = _choices(seg_ranges, videos, camera_plan)
+        for (_, seg_enabled), pieces in zip(segments, choices, strict=True):
+            for start, stop, video in pieces:
+                offset = _frames(start, fps)
+                duration = _frames(stop, fps) - offset
+                if duration <= 0:
+                    continue
+                element = piece(video)
+                element.attrib.update(name=sequence.name, offset=_time(offset, fps),
+                                      start=_frame_time(start, fps),
+                                      duration=_time(duration, fps))
+                if not seg_enabled:
+                    element.set("enabled", "0")
+                spine.append(element)
+                position = offset + duration
+    else:
+        keep = edit.keep if edit is not None else (KeepRange(0.0, end),)
+        choices = _choices(keep, videos, camera_plan)
+        edited = 0.0
+        for item, pieces in zip(keep, choices, strict=True):
+            for start, stop, video in pieces:
+                # Frame positions come from edited time so clips stay contiguous.
+                offset = _frames(edited + start - item.start_s, fps)
+                duration = _frames(edited + stop - item.start_s, fps) - offset
+                if duration <= 0:
+                    continue
+                element = piece(video)
+                element.attrib.update(name=sequence.name, offset=_time(offset, fps),
+                                      start=_frame_time(start, fps),
+                                      duration=_time(duration, fps))
+                spine.append(element)
+                position = offset + duration
+            edited += item.end_s - item.start_s
     sequence_el.set("duration", _time(position, fps))
     for marker in markers:
         at = _frames(marker.at_s, fps)

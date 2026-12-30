@@ -167,7 +167,11 @@ def _track(name: str, kind: str, clips: list[SequenceClip], fps: Fraction) -> di
             "source_range": _range(_frames(clip.source_in_s, fps), end - start, rate),
             "effects": effects,
             "markers": [],
-            "enabled": clip.audio_enabled if kind == "Audio" and clip.has_video else True,
+            "enabled": (
+                (clip.enabled and clip.audio_enabled)
+                if kind == "Audio" and clip.has_video
+                else clip.enabled
+            ),
             "media_reference": {
                 "OTIO_SCHEMA": "ExternalReference.1",
                 "metadata": {},

@@ -48,6 +48,8 @@ class SequenceClip:
     label: str | None = None
     # Sound of the recorder (its angles give the multicam its sound).
     recorder: bool = False
+    # False when split and disabled in NLE (roughcut mode="disable").
+    enabled: bool = True
 
     @property
     def name(self) -> str:
@@ -163,12 +165,14 @@ class ExportStage:
                                            retimed=True, camera_audio=camera_audio,
                                            picture_shift=shifts, recorder=recorder))
             edit = roughcut_edit(context.project) if use_edit else None
+            disabled_spans = roughcut_disabled_spans(context.project) if use_edit else None
             artifacts.append(write_multicam(
                 uncut, fcpxml if "fcpxml" not in targets
                 else fcpxml.with_name("Studio-multicam.fcpxml"),
                 media_base=context.project.source_dir,
                 version=str(conf.get("fcpxml_version", "1.9")),
-                published_dir=published, edit=edit, markers=sequence.markers,
+                published_dir=published, edit=edit, disabled_spans=disabled_spans,
+                markers=sequence.markers,
                 camera_plan=multicam_camera_plan(context.project, context.settings,
                                                 bool(use_edit), uncut),
             ))
@@ -242,6 +246,77 @@ def roughcut_edit(project: Project) -> EditMap | None:
         KeepRange(float(item["start"]), float(item["end"]), item.get("camera_id"))
         for item in data.get("keep", [])
     ))
+
+
+def _merge_spans(spans: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    merged: list[tuple[float, float]] = []
+    for start, end in sorted(spans):
+        if end <= start:
+            continue
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+    return merged
+
+
+def roughcut_disabled_spans(project: Project) -> tuple[tuple[float, float], ...] | None:
+    """Accepted cut spans in original time when roughcut mode is ``disable``."""
+    paths = project.outputs.get("roughcut", [])
+    if not paths or not paths[0].is_file():
+        return None
+    data = json.loads(paths[0].read_text(encoding="utf-8"))
+    if data.get("mode") != "disable":
+        return None
+    raw = [
+        (float(cut["start"]), float(cut["end"]))
+        for cut in data.get("cuts", [])
+        if cut.get("accepted", True) and float(cut["end"]) > float(cut["start"])
+    ]
+    return tuple(_merge_spans(raw))
+
+
+def _split_clip_disabled(
+    clip: SequenceClip, disabled_spans: list[tuple[float, float]],
+) -> list[SequenceClip]:
+    c_start = clip.timeline_start_s
+    c_end = c_start + clip.duration_s
+    pieces: list[SequenceClip] = []
+    cursor = c_start
+    for d_start, d_end in disabled_spans:
+        if d_end <= cursor:
+            continue
+        if d_start >= c_end:
+            break
+        s = max(cursor, d_start)
+        e = min(c_end, d_end)
+        if s > cursor:
+            pieces.append(replace(
+                clip,
+                source_in_s=clip.source_in_s + (cursor - c_start) / clip.rate,
+                timeline_start_s=cursor,
+                duration_s=s - cursor,
+                enabled=True,
+            ))
+        if e > s:
+            pieces.append(replace(
+                clip,
+                source_in_s=clip.source_in_s + (s - c_start) / clip.rate,
+                timeline_start_s=s,
+                duration_s=e - s,
+                enabled=False,
+                audio_enabled=False,
+            ))
+        cursor = max(cursor, e)
+    if cursor < c_end:
+        pieces.append(replace(
+            clip,
+            source_in_s=clip.source_in_s + (cursor - c_start) / clip.rate,
+            timeline_start_s=cursor,
+            duration_s=c_end - cursor,
+            enabled=True,
+        ))
+    return pieces or [clip]
 
 
 def build_sequence(project: Project, name: str = "Studio", *, use_edit: bool = True,
@@ -384,11 +459,24 @@ def build_sequence(project: Project, name: str = "Studio", *, use_edit: bool = T
             clips = edited_clips
             if not clips:
                 raise ValueError("edit removes all placed camera clips")
+        elif data.get("mode") == "disable":
+            disabled_spans = _merge_spans([
+                (float(cut["start"]), float(cut["end"]))
+                for cut in data.get("cuts", [])
+                if cut.get("accepted", True) and float(cut["end"]) > float(cut["start"])
+            ])
+            if disabled_spans:
+                clips = [
+                    piece
+                    for clip in clips
+                    for piece in _split_clip_disabled(clip, disabled_spans)
+                ]
         for marker in data.get("markers", []) if marker_kinds == "all" else ():
             original = float(marker["at"])
             at = timeline_to_edited(original, edit) if edit is not None else original
             if at is not None:
                 markers.append(SequenceMarker(at, marker["text"], marker["kind"]))
+        is_disable_mode = data.get("mode") == "disable"
         for cut in data.get("cuts", []) if marker_kinds != "none" else ():
             if not cut.get("accepted", True):
                 continue
@@ -401,7 +489,10 @@ def build_sequence(project: Project, name: str = "Studio", *, use_edit: bool = T
             # splice, after all retained material preceding the removed span.
             at = (sum(max(0.0, min(start, keep.end_s) - keep.start_s)
                       for keep in edit.keep) if edit is not None else start)
-            markers.append(SequenceMarker(at, cut["note"], cut["reason"]))
+            markers.append(SequenceMarker(
+                at, cut["note"], cut["reason"],
+                duration_s=(end - start) if is_disable_mode else 0.0,
+            ))
     # Enrich sequence with YouTube chapters and reel range markers when present.
     from studio.core.project import find_project_artifact
 
@@ -665,6 +756,8 @@ def write_fcpxml(
             duration=_frame_time(clip.duration_s, sequence.fps),
             lane=str(clip.lane + 1) if clip.has_video else str(clip.lane),
         )
+        if not clip.enabled:
+            element.set("enabled", "0")
         if clip.has_audio and not clip.audio_enabled:
             ET.SubElement(element, "adjust-volume", amount="-96dB")
         if clip.has_audio:
@@ -875,7 +968,7 @@ def write_xmeml(sequence: Sequence, output: Path) -> Path:
             source_fps = clip.source_fps or sequence.fps
             item = ET.SubElement(track, "clipitem", id=f"v-{lane}-{index}")
             ET.SubElement(item, "name").text = clip.name
-            ET.SubElement(item, "enabled").text = "TRUE"
+            ET.SubElement(item, "enabled").text = "TRUE" if clip.enabled else "FALSE"
             ET.SubElement(item, "start").text = str(
                 _frames(clip.timeline_start_s, sequence.fps)
             )
@@ -934,7 +1027,7 @@ def write_xmeml(sequence: Sequence, output: Path) -> Path:
                     for tag in ("name", "start", "end", "in", "out"):
                         ET.SubElement(audio_item, tag).text = item.findtext(tag)
                     ET.SubElement(audio_item, "enabled").text = (
-                        "TRUE" if clip.audio_enabled else "FALSE"
+                        "TRUE" if (clip.enabled and clip.audio_enabled) else "FALSE"
                     )
                     ET.SubElement(audio_item, "duration").text = item.findtext("duration")
                     _xmeml_rate(audio_item, source_fps)

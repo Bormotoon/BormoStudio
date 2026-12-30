@@ -1104,6 +1104,13 @@ class StudioController:
         self.window.sync_ambience = bool(s.sync.ambience)
         self.window.sync_roughcut = bool(s.roughcut.enabled)
         self.window.sync_roughcut_llm = bool(s.roughcut.llm)
+        self.window.quick_cut_pauses = bool(s.roughcut.cut_pauses)
+        self.window.quick_pause_min_ds = max(
+            3, min(50, int(round(float(s.roughcut.pause_min_s) * 10)))
+        )
+        self.window.quick_cut_fillers = bool(s.roughcut.cut_fillers)
+        self.window.quick_cut_retakes = bool(s.roughcut.detect_retakes)
+        self.window.quick_cut_action = "disable" if s.roughcut.mode == "disable" else "cut"
         self.window.sync_speakers = str(s.speakers.method or "auto")
         targets = set(s.export.targets)
         self.window.exp_fcpxml = "multicam" in targets or "fcpxml" in targets
@@ -1265,9 +1272,29 @@ class StudioController:
     # Build Wizard Settings & Summary
     # ------------------------------------------------------------------
 
+    def _quick_roughcut_fields(self) -> tuple[bool, dict[str, object]]:
+        cut_pauses = bool(self.window.quick_cut_pauses)
+        pause_min_s = round(max(0.3, min(5.0, int(self.window.quick_pause_min_ds) / 10.0)), 2)
+        pause_keep_s = min(0.4, round(pause_min_s * 0.4, 2))
+        cut_fillers = bool(self.window.quick_cut_fillers)
+        cut_retakes = bool(self.window.quick_cut_retakes)
+        cut_action = str(self.window.quick_cut_action or "cut")
+        if cut_action not in {"cut", "disable"}:
+            cut_action = "cut"
+        any_cut = cut_pauses or cut_fillers or cut_retakes
+        return any_cut, {
+            "mode": cut_action,
+            "cut_pauses": cut_pauses,
+            "pause_min_s": pause_min_s,
+            "pause_keep_s": pause_keep_s,
+            "cut_fillers": cut_fillers,
+            "detect_retakes": cut_retakes,
+        }
+
     def build_changes(self) -> dict[str, dict[str, object]]:
         overlay = self._llm_settings_overlay()
         mode = str(self.window.mode)
+        any_quick_cut, quick_roughcut = self._quick_roughcut_fields()
         targets: list[str] = []
         changes: dict[str, dict[str, object]]
         if mode in {"all", "full"}:
@@ -1291,14 +1318,17 @@ class StudioController:
                     "voice_enhance": str(self.window.sync_enhance),
                     "crossgate": "auto",
                 },
-                "roughcut": {"enabled": want_ep or want_nle},
+                "roughcut": {
+                    "enabled": (want_ep or want_nle) and any_quick_cut,
+                    **quick_roughcut,
+                },
                 "program": {
                     "enabled": want_ep,
                     "audio_master": "broadcast",
                     "loudness_lufs": -14.0,
                     "hdr_to_sdr": "auto",
                 },
-                "export": {"targets": targets},
+                "export": {"targets": targets, "markers": "cuts"},
                 "reels": {
                     "enabled": want_reels,
                     "render": want_reels,
@@ -1409,8 +1439,9 @@ class StudioController:
                     "ambience": bool(self.window.sync_ambience),
                 },
                 "roughcut": {
-                    "enabled": bool(self.window.sync_roughcut),
+                    "enabled": bool(self.window.sync_roughcut) and any_quick_cut,
                     "llm": bool(self.window.sync_roughcut_llm),
+                    **quick_roughcut,
                 },
                 "speakers": {"method": str(self.window.sync_speakers)},
                 "export": {
@@ -1434,6 +1465,27 @@ class StudioController:
         for sec, values in overlay.items():
             changes.setdefault(sec, {}).update(values)
         return changes
+
+    def _quick_cut_summary(self, is_en: bool) -> str:
+        items: list[str] = []
+        if bool(self.window.quick_cut_pauses):
+            sec = int(self.window.quick_pause_min_ds) / 10.0
+            items.append(
+                f"pauses > {sec:.1f}s" if is_en else f"паузы > {sec:.1f} с"
+            )
+        if bool(self.window.quick_cut_fillers):
+            items.append("ohs/ahs" if is_en else "ohs/ahs")
+        if bool(self.window.quick_cut_retakes):
+            items.append("retakes" if is_en else "дубли")
+        if not items:
+            return "off" if is_en else "выкл"
+        action = str(self.window.quick_cut_action or "cut")
+        action_lbl = (
+            ("split & disable + marker" if is_en else "отключать + маркер")
+            if action == "disable"
+            else ("delete + marker" if is_en else "удалять + маркер")
+        )
+        return f"{', '.join(items)} ({action_lbl})"
 
     def _update_summary(self) -> None:
         is_en = self.prefs.get("lang") == "en"
@@ -1471,15 +1523,18 @@ class StudioController:
                 outputs.append("Reels 9:16" if is_en else "Клипы 9:16")
             if bool(self.window.out_publish):
                 outputs.append("Publish texts" if is_en else "Тексты и публикация")
+            cut_line = self._quick_cut_summary(is_en)
             self.window.summary_text = (
                 f"Material ({count}): {src_line}\n"
                 f"Language: {self.window.language}\n"
                 f"Device: {device_label}\n"
+                f"Quick cut: {cut_line}\n"
                 f"Outputs: {', '.join(outputs)}"
                 if is_en
                 else f"Материал ({count}): {src_line}\n"
                 f"Язык речи: {self.window.language}\n"
                 f"Устройство: {device_label}\n"
+                f"Быстрая чистка: {cut_line}\n"
                 f"Результат: {', '.join(outputs)}"
             )
         elif str(self.window.mode) == "audio":
@@ -1539,10 +1594,12 @@ class StudioController:
             )
         else:
             src = str(self.source or ("none" if is_en else "не выбрана"))
+            cut_line = self._quick_cut_summary(is_en)
             self.window.summary_text = (
                 f"Folder: {src}\n"
                 f"Language: {self.window.language}\n"
                 f"Device: {device_label}\n"
+                f"Quick cut: {cut_line}\n"
                 f"Sync: {self.window.sync_mode} · Voice: {self.window.sync_enhance}"
                 f"{' · Ambience' if bool(self.window.sync_ambience) else ''}\n"
                 f"Speakers: {self.window.sync_speakers}"
@@ -1550,6 +1607,7 @@ class StudioController:
                 else f"Папка: {src}\n"
                 f"Язык речи: {self.window.language}\n"
                 f"Устройство: {device_label}\n"
+                f"Быстрая чистка: {cut_line}\n"
                 f"Синхронизация: {self.window.sync_mode} · Звук: {self.window.sync_enhance}"
                 f"{' · Эмбиент' if bool(self.window.sync_ambience) else ''}\n"
                 f"Спикеры: {self.window.sync_speakers}"

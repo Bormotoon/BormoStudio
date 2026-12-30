@@ -709,3 +709,60 @@ def test_parse_dropped_paths_and_all_mode_single_file_and_gpu_selection(
         assert loaded.compute.gpu == "cpu"
     finally:
         ctrl.cleanup()
+
+
+def test_slint_quick_settings_wizard_screen_and_persistence(tmp_path: Path) -> None:
+    ui_mod, win = load_slint_ui()
+    prefs = tmp_path / "ui_prefs.json"
+    ctrl = StudioController(ui_mod, win, prefs_path=prefs)
+    try:
+        # Defaults: cut pauses (>1.0s), retakes on, fillers off, delete + marker ("cut")
+        assert win.quick_cut_pauses is True
+        assert win.quick_pause_min_ds == 10
+        assert win.quick_cut_fillers is False
+        assert win.quick_cut_retakes is True
+        assert win.quick_cut_action == "cut"
+
+        # Configure Quick Settings on wizard step 2
+        win.mode = "multicam"
+        ctrl._apply_manual_path(str(tmp_path))
+        win.wizard_step = 2
+        win.quick_cut_pauses = True
+        win.quick_pause_min_ds = 15  # 1.5s
+        win.quick_cut_fillers = True
+        win.quick_cut_retakes = False
+        win.quick_cut_action = "disable"
+
+        changes = ctrl.build_changes()
+        assert changes["roughcut"]["enabled"] is True
+        assert changes["roughcut"]["mode"] == "disable"
+        assert changes["roughcut"]["cut_pauses"] is True
+        assert changes["roughcut"]["pause_min_s"] == 1.5
+        assert changes["roughcut"]["cut_fillers"] is True
+        assert changes["roughcut"]["detect_retakes"] is False
+        assert changes["export"]["markers"] == "cuts"
+
+        # Persist and reload into UI properties
+        save_settings(tmp_path / "_studio", changes)
+        loaded = load_settings([tmp_path / "_studio" / "settings.yaml"])
+        assert loaded.roughcut.mode == "disable"
+        assert loaded.roughcut.pause_min_s == 1.5
+        assert loaded.roughcut.cut_fillers is True
+        assert loaded.roughcut.detect_retakes is False
+
+        win.quick_pause_min_ds = 10
+        win.quick_cut_fillers = False
+        win.quick_cut_retakes = True
+        win.quick_cut_action = "cut"
+        ctrl._load_project_settings(tmp_path / "_studio")
+        assert win.quick_pause_min_ds == 15
+        assert win.quick_cut_fillers is True
+        assert win.quick_cut_retakes is False
+        assert win.quick_cut_action == "disable"
+
+        # Summary text includes quick cut description
+        ctrl._update_summary()
+        assert "1.5" in win.summary_text
+        assert "ohs/ahs" in win.summary_text
+    finally:
+        ctrl.cleanup()

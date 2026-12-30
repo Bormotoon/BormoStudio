@@ -145,8 +145,10 @@ class TranscribeSettings:
 class RoughcutSettings:
     enabled: bool = True
     mode: str = "cut"
+    cut_pauses: bool = True
     pause_min_s: float = 1.0
     pause_keep_s: float = 0.4
+    cut_fillers: bool = False
     silence_threshold_db: float = -40.0
     unknown_sound_min_s: float = 0.3
     clean_mouth_noise: bool = False
@@ -770,7 +772,7 @@ CHOICES: dict[str, tuple[str, ...]] = {
     "transcribe.recorder_scope": ("auto", "cameras", "full"),
     "transcribe.camera_transcripts": ("auto", "always"),
     "transcribe.camera_mode": ("fast", "quality"),
-    "roughcut.mode": ("cut", "markers"),
+    "roughcut.mode": ("cut", "disable", "markers"),
     "roughcut.head_tail_sound": ("cut", "suggest", "keep"),
     "roughcut.llm_apply": ("suggest", "cut"),
     "roughcut.llm_prompt_language": ("auto", "ru", "en"),

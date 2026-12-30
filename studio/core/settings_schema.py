@@ -215,11 +215,16 @@ SECTIONS: tuple[Section, ...] = (
     Section("roughcut", "Rough cut", (
         Group("Cuts", (
             Item("enabled", "Remove pauses and retakes"),
-            Item("mode", "Cut or only mark",
-                 "cut: remove what is accepted; markers: cut nothing, only mark."),
+            Item("mode", "Cut mode",
+                 "cut: delete accepted spans + markers; disable: split and disable "
+                 "accepted spans in NLE + markers; markers: cut nothing, only mark."),
+            Item("cut_pauses", "Cut pauses",
+                 "Trim silent gaps longer than the pause threshold."),
             Item("pause_min_s", "Cut pauses longer than, s"),
             Item("pause_keep_s", "Keep of each cut pause, s",
                  "Must be shorter than the pause threshold."),
+            Item("cut_fillers", "Cut vocal fillers (ohs, ahs, um, uh)",
+                 "Cut standalone vocal hesitations (oh, ah, um, uh, ээ, мм, эм)."),
             Item("silence_threshold_db", "Silence threshold, dB",
                  "Quieter audio counts as silence; louder sound is never cut as a pause."),
             Item("head_tail_pad_s", "Keep before the first / after the last word, s"),

@@ -26,6 +26,17 @@ FILLERS = {
     "um", "uh", "erm", "hmm", "like", "basically", "actually", "literally", "well",
 }
 
+# Vocal hesitations ("ohs, ahs, ums, uhs") safe to cut as standalone words.
+VOCAL_FILLERS = {
+    # English
+    "oh", "ohh", "ohhh", "ah", "ahh", "ahhh",
+    "um", "umm", "ummm", "uh", "uhh", "uhhh",
+    "er", "err", "erm", "hmm", "hmmm", "mm", "mmm",
+    # Russian
+    "ээ", "эээ", "э", "мм", "ммм", "эм", "эмм",
+    "аа", "ааа", "ох", "ах", "хм", "хмм",
+}
+
 
 @dataclass(frozen=True, slots=True)
 class Cut:
@@ -187,6 +198,8 @@ class RoughcutStage:
         edit = build_edit_list(
             transcript,
             mode=str(conf.get("mode", "cut")),
+            cut_pauses=bool(conf.get("cut_pauses", True)),
+            cut_fillers=bool(conf.get("cut_fillers", False)),
             minimum_pause_s=float(conf.get("pause_min_s", 1.0)),
             keep_pause_s=float(conf.get("pause_keep_s", 0.4)),
             edge_pad_s=float(conf.get("head_tail_pad_s", 0.2)),
@@ -387,10 +400,12 @@ def apply_cut_overrides(
         return cut.accepted
 
     cuts = tuple(replace(cut, accepted=_decision_for(cut)) for cut in edit.cuts)
-    return EditList(
-        edit.mode, _complement(duration, list(cuts)) if edit.mode == "cut" else ((0.0, duration),),
-        cuts, edit.markers,
+    keep = (
+        _complement(duration, list(cuts))
+        if edit.mode in {"cut", "disable"}
+        else ((0.0, duration),)
     )
+    return EditList(edit.mode, keep, cuts, edit.markers)
 
 
 def review_cut(project: Project, cut_id: str, *, accepted: bool) -> None:
@@ -444,6 +459,8 @@ def build_edit_list(
     minimum_pause_s: float,
     keep_pause_s: float,
     edge_pad_s: float,
+    cut_pauses: bool = True,
+    cut_fillers: bool = False,
     silence: list[Span] | None = None,
     retakes: RetakeSettings | None = None,
     llm: LlmResult | None = None,
@@ -462,8 +479,8 @@ def build_edit_list(
     ``coverage`` lists the transcribed parts of a partly transcribed recorder:
     untranscribed sound, head and tail are looked for only inside them.
     """
-    if mode not in {"cut", "markers"}:
-        raise ValueError("roughcut mode must be cut or markers")
+    if mode not in {"cut", "disable", "markers"}:
+        raise ValueError("roughcut mode must be cut, disable or markers")
     if coverage:
         parts = [Span(max(part.start_s, audio_coverage.start_s),
                       min(part.end_s, audio_coverage.end_s)) if audio_coverage else part
@@ -500,24 +517,25 @@ def build_edit_list(
         transcript, words, silence, edge_pad_s=edge_pad_s, coverage=audio_coverage,
         sound=head_tail_sound, unknown_sound_min_s=unknown_sound_min_s, quiet=quiet,
     ))
-    for gap in word_gaps(words, minimum_s=minimum_pause_s):
-        trim = max(0.0, gap.duration_s - keep_pause_s)
-        start = gap.start_s + keep_pause_s / 2
-        if not quiet(start, start + trim):
-            continue
-        cuts.append(
-            Cut(start, start + trim, "pause", 0.95, f"pause {gap.duration_s:.2f}s")
-        )
-    # Nothing recorded and no camera (a muted recorder before the cameras): a
-    # black, silent stretch even when sounds around it keep the pause whole.
-    taken = [(cut.start, cut.end) for cut in cuts]
-    for span in dead_air or []:
-        for left, right in subtract([(span.start_s + keep_pause_s / 2,
-                                      span.end_s - keep_pause_s / 2)], taken):
-            if right - left >= minimum_pause_s and not any(
-                    word.start < right and word.end > left for word in words):
-                cuts.append(Cut(left, right, "pause", 0.95,
-                                f"nothing was recorded {right - left:.2f}s"))
+    if cut_pauses:
+        for gap in word_gaps(words, minimum_s=minimum_pause_s):
+            trim = max(0.0, gap.duration_s - keep_pause_s)
+            start = gap.start_s + keep_pause_s / 2
+            if not quiet(start, start + trim):
+                continue
+            cuts.append(
+                Cut(start, start + trim, "pause", 0.95, f"pause {gap.duration_s:.2f}s")
+            )
+        # Nothing recorded and no camera (a muted recorder before the cameras): a
+        # black, silent stretch even when sounds around it keep the pause whole.
+        taken = [(cut.start, cut.end) for cut in cuts]
+        for span in dead_air or []:
+            for left, right in subtract([(span.start_s + keep_pause_s / 2,
+                                          span.end_s - keep_pause_s / 2)], taken):
+                if right - left >= minimum_pause_s and not any(
+                        word.start < right and word.end > left for word in words):
+                    cuts.append(Cut(left, right, "pause", 0.95,
+                                    f"nothing was recorded {right - left:.2f}s"))
     def inside_word(at: float) -> bool:
         return any(word.start < at < word.end for word in words)
 
@@ -550,12 +568,33 @@ def build_edit_list(
                 start, end, "retake", 0.8,
                 f"keep take {count} of {count}: {group.keeper.text}",
             ))
+    if cut_fillers:
+        for word in words:
+            token = word.text.casefold().strip(".,!?…-—")
+            if token not in VOCAL_FILLERS:
+                continue
+            if not (0 <= word.start < word.end <= transcript.duration):
+                continue
+            if any(cut.start <= word.start and word.end <= cut.end for cut in cuts):
+                continue
+            cuts.append(Cut(
+                word.start, word.end, "filler", 0.85, f"filler: {word.text}",
+            ))
     deterministic = list(cuts)
     for finding in llm.findings if llm is not None else []:
         if finding.detector == "fillers":
-            llm_markers.append(Marker(
-                finding.start, "llm-filler", f"{finding.quote} — {finding.reason}"
-            ))
+            if cut_fillers and not any(
+                cut.start <= finding.start and finding.end <= cut.end for cut in deterministic
+            ):
+                cuts.append(Cut(
+                    finding.start, finding.end, "filler", finding.confidence,
+                    f"filler: {finding.quote} — {finding.reason}",
+                    accepted=True,
+                ))
+            else:
+                llm_markers.append(Marker(
+                    finding.start, "llm-filler", f"{finding.quote} — {finding.reason}"
+                ))
             continue
         if any(cut.start <= finding.start and finding.end <= cut.end for cut in deterministic):
             continue
@@ -612,7 +651,7 @@ def build_edit_list(
                 cuts.append(Cut(
                     cs, ce, "breath_noise", float(item["confidence"]),
                     f"{item['kind']} ({item['duration_s']:.2f}s, {item['centroid_hz']:.0f} Hz)",
-                    accepted=(mode == "cut"),
+                    accepted=(mode in {"cut", "disable"}),
                 ))
         cuts.sort(key=lambda cut: cut.start)
     markers = tuple(sorted((
@@ -624,7 +663,7 @@ def build_edit_list(
     ), key=lambda marker: marker.at))
     keep = (
         _complement(transcript.duration, cuts)
-        if mode == "cut"
+        if mode in {"cut", "disable"}
         else ((0.0, transcript.duration),)
     )
     return EditList(mode, keep, tuple(cuts), markers)

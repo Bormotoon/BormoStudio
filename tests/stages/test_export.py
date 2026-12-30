@@ -232,3 +232,80 @@ def test_sony_proxies_are_not_listed_beside_their_clips(tmp_path: Path) -> None:
     project.assets = [clip, proxy]
     project.placements = [SourcePlacement("c0030", 0, 0, 6)]
     assert build_sequence(project).unplaced == ()
+
+
+def test_disable_mode_splits_and_disables_clips_with_markers_across_nles(tmp_path: Path) -> None:
+    import json
+
+    from studio.stages.export import write_xmeml
+    from studio.stages.export_otio import write_otio
+    from studio.stages.multicam import write_multicam
+
+    edit = tmp_path / "edit.json"
+    edit.write_text(
+        json.dumps({
+            "mode": "disable",
+            "keep": [{"start": 0.0, "end": 2.0}, {"start": 4.0, "end": 6.0}],
+            "cuts": [{
+                "start": 2.0,
+                "end": 4.0,
+                "reason": "pause",
+                "note": "pause 2.00s",
+                "accepted": True,
+            }],
+            "markers": [],
+        }),
+        encoding="utf-8",
+    )
+    project = Project(tmp_path, tmp_path / "_studio")
+    asset = Asset("cam", Path("camera.mov"), "video", AssetRole.CAMERA)
+    asset.manual["media_info"] = {"fps": "25", "duration_s": 6.0, "audio_codec": "aac"}
+    project.assets = [asset]
+    project.placements = [SourcePlacement("cam", 0.0, 0.0, 6.0)]
+    project.outputs["roughcut"] = [edit]
+
+    seq = build_sequence(project, marker_kinds="cuts")
+    # Original duration is preserved: 0..2 enabled, 2..4 disabled, 4..6 enabled.
+    assert [(c.timeline_start_s, c.duration_s, c.enabled) for c in seq.clips] == [
+        (0.0, 2.0, True),
+        (2.0, 2.0, False),
+        (4.0, 2.0, True),
+    ]
+    assert len(seq.markers) == 1
+    assert seq.markers[0].at_s == 2.0
+    assert seq.markers[0].duration_s == 2.0
+
+    # FCPXML: disabled clip has enabled="0"
+    fcpxml_path = write_fcpxml(seq, tmp_path / "disable.fcpxml", media_base=tmp_path)
+    fcpxml_root = ET.parse(fcpxml_path).getroot()
+    fcp_clips = fcpxml_root.findall(".//spine//asset-clip")
+    assert [c.get("enabled") for c in fcp_clips] == [None, "0", None]
+    assert len(fcpxml_root.findall(".//spine//marker")) == 1
+
+    # XMEML (Premiere): disabled clipitem has <enabled>FALSE</enabled>
+    xmeml_path = write_xmeml(seq, tmp_path / "disable.xml")
+    xmeml_root = ET.parse(xmeml_path).getroot()
+    v_enabled = [item.findtext("enabled") for item in xmeml_root.findall(".//video/track/clipitem")]
+    assert v_enabled == ["TRUE", "FALSE", "TRUE"]
+    assert len(xmeml_root.findall(".//sequence/marker")) == 1
+
+    # OTIO (Resolve): disabled clip has enabled=False
+    otio_path = write_otio(seq, tmp_path / "disable.otio")
+    otio_data = json.loads(otio_path.read_text(encoding="utf-8"))
+    v_track = otio_data["tracks"]["children"][0]
+    assert [child["enabled"] for child in v_track["children"]] == [True, False, True]
+    assert len(otio_data["tracks"]["markers"]) == 1
+
+    # Multicam FCPXML: spine mc-clips preserve offsets with enabled="0" on cut span
+    uncut = build_sequence(project, use_edit=False)
+    mc_path = write_multicam(
+        uncut,
+        tmp_path / "disable-mc.fcpxml",
+        media_base=tmp_path,
+        disabled_spans=((2.0, 4.0),),
+        markers=seq.markers,
+    )
+    mc_root = ET.parse(mc_path).getroot()
+    mc_clips = mc_root.findall(".//project/sequence/spine/*")
+    assert [c.get("enabled") for c in mc_clips] == [None, "0", None]
+    assert len(mc_root.findall(".//project/sequence/spine//marker")) == 1
