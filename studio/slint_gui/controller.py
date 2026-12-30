@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import threading
 import time
+import urllib.parse
 import uuid
 from collections import deque
 from dataclasses import dataclass, fields
@@ -57,6 +58,34 @@ from studio.stages import sync_enhance
 VIDEO_EXTENSIONS = frozenset({".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi", ".mts", ".m2ts"})
 AUDIO_EXTENSIONS = frozenset({".wav", ".mp3", ".m4a", ".flac", ".aac", ".ogg", ".opus"})
 MEDIA_EXTENSIONS = VIDEO_EXTENSIONS | AUDIO_EXTENSIONS
+
+
+def parse_dropped_paths(raw: str) -> list[Path]:
+    """Parse OS drag-and-drop text (file:// URI list or absolute paths) into existing Paths."""
+    paths: list[Path] = []
+    seen: set[Path] = set()
+    for raw_line in raw.splitlines():
+        line = raw_line.strip().strip('"').strip("'")
+        if not line or line.startswith("#"):
+            continue
+        candidate: Path | None = None
+        if line.lower().startswith("file://"):
+            parsed = urllib.parse.urlparse(line)
+            decoded = urllib.parse.unquote(parsed.path)
+            if os.name == "nt" and len(decoded) >= 3 and decoded[0] == "/" and decoded[2] == ":":
+                decoded = decoded[1:]
+            if decoded:
+                candidate = Path(decoded)
+        else:
+            p = Path(line).expanduser()
+            if p.is_absolute():
+                candidate = p
+        if candidate is not None and candidate.exists():
+            resolved = candidate.resolve()
+            if resolved not in seen:
+                seen.add(resolved)
+                paths.append(resolved)
+    return paths
 
 
 @dataclass
@@ -302,6 +331,7 @@ class StudioController:
         self.window.ui_scale = float(self.prefs.get("scale", 1.0))
         self.window.advanced_mode = bool(self.prefs.get("advanced_mode", False))
         self.window.show_onboarding = not bool(self.prefs.get("onboarding_done", False))
+        self.window.compute_gpu = str(self.prefs.get("compute_gpu", "auto") or "auto")
         self._apply_language(str(self.prefs.get("lang", "ru")))
 
         # Populate section names for All Settings screen
@@ -343,6 +373,10 @@ class StudioController:
         self.window.reset_all_settings = self._reset_all_settings
         self.window.pack_drag_clip = self._pack_drag_clip
         self.window.unpack_drag_clip = self._unpack_drag_clip
+        self.window.can_drop_external = self._can_drop_external
+        self.window.drop_external_files = self._drop_external_files
+        self.window.select_compute_gpu = self._select_compute_gpu
+        self.window.refresh_compute_devices = self._refresh_compute_devices
         self.window.preview_drop_clip = self._preview_drop_clip
         self.window.preview_add_track = self._preview_add_track
         self.window.preview_rename_track = self._preview_rename_track
@@ -374,6 +408,7 @@ class StudioController:
         self._cut_segment_indices: set[int] = set()
         self.window.caption_presets = slint.ListModel(caption_styles.preset_names())
         self._refresh_show_profiles()
+        self._refresh_compute_devices()
         self._refresh_enhance_availability()
         self._refresh_modules_panel()
         self._refresh_llm_summary_label()
@@ -394,6 +429,7 @@ class StudioController:
             if hasattr(i18n, key):
                 setattr(i18n, key, value)
         self._sync_queue_model()
+        self._refresh_compute_devices()
         self._refresh_enhance_availability()
         self._refresh_modules_panel()
         self._render_preview_timeline()
@@ -529,7 +565,7 @@ class StudioController:
             for entry in self.batch_queue
         ]
         self.window.queue_items = slint.ListModel(rows)
-        if str(self.window.mode) in {"clips", "audio"}:
+        if str(self.window.mode) in {"all", "clips", "audio"}:
             self.window.has_source = len(self.batch_queue) > 0
             if self.batch_queue:
                 is_en = self.prefs.get("lang") == "en"
@@ -537,6 +573,10 @@ class StudioController:
                 if str(self.window.mode) == "audio":
                     self.window.source_meta = (
                         f"{n} audio file(s) in queue" if is_en else f"В очереди аудио: {n}"
+                    )
+                elif str(self.window.mode) == "all":
+                    self.window.source_meta = (
+                        f"{n} item(s) selected" if is_en else f"Выбрано объектов: {n}"
                     )
                 else:
                     self.window.source_meta = (
@@ -547,10 +587,110 @@ class StudioController:
         else:
             self.window.has_source = self.source is not None
 
+    def _can_drop_external(self, dt: slint.DataTransfer | None) -> bool:
+        if dt is None or not dt.has_plain_text:
+            return False
+        return bool(parse_dropped_paths(str(dt.plain_text or "")))
+
+    def _drop_external_files(self, dt: slint.DataTransfer | None) -> None:
+        if dt is None or not dt.has_plain_text:
+            return
+        paths = parse_dropped_paths(str(dt.plain_text or ""))
+        if not paths:
+            return
+        for path in paths:
+            self._apply_manual_path(str(path))
+        if int(self.window.active_nav) == 0 and int(self.window.wizard_step) == 0:
+            self.window.wizard_step = 1
+
+    def _compute_device_label(self, device_id: str) -> str:
+        is_en = self.prefs.get("lang") == "en"
+        if device_id == "cpu":
+            return "CPU only" if is_en else "CPU (без видеокарты)"
+        if device_id == "auto" or not device_id:
+            return "Auto (most free VRAM)" if is_en else "Авто (макс. свободной VRAM)"
+        for row in self.window.compute_devices:
+            if row.id == device_id:
+                return str(row.label)
+        return f"GPU {device_id}"
+
+    def _refresh_compute_devices(self) -> None:
+        from studio.core.hardware import probe_machine, select_best_gpu
+
+        is_en = self.prefs.get("lang") == "en"
+        try:
+            profile = probe_machine()
+        except Exception:
+            profile = None
+
+        rows = []
+        valid_ids = {"auto", "cpu"}
+        auto_detail = ""
+        if profile is not None and profile.gpus:
+            best = select_best_gpu(profile, env={})
+            if best is not None:
+                auto_detail = (
+                    f"→ GPU {best.index}: {best.name} "
+                    f"({best.free_vram_mb / 1024:.1f} GiB free)"
+                    if is_en
+                    else f"→ GPU {best.index}: {best.name} "
+                    f"({best.free_vram_mb / 1024:.1f} ГБ свободно)"
+                )
+        rows.append(
+            self.ui.ComputeDeviceRow(
+                id="auto",
+                label="Auto (most free VRAM)" if is_en else "Авто (макс. свободной VRAM)",
+                detail=auto_detail,
+            )
+        )
+        if profile is not None:
+            for gpu in profile.gpus:
+                gid = str(gpu.index)
+                valid_ids.add(gid)
+                free_gb = gpu.free_vram_mb / 1024
+                tot_gb = gpu.total_vram_mb / 1024
+                vram_detail = (
+                    f"{free_gb:.1f} / {tot_gb:.1f} GiB free"
+                    if is_en
+                    else f"{free_gb:.1f} / {tot_gb:.1f} ГБ свободно"
+                )
+                rows.append(
+                    self.ui.ComputeDeviceRow(
+                        id=gid,
+                        label=f"GPU {gpu.index}: {gpu.name}",
+                        detail=vram_detail,
+                    )
+                )
+        cpu_threads = profile.cpu_logical if profile is not None else (os.cpu_count() or 1)
+        rows.append(
+            self.ui.ComputeDeviceRow(
+                id="cpu",
+                label="CPU only (no GPU)" if is_en else "CPU (без видеокарты)",
+                detail=f"{cpu_threads} threads" if is_en else f"{cpu_threads} потоков",
+            )
+        )
+        self.window.compute_devices = slint.ListModel(rows)
+        current = str(self.window.compute_gpu or "auto").strip().lower()
+        if current not in valid_ids:
+            self.window.compute_gpu = "auto"
+
+    def _select_compute_gpu(self, device_id: str) -> None:
+        cleaned = str(device_id or "auto").strip().lower()
+        self.window.compute_gpu = cleaned
+        self.prefs["compute_gpu"] = cleaned
+        self._save_prefs()
+        self._update_summary()
+
     def _apply_manual_path(self, raw: str) -> None:
         text = raw.strip().strip('"').strip("'")
         if not text:
             return
+        if text.lower().startswith("file://"):
+            dropped = parse_dropped_paths(text)
+            if dropped:
+                for p in dropped:
+                    self._apply_manual_path(str(p))
+                return
         path = Path(text).expanduser()
         if not path.exists():
             is_en = self.prefs.get("lang") == "en"
@@ -561,7 +701,19 @@ class StudioController:
         self.window.status_hint = ""
         self.window.manual_path_input = ""
 
-        if str(self.window.mode) in {"clips", "audio"}:
+        mode = str(self.window.mode)
+        if mode == "all":
+            if path.is_file():
+                self._add_clip_file(path)
+            elif path.is_dir():
+                ws = path.resolve()
+                if all(e.workspace != ws for e in self.batch_queue):
+                    self.batch_queue.append(BatchEntry(ws.name, ws, ws))
+            if self.batch_queue:
+                self.source = self.batch_queue[0].workspace
+                self._load_project_settings(self.source / "_studio")
+            self._sync_queue_model()
+        elif mode in {"clips", "audio"}:
             if path.is_file():
                 self._add_clip_file(path)
             elif path.is_dir():
@@ -618,6 +770,7 @@ class StudioController:
         self.batch_queue.clear()
         self.source = None
         self._sync_queue_model()
+        self._refresh_compute_devices()
         self._refresh_enhance_availability()
         self._refresh_modules_panel()
         self._render_preview_timeline()
@@ -1138,7 +1291,7 @@ class StudioController:
                     "voice_enhance": str(self.window.sync_enhance),
                     "crossgate": "auto",
                 },
-                "roughcut": {"enabled": True},
+                "roughcut": {"enabled": want_ep or want_nle},
                 "program": {
                     "enabled": want_ep,
                     "audio_master": "broadcast",
@@ -1270,6 +1423,14 @@ class StudioController:
                 },
             }
 
+        selected_gpu = str(self.window.compute_gpu or "auto").strip().lower()
+        compute_patch: dict[str, object] = {"gpu": selected_gpu}
+        if selected_gpu == "cpu":
+            compute_patch["allow_cpu"] = True
+            changes.setdefault("transcribe", {})["device"] = "cpu"
+            changes.setdefault("speakers", {})["device"] = "cpu"
+        changes.setdefault("compute", {}).update(compute_patch)
+
         for sec, values in overlay.items():
             changes.setdefault(sec, {}).update(values)
         return changes
@@ -1294,7 +1455,34 @@ class StudioController:
                 self.window.detected_recipe = ""
         else:
             self.window.detected_recipe = ""
-        if str(self.window.mode) == "audio":
+        device_label = self._compute_device_label(str(self.window.compute_gpu or "auto"))
+        if str(self.window.mode) == "all":
+            count = len(self.batch_queue)
+            names = ", ".join(e.name for e in self.batch_queue[:4])
+            if count > 4:
+                names += f" (+{count - 4})"
+            src_line = names or ("none" if is_en else "не выбрано")
+            outputs = ["Transcript" if is_en else "Транскрипт"]
+            if bool(self.window.out_episode):
+                outputs.append("Video MP4" if is_en else "Выпуск MP4")
+            if bool(self.window.out_nle):
+                outputs.append("Editor timelines" if is_en else "Проекты для видеоредакторов")
+            if bool(self.window.out_reels):
+                outputs.append("Reels 9:16" if is_en else "Клипы 9:16")
+            if bool(self.window.out_publish):
+                outputs.append("Publish texts" if is_en else "Тексты и публикация")
+            self.window.summary_text = (
+                f"Material ({count}): {src_line}\n"
+                f"Language: {self.window.language}\n"
+                f"Device: {device_label}\n"
+                f"Outputs: {', '.join(outputs)}"
+                if is_en
+                else f"Материал ({count}): {src_line}\n"
+                f"Язык речи: {self.window.language}\n"
+                f"Устройство: {device_label}\n"
+                f"Результат: {', '.join(outputs)}"
+            )
+        elif str(self.window.mode) == "audio":
             count = len(self.batch_queue)
             names = ", ".join(e.name for e in self.batch_queue[:4])
             if count > 4:
@@ -1318,10 +1506,12 @@ class StudioController:
             self.window.summary_text = (
                 f"Audio ({count}): {src_line}\n"
                 f"Language: {self.window.language}\n"
+                f"Device: {device_label}\n"
                 f"Pipeline: {' → '.join(steps)}"
                 if is_en
                 else f"Аудио ({count}): {src_line}\n"
                 f"Язык речи: {self.window.language}\n"
+                f"Устройство: {device_label}\n"
                 f"Этапы: {' → '.join(steps)}"
             )
         elif str(self.window.mode) == "clips":
@@ -1333,6 +1523,7 @@ class StudioController:
             self.window.summary_text = (
                 f"Videos ({count}): {src_line}\n"
                 f"Language: {self.window.language}\n"
+                f"Device: {device_label}\n"
                 f"Clips per video: {self.window.reels_count} "
                 f"({self.window.reel_min_s}–{self.window.reel_max_s}s), "
                 f"stories: {self.window.stories_count}\n"
@@ -1340,6 +1531,7 @@ class StudioController:
                 if is_en
                 else f"Видео ({count}): {src_line}\n"
                 f"Язык речи: {self.window.language}\n"
+                f"Устройство: {device_label}\n"
                 f"Клипов на видео: {self.window.reels_count} "
                 f"({self.window.reel_min_s}–{self.window.reel_max_s} с), "
                 f"сторис: {self.window.stories_count}\n"
@@ -1350,12 +1542,14 @@ class StudioController:
             self.window.summary_text = (
                 f"Folder: {src}\n"
                 f"Language: {self.window.language}\n"
+                f"Device: {device_label}\n"
                 f"Sync: {self.window.sync_mode} · Voice: {self.window.sync_enhance}"
                 f"{' · Ambience' if bool(self.window.sync_ambience) else ''}\n"
                 f"Speakers: {self.window.sync_speakers}"
                 if is_en
                 else f"Папка: {src}\n"
                 f"Язык речи: {self.window.language}\n"
+                f"Устройство: {device_label}\n"
                 f"Синхронизация: {self.window.sync_mode} · Звук: {self.window.sync_enhance}"
                 f"{' · Эмбиент' if bool(self.window.sync_ambience) else ''}\n"
                 f"Спикеры: {self.window.sync_speakers}"
@@ -1490,13 +1684,14 @@ class StudioController:
             else cmd
         )
         self._proc_unit = unit_name if (unit_name and f"--unit={unit_name}" in launch_cmd) else None
+        selected_gpu = str(self.window.compute_gpu or "auto").strip().lower()
         proc = subprocess.Popen(
             launch_cmd,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
             bufsize=1,
-            env=gpu_device_env(),
+            env=gpu_device_env(device_spec=selected_gpu),
             start_new_session=os.name != "nt",
             preexec_fn=child_death_and_nice_preexec(),
         )

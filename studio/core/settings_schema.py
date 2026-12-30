@@ -705,6 +705,9 @@ SECTIONS: tuple[Section, ...] = (
     )),
     Section("compute", "Compute", (
         Group("Processes", (
+            Item("gpu", "GPU / Compute device",
+                 "auto picks the GPU with most free VRAM; 0, 1, ... pins a specific GPU "
+                 "by PCI index; cpu forces CPU-only."),
             Item("cpu_workers", "CPU workers", "0: RAM- and CPU-aware auto."),
             Item("models_dir", "Models directory",
                  "Optional fast-SSD directory for Whisper and voice-enhancement models."),

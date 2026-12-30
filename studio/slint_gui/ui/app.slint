@@ -112,6 +112,12 @@ export struct CheckRow {
     ok: bool,
 }
 
+export struct ComputeDeviceRow {
+    id: string,
+    label: string,
+    detail: string,
+}
+
 export struct PreviewClipRow {
     rel-path: string,
     name: string,
@@ -263,6 +269,10 @@ export component StudioWindow inherits Window {
     in-out property <[ModelRow]> models: [];
     in-out property <[ModuleRow]> modules: [];
 
+    // Compute device (GPU / CPU) state
+    in-out property <[ComputeDeviceRow]> compute-devices: [];
+    in-out property <string> compute-gpu: "auto";
+
     // Full Settings Editor state
     in-out property <[string]> settings-sections: [];
     in-out property <string> active-settings-section: "all";
@@ -302,6 +312,10 @@ export component StudioWindow inherits Window {
     callback reset-all-settings();
     pure callback pack-drag-clip(string) -> data-transfer;
     pure callback unpack-drag-clip(data-transfer) -> string;
+    pure callback can-drop-external(data-transfer) -> bool;
+    callback drop-external-files(data-transfer);
+    callback select-compute-gpu(string);
+    callback refresh-compute-devices();
     callback preview-drop-clip(string, string, string, string);
     callback preview-add-track(string);
     callback preview-rename-track(string, string, string);
@@ -323,6 +337,21 @@ export component StudioWindow inherits Window {
     callback apply-tuning();
     callback open-subtitle-editor();
     callback run-doctor();
+
+    // =========================================================================
+    // WINDOW-WIDE EXTERNAL DRAG-AND-DROP (behind inner DropAreas)
+    // =========================================================================
+    window-drop := DropArea {
+        width: 100%;
+        height: 100%;
+        can-drop(event) => {
+            return root.can-drop-external(event.data) ? DragAction.copy : DragAction.none;
+        }
+        dropped(event) => {
+            root.drop-external-files(event.data);
+            return DragAction.copy;
+        }
+    }
 
     // =========================================================================
     // MAIN SHELL
@@ -798,7 +827,8 @@ export component StudioWindow inherits Window {
                             spacing: 14px * Theme.scale;
 
                             Text {
-                                text: root.mode == "audio" ? I18n.source-audio-title
+                                text: root.mode == "all" ? I18n.source-all-title
+                                    : root.mode == "audio" ? I18n.source-audio-title
                                     : root.mode == "clips" ? I18n.source-clips-title
                                     : I18n.source-mc-title;
                                 font-size: Theme.font-hero;
@@ -806,7 +836,8 @@ export component StudioWindow inherits Window {
                                 color: Theme.text-primary;
                             }
                             Text {
-                                text: root.mode == "audio" ? I18n.source-audio-sub
+                                text: root.mode == "all" ? I18n.source-all-sub
+                                    : root.mode == "audio" ? I18n.source-audio-sub
                                     : root.mode == "clips" ? I18n.source-clips-sub
                                     : I18n.source-mc-sub;
                                 font-size: Theme.font-body;
@@ -821,22 +852,64 @@ export component StudioWindow inherits Window {
 
                                     HorizontalLayout {
                                         spacing: 10px * Theme.scale;
-                                        if root.mode == "clips" || root.mode == "audio": StudioButton {
-                                            text: root.mode == "audio" ? I18n.btn-add-audio : I18n.btn-add-videos;
+                                        if root.mode == "all" || root.mode == "clips" || root.mode == "audio": StudioButton {
+                                            text: root.mode == "audio" ? I18n.btn-add-audio
+                                                : root.mode == "clips" ? I18n.btn-add-videos
+                                                : I18n.btn-add-files;
                                             variant: "primary";
                                             clicked => { root.choose-video-files(); }
                                         }
                                         StudioButton {
                                             text: I18n.btn-add-folder;
-                                            variant: (root.mode == "clips" || root.mode == "audio") ? "default" : "primary";
+                                            variant: (root.mode == "all" || root.mode == "clips" || root.mode == "audio") ? "default" : "primary";
                                             clicked => { root.choose-folder(); }
                                         }
-                                        if root.has-source && (root.mode == "clips" || root.mode == "audio"): StudioButton {
+                                        if root.has-source && (root.mode == "all" || root.mode == "clips" || root.mode == "audio"): StudioButton {
                                             text: I18n.btn-clear-queue;
                                             variant: "ghost";
                                             clicked => { root.clear-queue(); }
                                         }
                                         Rectangle { horizontal-stretch: 1; }
+                                    }
+
+                                    // Visual Drag-and-Drop Zone
+                                    Rectangle {
+                                        border-radius: Theme.radius-md;
+                                        border-width: step-drop.has-drag ? 2px : 1px;
+                                        border-color: step-drop.has-drag ? Theme.primary : Theme.border-strong;
+                                        background: step-drop.has-drag ? Theme.primary-soft : Theme.surface-subtle;
+                                        animate background { duration: 140ms; }
+                                        animate border-color { duration: 140ms; }
+
+                                        step-drop := DropArea {
+                                            can-drop(event) => {
+                                                return root.can-drop-external(event.data) ? DragAction.copy : DragAction.none;
+                                            }
+                                            dropped(event) => {
+                                                root.drop-external-files(event.data);
+                                                return DragAction.copy;
+                                            }
+                                        }
+
+                                        VerticalLayout {
+                                            padding: 14px * Theme.scale;
+                                            spacing: 3px * Theme.scale;
+                                            alignment: center;
+                                            Text {
+                                                text: step-drop.has-drag ? I18n.drop-overlay-title : "⬇  " + I18n.drop-zone-title;
+                                                font-size: Theme.font-body;
+                                                font-weight: 600;
+                                                color: step-drop.has-drag ? Theme.primary : Theme.text-primary;
+                                                horizontal-alignment: center;
+                                            }
+                                            Text {
+                                                text: I18n.drop-zone-sub;
+                                                font-size: Theme.font-xs;
+                                                color: Theme.text-muted;
+                                                horizontal-alignment: center;
+                                                wrap: word-wrap;
+                                            }
+                                        }
                                     }
 
                                     HorizontalLayout {
@@ -878,8 +951,8 @@ export component StudioWindow inherits Window {
                                 }
                             }
 
-                            // Batch Queue Card (Short Clips & Audio-Only modes)
-                            if root.mode == "clips" || root.mode == "audio": BentoCard {
+                            // Batch Queue Card (Auto, Short Clips & Audio-Only modes)
+                            if root.mode == "all" || root.mode == "clips" || root.mode == "audio": BentoCard {
                                 highlighted: root.has-source;
                                 VerticalLayout {
                                     padding: Theme.space-lg;
@@ -1355,6 +1428,7 @@ export component StudioWindow inherits Window {
                                     padding: Theme.space-lg;
                                     spacing: 10px * Theme.scale;
                                     Text { text: I18n.profiles-title; font-size: Theme.font-section; font-weight: 700; color: Theme.text-primary; }
+                                    Text { text: I18n.profiles-sub; font-size: Theme.font-xs; color: Theme.text-muted; wrap: word-wrap; }
                                     if root.show-profiles.length > 0: HorizontalLayout {
                                         spacing: 8px * Theme.scale;
                                         for slug in root.show-profiles: OptionChip {
@@ -1378,19 +1452,123 @@ export component StudioWindow inherits Window {
                                 }
                             }
 
-                            // R06: Unified "all" mode parameters (detected recipe + 4 output switches + caption preset)
+                            // Compute Device Selector (GPU / CPU) — visible in all modes
+                            BentoCard {
+                                VerticalLayout {
+                                    padding: Theme.space-lg;
+                                    spacing: 10px * Theme.scale;
+
+                                    HorizontalLayout {
+                                        alignment: space-between;
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            spacing: 2px * Theme.scale;
+                                            Text { text: I18n.card-compute; font-size: Theme.font-section; font-weight: 700; color: Theme.text-primary; }
+                                            Text { text: I18n.card-compute-sub; font-size: Theme.font-xs; color: Theme.text-muted; wrap: word-wrap; }
+                                        }
+                                        StudioButton {
+                                            text: I18n.btn-refresh-gpus;
+                                            variant: "chip";
+                                            clicked => { root.refresh-compute-devices(); }
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        spacing: 6px * Theme.scale;
+                                        for dev in root.compute-devices: Rectangle {
+                                            border-radius: Theme.radius-md;
+                                            border-width: root.compute-gpu == dev.id ? 1.5px : 1px;
+                                            border-color: root.compute-gpu == dev.id ? Theme.primary : Theme.border;
+                                            background: root.compute-gpu == dev.id ? Theme.primary-soft
+                                                      : dev-touch.has-hover ? Theme.surface-hover
+                                                      : Theme.surface-subtle;
+                                            animate background { duration: 130ms; }
+                                            animate border-color { duration: 130ms; }
+
+                                            HorizontalLayout {
+                                                padding-left: 12px * Theme.scale;
+                                                padding-right: 12px * Theme.scale;
+                                                padding-top: 8px * Theme.scale;
+                                                padding-bottom: 8px * Theme.scale;
+                                                spacing: 10px * Theme.scale;
+                                                alignment: space-between;
+
+                                                HorizontalLayout {
+                                                    spacing: 8px * Theme.scale;
+                                                    horizontal-stretch: 1;
+                                                    Text {
+                                                        text: root.compute-gpu == dev.id ? "●" : "○";
+                                                        font-size: Theme.font-body;
+                                                        font-weight: 700;
+                                                        color: root.compute-gpu == dev.id ? Theme.primary : Theme.text-muted;
+                                                        vertical-alignment: center;
+                                                    }
+                                                    Text {
+                                                        text: dev.label;
+                                                        font-size: Theme.font-body;
+                                                        font-weight: root.compute-gpu == dev.id ? 700 : 500;
+                                                        color: root.compute-gpu == dev.id ? Theme.primary : Theme.text-primary;
+                                                        vertical-alignment: center;
+                                                        wrap: word-wrap;
+                                                    }
+                                                }
+
+                                                if dev.detail != "": Text {
+                                                    text: dev.detail;
+                                                    font-size: Theme.font-xs;
+                                                    color: Theme.text-muted;
+                                                    vertical-alignment: center;
+                                                }
+                                            }
+
+                                            dev-touch := TouchArea {
+                                                mouse-cursor: pointer;
+                                                clicked => { root.select-compute-gpu(dev.id); }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // R06: Unified "all" mode parameters (detected recipe + language + 4 clear output switches)
                             if root.mode == "all": BentoCard {
                                 VerticalLayout {
                                     padding: Theme.space-lg;
-                                    spacing: 12px * Theme.scale;
+                                    spacing: 14px * Theme.scale;
                                     if root.detected-recipe != "": HorizontalLayout {
                                         spacing: 8px * Theme.scale;
                                         PillBadge { text: root.detected-recipe; variant: "green"; }
                                     }
-                                    StudioSwitch { label: I18n.out-episode-label; checked <=> root.out-episode; }
-                                    StudioSwitch { label: I18n.out-nle-label; checked <=> root.out-nle; }
-                                    StudioSwitch { label: I18n.out-reels-label; checked <=> root.out-reels; }
-                                    StudioSwitch { label: I18n.out-publish-label; checked <=> root.out-publish; }
+
+                                    HorizontalLayout {
+                                        spacing: 8px * Theme.scale;
+                                        Text { text: I18n.lbl-lang; font-size: Theme.font-body; color: Theme.text-secondary; vertical-alignment: center; }
+                                        OptionChip { text: I18n.lang-ru; selected: root.language == "ru"; clicked => { root.language = "ru"; } }
+                                        OptionChip { text: I18n.lang-en; selected: root.language == "en"; clicked => { root.language = "en"; } }
+                                        OptionChip { text: I18n.lang-auto; selected: root.language == "auto"; clicked => { root.language = "auto"; } }
+                                        Rectangle { horizontal-stretch: 1; }
+                                    }
+
+                                    Rectangle {
+                                        border-radius: Theme.radius-sm;
+                                        background: Theme.success-soft;
+                                        border-width: 1px;
+                                        border-color: Theme.success-border;
+                                        HorizontalLayout {
+                                            padding: 10px * Theme.scale;
+                                            Text {
+                                                text: "✓  " + I18n.all-transcript-note;
+                                                font-size: Theme.font-sm;
+                                                color: Theme.success;
+                                                wrap: word-wrap;
+                                            }
+                                        }
+                                    }
+
+                                    StudioSwitch { label: I18n.out-episode-label; description: I18n.out-episode-desc; checked <=> root.out-episode; }
+                                    StudioSwitch { label: I18n.out-nle-label; description: I18n.out-nle-desc; checked <=> root.out-nle; }
+                                    StudioSwitch { label: I18n.out-reels-label; description: I18n.out-reels-desc; checked <=> root.out-reels; }
+                                    StudioSwitch { label: I18n.out-publish-label; description: I18n.out-publish-desc; checked <=> root.out-publish; }
                                     if root.out-reels && root.reels-burn-subs: VerticalLayout {
                                         spacing: 8px * Theme.scale;
                                         HorizontalLayout {
@@ -2743,6 +2921,43 @@ export component StudioWindow inherits Window {
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+
+    if window-drop.has-drag: Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #00000066;
+
+        Rectangle {
+            width: 420px * Theme.scale;
+            height: 132px * Theme.scale;
+            border-radius: Theme.radius-xl;
+            background: Theme.surface;
+            border-width: 2px;
+            border-color: Theme.primary;
+            drop-shadow-blur: 28px;
+            drop-shadow-color: Theme.shadow-primary;
+
+            VerticalLayout {
+                alignment: center;
+                spacing: 8px * Theme.scale;
+                padding: 20px * Theme.scale;
+                Text {
+                    text: "⬇  " + I18n.drop-overlay-title;
+                    font-size: Theme.font-card-title;
+                    font-weight: 700;
+                    color: Theme.primary;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: I18n.drop-zone-sub;
+                    font-size: Theme.font-sm;
+                    color: Theme.text-muted;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
                 }
             }
         }

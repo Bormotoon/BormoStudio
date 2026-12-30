@@ -642,3 +642,70 @@ def test_open_export_folder_prefers_reel_render_in_clips_mode(
         assert opened == [["/usr/bin/xdg-open", str(reels_dir)]]
     finally:
         ctrl.cleanup()
+
+
+def test_parse_dropped_paths_and_all_mode_single_file_and_gpu_selection(
+    tmp_path: Path,
+) -> None:
+    import slint
+
+    from studio.core.proc import gpu_device_env
+    from studio.slint_gui.controller import parse_dropped_paths
+
+    video = tmp_path / "POS-21 - Results pf 2026.mov"
+    video.write_bytes(b"mov-data")
+    sibling = tmp_path / "other_video.mov"
+    sibling.write_bytes(b"other-data")
+
+    # file:// URI with %20 spaces parses cleanly, while relative timeline clip paths are ignored
+    uri = f"file://{video.as_posix().replace(' ', '%20')}\nrelative/clip.mp4\n"
+    assert parse_dropped_paths(uri) == [video.resolve()]
+    assert parse_dropped_paths("cam_a/clip1.mp4") == []
+
+    # gpu_device_env respects explicit device_spec ("0", "1", "cpu")
+    env_gpu0 = gpu_device_env({"CUDA_VISIBLE_DEVICES": "1"}, device_spec="0")
+    assert env_gpu0["CUDA_DEVICE_ORDER"] == "PCI_BUS_ID"
+    assert env_gpu0["CUDA_VISIBLE_DEVICES"] == "0"
+    env_cpu = gpu_device_env({"CUDA_VISIBLE_DEVICES": "0"}, device_spec="cpu")
+    assert env_cpu["CUDA_VISIBLE_DEVICES"] == ""
+
+    ui_mod, win = load_slint_ui()
+    prefs = tmp_path / "ui_prefs.json"
+    ctrl = StudioController(ui_mod, win, prefs_path=prefs)
+    try:
+        # Auto mode labels in RU have plain descriptions and no cryptic "NLE"
+        assert "NLE" not in win.I18n.out_nle_label
+        assert win.I18n.out_nle_desc != ""
+        assert win.I18n.out_episode_desc != ""
+
+        # Drag-and-drop a single file in "all" mode creates isolated workspace & moves to Step 1
+        win.mode = "all"
+        win.wizard_step = 0
+        dt = slint.DataTransfer()
+        dt.plain_text = uri
+        assert ctrl._can_drop_external(dt) is True
+        ctrl._drop_external_files(dt)
+        assert win.wizard_step == 1
+        assert win.has_source is True
+        assert len(ctrl.batch_queue) == 1
+        assert ctrl.batch_queue[0].source_path == video.resolve()
+        # Isolated workspace since sibling exists
+        assert ctrl.batch_queue[0].workspace != tmp_path
+
+        # GPU selection persists and propagates to build_changes() + settings.yaml
+        ctrl._select_compute_gpu("cpu")
+        assert win.compute_gpu == "cpu"
+        win.out_episode = False
+        win.out_nle = False
+        win.out_reels = False
+        win.out_publish = False
+        changes = ctrl.build_changes()
+        assert changes["compute"]["gpu"] == "cpu"
+        assert changes["compute"]["allow_cpu"] is True
+        assert changes["transcribe"]["device"] == "cpu"
+        assert changes["roughcut"]["enabled"] is False
+        save_settings(ctrl.batch_queue[0].workspace / "_studio", changes)
+        loaded = load_settings([ctrl.batch_queue[0].workspace / "_studio" / "settings.yaml"])
+        assert loaded.compute.gpu == "cpu"
+    finally:
+        ctrl.cleanup()

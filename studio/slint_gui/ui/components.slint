@@ -296,22 +296,36 @@ export component ModeCard inherits Rectangle {
 
 export component StudioSwitch inherits HorizontalLayout {
     in property <string> label;
+    in property <string> description: "";
     in-out property <bool> checked: false;
     callback toggled(bool);
 
     spacing: Theme.space-sm;
     alignment: space-between;
 
-    Text {
-        text: root.label;
-        font-size: Theme.font-body;
-        color: Theme.text-primary;
-        vertical-alignment: center;
-        wrap: word-wrap;
+    VerticalLayout {
         horizontal-stretch: 1;
+        alignment: center;
+        spacing: 2px * Theme.scale;
+
+        Text {
+            text: root.label;
+            font-size: Theme.font-body;
+            font-weight: root.description != "" ? 600 : 400;
+            color: Theme.text-primary;
+            wrap: word-wrap;
+        }
+
+        if root.description != "": Text {
+            text: root.description;
+            font-size: Theme.font-xs;
+            color: Theme.text-muted;
+            wrap: word-wrap;
+        }
     }
 
     Rectangle {
+        y: (parent.height - self.height) / 2;
         width: 42px * Theme.scale;
         height: 24px * Theme.scale;
         border-radius: self.height / 2;

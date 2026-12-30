@@ -232,8 +232,13 @@ def _run_stage_process(
             str(result_project),
         ],
     )
-    stage_env = gpu_device_env()
     compute_cfg = settings.get("compute") if isinstance(settings, dict) else None
+    gpu_spec = (
+        str(compute_cfg.get("gpu", "auto")).strip()
+        if isinstance(compute_cfg, dict)
+        else "auto"
+    )
+    stage_env = gpu_device_env(device_spec=gpu_spec)
     models_override = (
         str(compute_cfg.get("models_dir", "")).strip()
         if isinstance(compute_cfg, dict)

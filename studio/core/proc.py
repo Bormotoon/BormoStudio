@@ -185,25 +185,37 @@ def gpu_device_env(
     base_env: dict[str, str] | None = None,
     *,
     gpu_index: int | None = None,
+    device_spec: str | None = None,
 ) -> dict[str, str]:
-    """Return env pinned to the best available GPU (PCI_BUS_ID order) with NVIDIA CUDA libs.
+    """Return env pinned to the chosen or best GPU (PCI_BUS_ID order) with NVIDIA CUDA libs.
 
-    If ``CUDA_VISIBLE_DEVICES`` is already set in ``base_env`` (or ``os.environ``),
-    it is preserved. Otherwise ``gpu_index`` (if given) or the GPU with the most
-    free VRAM reported by ``studio.core.hardware`` is selected automatically.
+    Priority:
+    1. Explicit ``device_spec``: ``"cpu"`` hides CUDA devices (``CUDA_VISIBLE_DEVICES=""``);
+       a non-negative integer string (``"0"``, ``"1"``, ...) pins that PCI-ordered GPU;
+       ``"auto"`` or empty falls through to automatic selection.
+    2. Explicit ``gpu_index`` (``-1`` for CPU, non-negative int for that PCI-ordered GPU).
+    3. Existing ``CUDA_VISIBLE_DEVICES`` in ``base_env`` / ``os.environ`` (preserved).
+    4. Otherwise, the GPU with the most free VRAM reported by ``studio.core.hardware``.
     """
     env = dict(os.environ if base_env is None else base_env)
-    env.setdefault("CUDA_DEVICE_ORDER", "PCI_BUS_ID")
-    if gpu_index is not None:
-        env["CUDA_VISIBLE_DEVICES"] = str(gpu_index)
+    env["CUDA_DEVICE_ORDER"] = "PCI_BUS_ID"
+    spec = (device_spec or "").strip().lower()
+    if spec == "cpu":
+        env["CUDA_VISIBLE_DEVICES"] = ""
+    elif spec.isdigit():
+        env["CUDA_VISIBLE_DEVICES"] = spec
+    elif gpu_index is not None:
+        env["CUDA_VISIBLE_DEVICES"] = "" if gpu_index < 0 else str(gpu_index)
     elif "CUDA_VISIBLE_DEVICES" not in env:
         selected = "0"
         with contextlib.suppress(Exception):
+            from studio.core.arbiter import arbiter_active
             from studio.core.hardware import probe_machine, select_best_gpu
 
-            best = select_best_gpu(probe_machine(), env=env)
-            if best is not None and best.vendor == "nvidia":
-                selected = str(best.index)
+            if not arbiter_active():
+                best = select_best_gpu(probe_machine(), env=env)
+                if best is not None and best.vendor == "nvidia":
+                    selected = str(best.index)
         env["CUDA_VISIBLE_DEVICES"] = selected
     if sys.platform.startswith("linux"):
         extra_dirs: list[str] = []

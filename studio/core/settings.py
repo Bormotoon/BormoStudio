@@ -237,6 +237,9 @@ class ProgramSettings:
 
 @dataclass(slots=True)
 class ComputeSettings:
+    # "auto" picks the GPU with most free VRAM; "0", "1", ... pins a specific
+    # PCI-ordered GPU; "cpu" forces CPU-only execution.
+    gpu: str = "auto"
     allow_cpu: bool = False
     # Processes for CPU-heavy steps (locating cameras); 0 = RAM- and CPU-aware auto.
     cpu_workers: int = 0
@@ -826,6 +829,9 @@ def validate_settings(settings: Settings) -> None:
         raise SettingsError("compute.vm_headroom_mb must be >= 0 and vm_min_mb >= 64")
     if settings.compute.cpu_workers < 0:
         raise SettingsError("compute.cpu_workers must be 0 (auto) or a positive count")
+    gpu_spec = settings.compute.gpu.strip().lower()
+    if gpu_spec not in {"auto", "cpu"} and not gpu_spec.isdigit():
+        raise SettingsError("compute.gpu must be 'auto', 'cpu', or a non-negative GPU index")
     _positive("scan.probe_timeout_s", settings.scan.probe_timeout_s)
     _non_negative("scan.min_duration_s", settings.scan.min_duration_s)
     if any(not re.fullmatch(r"\.[a-z0-9]{1,8}", item) for item in settings.scan.extra_extensions):

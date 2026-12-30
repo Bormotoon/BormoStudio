@@ -23,6 +23,8 @@ from platformdirs import user_data_dir
 
 SKIP_GGUF_PREFIXES = ("mmproj", "ggml-vocab", "vocab-")
 DEFAULT_ENDPOINT_CANDIDATES: tuple[tuple[str, str], ...] = (
+    ("llama.cpp (11442)", "http://127.0.0.1:11442/v1"),
+    ("llama.cpp (11441)", "http://127.0.0.1:11441/v1"),
     ("llama.cpp (8080)", "http://127.0.0.1:8080/v1"),
     ("llama.cpp (8081)", "http://127.0.0.1:8081/v1"),
     ("Ollama (11434)", "http://127.0.0.1:11434/v1"),
