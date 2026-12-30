@@ -306,7 +306,7 @@ def fit_model(
             if end - index < min_windows:
                 result[index:end] = True
             index = end
-        return result
+        return np.asarray(result)
 
     constant_regime = Regime(0.0, duration + 1.0, float(np.median(values)), 0.0,
                              float(np.median(times)), len(values), _mad(values))

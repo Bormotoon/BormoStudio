@@ -193,7 +193,7 @@ def _correlation(query: np.ndarray, reference: np.ndarray) -> np.ndarray:
     spectrum = np.fft.rfft(reference - reference.mean(), size) * np.conj(
         np.fft.rfft(query - query.mean(), size))
     spectrum /= np.abs(spectrum) + 1e-12
-    return np.abs(np.fft.irfft(spectrum, size)[:count])
+    return np.asarray(np.abs(np.fft.irfft(spectrum, size)[:count]))
 
 
 def _peak(query: np.ndarray, reference: np.ndarray) -> tuple[int, float, float] | None:
